@@ -19,7 +19,9 @@
 #include <cmath>
 #include <map>
 #include <mutex>
+#include <bit>
 #include <set>
+#include <string_view>
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
@@ -506,6 +508,28 @@ static void note_missing(const char* stage, u64 data, u64 size) {  // cada uno, 
     std::lock_guard l(lock);
     if (seen.insert(std::string(stage) + key).second) logf("D3D: shader sin traducir: %s %s, %llu bytes", stage, key.c_str(), size);
 }
+// Muestreadores que declara From por su nombre (#20). La reflexión del contenedor (en 0x24 + la palabra de 0x10) trae,
+// tras los recursos (24 bytes) y los elementos (36), un registro de 16 bytes por muestreador: ranura en +8 y nombre en +12,
+// relativo a sí mismo. De los nombres, los dos del motor que se saben: el color grading los pide en s2 y s3, pero el juego
+// los enlaza en s0 y s3 (0x8021d5f80, BB 1.09 941f887a…5ae7), sacados de su tabla global (+0x2D0 y +0x2D8).
+static void named_samplers(Twin* t, u64 data, u64 size) {
+    auto word = [&](u64 o) { return o + 4 <= size ? *PTR(const u32, data + o) : 0u; };
+    u64 at = 0x24 + u64(word(0x10));
+    u32 nb = word(at), ne = word(at + 8), ns = word(at + 12);
+    at += 0x1C + 24ull * nb + 36ull * ne;
+    for (u32 k = 0; k < ns && at + 16 <= size; k++, at += 16) {
+        u32 slot = word(at + 8);
+        u64 name = at + 12 + word(at + 12);
+        if (slot >= 16 || name >= size) continue;
+        std::string_view n(PTR(const char, data + name), strnlen(PTR(const char, data + name), size - name));
+        if (n == "SS_ClampPoint") t->named[slot] = 0x2D0;
+        else if (n == "SS_ClampLinear") t->named[slot] = 0x2D8;
+    }
+}
+static ID3D11SamplerState* engine_sampler(u16 at) {
+    u64 g = *PTR(u64, 0x8055406C8), table = g ? *PTR(u64, g + 0x250) : 0;
+    return table ? sampler_state(*PTR(u64, table + at)) : nullptr;
+}
 #define SHADER(name, Iface)                                                                            \
     HOOK(Dev_Create##name) {                                                                           \
         u64 r = o_Dev_Create##name(PASS);                                                              \
@@ -515,7 +539,7 @@ static void note_missing(const char* stage, u64 data, u64 size) {  // cada uno, 
         if (!code) g_missing++, note_missing(#name, a2, a3);                                           \
         else if (HRESULT hr = g_dev->Create##name(code->data(), code->size(), nullptr, &s); FAILED(hr)) complain("Create" #name ": %08lx", hr); \
         Twin* t = put(*PTR(u64, a1), Kind::Shader, s);                                                 \
-        t->code = code, check_shader(s, code);                                                         \
+        t->code = code, check_shader(s, code), named_samplers(t, a2, a3);                              \
         if (!strcmp(#name, "HullShader")) t->patch = std::clamp(*PTR(const u32, a2 + 0x58), 1u, 32u);  \
         return 0;                                                                                      \
     }
@@ -542,7 +566,7 @@ HOOK(Dev_CreateGeometryShaderWithStreamOutput) {
         if (FAILED(hr)) complain("CreateGeometryShaderWithStreamOutput %s: %08lx; %s", code_key(code).c_str(), hr, why ? why : "D3D11 la rechaza");
     }
     Twin* t = put(*PTR(u64, a1), Kind::Shader, s);
-    t->code = code, check_shader(s, code);
+    t->code = code, check_shader(s, code), named_samplers(t, a2, a3);
     return 0;
 }
 
@@ -623,6 +647,7 @@ struct Ctx {
     std::vector<Piece> written; // por el juego, desde el último dibujo
     u32 draws = 0, skipped = 0;
     std::vector<Mark> marks;   // depuración (--gpu-marks)
+    u32 named[6]{};            // por etapa: ranuras vacías con el muestreador del motor puesto (named_samplers)
 };
 static std::shared_mutex g_ctx_lock;
 static std::map<u64, Ctx*> g_ctxs;
@@ -747,10 +772,17 @@ template <class T, size_t N> static bool changed(const T (&now)[N], const T (&wa
     for (b = N; !memcmp(&now[b - 1], &want[b - 1], sizeof(T)); b--) {}
     return true;
 }
-#define BIND_STAGE(X, field, Iface)                                                                                           \
+// Ranuras que el shader lee por su nombre y el juego deja vacías: el muestreador del motor con ese nombre.
+static u32 unbound_named(const Twin* t, const Stage& want) {
+    u32 m = 0;
+    for (u32 i = 0; t && i < 16; i++) m |= u32(t->named[i] && !want.samplers[i]) << i;
+    return m;
+}
+#define BIND_STAGE(X, field, Iface, k)                                                                                        \
     static bool bind_##X(Ctx* c, const Stage& want, bool all, bool srvs) {                                                    \
         Stage& now = c->now.field;                                                                                            \
-        u32 a, b;                                                                                                             \
+        Twin* t = want.shader ? twin(want.shader) : nullptr;                                                                  \
+        u32 a, b, named = unbound_named(t, want), diff = named ^ c->named[k];                                                 \
         if (all || now.shader != want.shader) c->d3d->X##SetShader(object<Iface>(want.shader, Kind::Shader), nullptr, 0);     \
         if (changed(now.cbs, want.cbs, all, a, b)) {                                                                          \
             ID3D11Buffer* v[14];                                                                                              \
@@ -762,21 +794,26 @@ template <class T, size_t N> static bool changed(const T (&now)[N], const T (&wa
             for (u32 i = a; i < b; i++) v[i] = object<ID3D11ShaderResourceView>(want.srvs[i], Kind::View);                    \
             c->d3d->X##SetShaderResources(a, b - a, v + a);                                                                   \
         }                                                                                                                     \
-        if (changed(now.samplers, want.samplers, all, a, b)) {                                                                \
+        bool moved = changed(now.samplers, want.samplers, all, a, b);                                                         \
+        if (diff) {                                                                                                           \
+            u32 lo = u32(std::countr_zero(diff)), hi = 32 - u32(std::countl_zero(diff));                                     \
+            a = moved ? std::min(a, lo) : lo, b = moved ? std::max(b, hi) : hi, moved = true;                                 \
+        }                                                                                                                     \
+        if (moved) {                                                                                                          \
             ID3D11SamplerState* v[16];                                                                                        \
-            for (u32 i = a; i < b; i++) v[i] = sampler_state(want.samplers[i]);                     \
+            for (u32 i = a; i < b; i++) v[i] = named >> i & 1 ? engine_sampler(t->named[i]) : sampler_state(want.samplers[i]); \
             c->d3d->X##SetSamplers(a, b - a, v + a);                                                                          \
         }                                                                                                                     \
+        c->named[k] = named;                                                                                                  \
         now = want;                                                                                                           \
-        Twin* t = want.shader ? twin(want.shader) : nullptr;                                                                  \
         return !want.shader || (t && t->obj);                                                                                 \
     }
-BIND_STAGE(VS, vs, ID3D11VertexShader)
-BIND_STAGE(HS, hs, ID3D11HullShader)
-BIND_STAGE(DS, ds, ID3D11DomainShader)
-BIND_STAGE(GS, gs, ID3D11GeometryShader)
-BIND_STAGE(PS, ps, ID3D11PixelShader)
-BIND_STAGE(CS, cs, ID3D11ComputeShader)
+BIND_STAGE(VS, vs, ID3D11VertexShader, 0)
+BIND_STAGE(HS, hs, ID3D11HullShader, 1)
+BIND_STAGE(DS, ds, ID3D11DomainShader, 2)
+BIND_STAGE(GS, gs, ID3D11GeometryShader, 3)
+BIND_STAGE(PS, ps, ID3D11PixelShader, 4)
+BIND_STAGE(CS, cs, ID3D11ComputeShader, 5)
 
 static bool begin(Ctx* c, bool compute) {  // ¿hay que ponerlo todo?
     flush_maps(c);

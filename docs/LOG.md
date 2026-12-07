@@ -626,3 +626,25 @@ Direcciones de BB 1.09 (`941f887a…5ae7`).
 | `trip.sh --check --warp --no-draw` y `trip.sh` en la NVIDIA | `todo bien`, `0 shaders sin traducir`, `0` caídas, `30,1` fps |
 
 Enlazar los búferes y dibujar con lo escrito, cuando se llegue a un mapa que lo use: #22.
+
+### 2026-12-07 — Color grading: los muestreadores que nombra From (#20)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`).
+
+**Lo medido.**
+- **DS3 PC.** Los muestreadores no tienen ranura fija: `SS_ClampPoint` va en `s7` en 175 shaders y en `s2` en 23. Cada shader los nombra.
+- **BB.** El contenedor guarda los nombres en la reflexión: un registro de 16 bytes por muestreador, con la ranura en `+8` y el nombre en `+12`. Están en 308 de los 4.376.
+- **El volcado de un fotograma** (`--dump-at`, WARP). En los dibujos de escena, el motor enlaza su juego de siempre: `s2` = punto con recorte, `s3` = lineal con recorte. En el color grading enlaza punto con recorte en `s0` y lineal en `s3`, y deja `s2` vacío. El código que lo hace (`0x8021d5f80`) toma los dos de su tabla global (`+0x2D0` y `+0x2D8`) y nunca toca la ranura 2. El fallo es del juego, también en PS4.
+- **Sin medir:** qué recibe la PS4 en una ranura vacía.
+
+**Lo hecho.**
+- `cg2.cpp`: al crear un shader, lee de la reflexión qué muestreador declara en cada ranura. Si al dibujar el juego deja vacía una ranura con nombre conocido (`SS_ClampPoint`, `SS_ClampLinear`), pone el del motor con ese nombre, sacado de su tabla global.
+- `trip.sh`: ya no excluye el aviso.
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw`, sin la excepción | `todo bien`, `0` avisos del validador |
+| `trip.sh` en la NVIDIA, ejecutable de antes (2 veces) y nuevo, mismos paquetes | `todo bien` las tres; el Sueño se ve igual |
+| Color medio de las 6 viñetas de `walk.png` | entre dos pasadas del mismo ejecutable, hasta `6` puntos de 255; la nueva queda en ese margen, a `1`–`2` de una de las 12:51 |
+
+Aquí origen, destino y vista miden `1920x1080`, y cada píxel se lee en el centro de su texel. Por eso punto y lineal dan lo mismo, y la imagen no cambia. El arreglo quita el aviso y pone lo que pide el shader.

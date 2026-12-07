@@ -22,8 +22,7 @@ go "- - 12000" "- - 5000" "w - 600" "- - 2000"
 fails=$(grep -ac "$gone\|== FALLO" "$log") clinic=$(grep -ac '/map/m24_01_00_00/' "$log")
 skipped=$(grep -a 'dibujos por fotograma, ' "$log" | grep -v Scaleform | grep -vc ' 0 saltados')
 echo "caídas $fails; archivos de la clínica $clinic; $(grep -a 'salud:' "$log" | tail -1 | grep -o '[0-9.]* por segundo'); tramos con dibujos saltados $skipped"
-known='CHECK: PS 01050c0068764ced: s2 sin muestreador'  # legal (D3D11 pone el de por defecto), pero From pone SS_ClampPoint: #20
-checks() { grep -a 'CHECK: ' "$log" | grep -avF "$known"; }
+checks() { grep -a 'CHECK: ' "$log"; }
 found=$(checks | wc -l)
 [ "$found" = 0 ] || { echo "el validador avisa de $found cosas:"; checks | head -5 | cut -c1-200; }
 [ "$fails" = 0 ] && [ "$clinic" -gt 0 ] && [ "$found" = 0 ] || exit 1
