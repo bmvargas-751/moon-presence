@@ -1,5 +1,5 @@
 #!/bin/bash
-# Prueba larga: partida nueva, sin datos de guardado, del título al Sueño del Cazador (unos 8 min). Sin manos.
+# Prueba larga: partida nueva, sin datos de guardado, del título al Sueño del Cazador (unos 5,5 min). Sin manos.
 # Uso: host/test/newgame.sh [opciones de bbnative]     capturas: out-test/newgame/*.png y sheet.png; KEEP=1 deja el juego abierto
 here=$(dirname "$0"); . "$here/env.sh"
 dir=$BB_OUT/newgame dark=
@@ -14,7 +14,7 @@ s = [max(p[i:i + 3]) for i in range(0, len(p) - 4, 4 * 997)]
 sys.exit(sum(s) / len(s) < 3)
 P
 }
-menu() { grep -a 'Scaleform: ' "$log" | tail -1 | grep -o '[0-9]*\.[0-9]* dibujos' | cut -d. -f1; }  # lo que dibuja la interfaz: más de 40, jugando
+menu() { grep -a 'Scaleform: .* dibujos por fotograma' "$log" | tail -1 | grep -o '[0-9]*\.[0-9]* dibujos' | cut -d. -f1; }  # lo que dibuja la interfaz: más de 40, jugando
 until_play() {  # espera a que pase una escena y vuelva el control
     for _ in $(seq 60); do [ "$(menu)" -lt 10 ] && break; nap 2; done
     for _ in $(seq 90); do [ "$(menu)" -gt 40 ] && { nap 3; return; }; nap 2; done

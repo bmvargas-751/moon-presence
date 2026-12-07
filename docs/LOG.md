@@ -549,3 +549,29 @@ Capturas y registro: `~/bb-work/respaldo/newgame-1207`. Partida resultante: `~/b
 ### 2026-12-07 — El proyecto pasa a un repo
 
 Repo privado `bmvargas-751/the-hunters-dream`, en `~/projects/ports/the-hunters-dream` (antes, `ports/bloodborne`, sin git). Lo pendiente pasa a issues; `STATUS.md` se reparte en `STATUS.md`, `TOOLS.md` y `FINDINGS.md`. Los guiones de prueba, antes en `~/bb-work/host/test-scripts`, quedan en `host/test`. Compilado desde la ruta nueva y `host/test/trip.sh --warp --no-draw`: `0` caídas, `0` dibujos saltados, `29,9` fps.
+
+### 2026-12-07 — Flujo de trabajo: comparador, partida nueva sin manos, freno y candados (#19)
+
+**Cámara para las pruebas.** Con `--live`, el host lee `cbSceneParam` de BB (864 bytes): plano lejano en `0`, pantalla en `16` e inversa de vista en `720`. La del jugador es la única con el plano lejano en `3000`; las demás son sombras y sondas de luz. La posición va a `out-test/camera.txt`, y `walk.py` camina por puntos con ella y se corrige.
+
+**Partida nueva sin manos** (`host/test/newgame.sh`), dos pasadas en la NVIDIA, del título al Sueño, pasando por el creador, las dos escenas, la clínica y la muerte con la bestia:
+
+| Pasada | Juego | Caídas | Dibujos saltados | Por debajo de 29 fps | Capturas negras |
+|---|---|---|---|---|---|
+| 1 | `321` s | `0` | `0` | el arranque (`24,4`) | `0` de 11 |
+| 2 | `321` s | `0` | `0` | el arranque (`24,5`) | `0` de 11 |
+
+Hasta `1.638` dibujos por fotograma. Pilares y verja en los cuatro giros del Sueño. A mano, el mismo camino había llevado `441` s. Capturas y registros: `~/bb-work/respaldo/newgame-19`.
+
+**Validador y viaje corto.** `trip.sh --check --warp --no-draw`: `0` caídas, `894` archivos de la clínica, `29,5` fps y ningún aviso aparte del de `s2`. `trip.sh` en la NVIDIA: `0` caídas, `894`, `29,9` fps.
+
+**Freno.** Probado sin abrir el juego: una caída bloquea; tres caídas en un día bloquean aunque haya `ok`; «887a» dentro de una fecha no cuenta; `887a0005` de D3D sí. La alarma que lo había puesto era de ese tipo, por una fecha del registro.
+
+**Candados.** El de Claude Code (`tools/hooks/selftest.py`): `16` órdenes que deben pararse y `16` que deben pasar, todas bien. Los de git, en una copia del repo: paran una captura, un binario, pseudocódigo, un commit en `main` y un push a `main`; dejan pasar texto en una rama y el push a una rama.
+
+**Comparador.** `compare.py shader 01050c0068764ced`: es `gxposteffect/colorgrading.ppo`, `examen: igual`. En DS3 PC, From declara `s2` como `SS_ClampPoint` y lo usa para leer la imagen; aquí queda el muestreador por defecto de D3D11, que es lineal. Pasa a #20, y mientras tanto `trip.sh` excluye ese aviso.
+
+Arreglos en las pruebas:
+
+- `trip.sh`: la pulsación extra del título caía encima de la de `--input` a los `41` s y el juego veía una sola. El menú de cargar se quedaba esperando y el viaje se hacía durante la carga (`0` archivos de la clínica). Ahora espera a que pasen las programadas y solo pulsa si la partida no ha cargado.
+- `newgame.sh`: `menu()` leía la última línea de Scaleform, que a veces no es la de los dibujos («textura propia»), y no sacaba ningún número.

@@ -23,7 +23,7 @@ Abrir un issue con la plantilla `bug.md`, en el milestone de su fase, y decirle 
    |---|---|
    | `tools/shaders/hlsl.py` | `tools/shaders/ds3test.sh` (3 min, sin gráfica) |
    | `host/src` | `host/test/build.sh`, `host/test/trip.sh --check --warp --no-draw` y `host/test/trip.sh` |
-   | Arranque, menús, escenas, mando, sonido, vídeo o guardado | además, `host/test/newgame.sh` (8 min), y mirar `sheet.png` |
+   | Arranque, menús, escenas, mando, sonido, vídeo o guardado | además, `host/test/newgame.sh` (5,5 min), y mirar `sheet.png` |
    | `tools/hooks` | `python3 -I tools/hooks/selftest.py` |
 
 6. Comprobar el «Listo cuando» tal como está escrito. Si no se cumple, decirlo: no se cierra.

@@ -113,7 +113,7 @@ Usan `bbtest.exe`, `modules-test`, `out-test` y `user-test`: nunca el ejecutable
 ```sh
 host/test/build.sh                  # compila en bbtest.exe
 host/test/trip.sh [opciones]        # prueba corta: carga, Sueño y viaje a la clínica (100 s); acaba en «todo bien»
-host/test/newgame.sh                # prueba larga: partida nueva, del título al Sueño, sin manos (8 min); capturas en out-test/newgame/sheet.png
+host/test/newgame.sh                # prueba larga: partida nueva, del título al Sueño, sin manos (5,5 min); capturas en out-test/newgame/sheet.png
 python3 -I host/test/walk.py -200.6,210   # lleva al personaje a ese punto (x,z) y dice dónde está; sin puntos, solo lo dice. --live deja la cámara en out-test/camera.txt
 host/test/live.sh dream 1200        # abre en vivo la partida del Sueño; «new», sin datos de guardado
 COLS=4 host/test/step.sh "w - 800" "- cross 150" "- - 300 90 0"   # mueve, pulsa, gira; capturas en out-test/live.png
