@@ -70,6 +70,7 @@ class Translator:
         self.exec_true, self.true_masks, self.live, self.open = True, set(), None, False
         self.tmp = 0
         self.num, self.vertex, self.ring = {}, {}, set()  # enteros en registros escalares; vértice de entrada; datos del anillo
+        self.so = []  # salida a búfer (copia de geometría): (búfer, palabra, componentes)
         self.user()
         if self.stage == "GS":
             self.vertex = {256 + v: k for k, v in enumerate((0, 1, 3, 4, 5, 6))}
@@ -113,6 +114,8 @@ class Translator:
             return name[0], slot + off // 8, off % 8
         if name in ("BT", "ST"):
             return name[0], slot + off // 4, off % 4
+        if name == "SO":  # búferes de salida, 4 palabras cada uno
+            return "SO", off // 4, off % 4
         if name == "GLOBAL":  # anillos de geometría: 2 escribe ES, 3 lee GS, 4 escribe GS, 8 lee la copia
             return "RING", off // 4, off % 4
         return None
@@ -339,9 +342,11 @@ class Translator:
 
     def buffer(self, i):
         f, op = i.f, i.op.lstrip("t")
-        kind, slot = self.desc(f["srsrc"], ("B", "T", "U", "RING"))
+        kind, slot = self.desc(f["srsrc"], ("B", "T", "U", "RING", "SO"))
         if kind == "RING":
             return self.ring_access(i, slot)
+        if kind == "SO":
+            return self.stream_out(i, slot)
         n = 1 if "atomic" in op else {"x": 1, "xy": 2, "xyz": 3, "xyzw": 4}.get(op.split("_")[-1])
         if not n and "dword" not in op:
             raise Unsupported(i.op)
@@ -404,6 +409,21 @@ class Translator:
                 self.setv(f["vdata"], f"l{t}")
         else:
             raise Unsupported(i.op)
+
+    def stream_out(self, i, buf):
+        """Copia de geometría que escribe un búfer de salida. En D3D11 lo hace la declaración: cada escritura es una
+        salida propia, SOA3 = búfer 0, palabra 3, y sobran el índice (escritura + carril) y el límite de vértices."""
+        f = i.f
+        n = {"x": 1, "xy": 2, "xyz": 3, "xyzw": 4}.get(i.op.split("_")[-1])
+        if self.stage != "COPY" or not i.op.startswith("tstore_format") or not n or not f["idxen"] or f["offen"]:
+            raise Unsupported(f"salida a búfer: {i.op}")
+        if (f["dfmt"], f["nfmt"]) not in ((4, 7), (11, 7), (13, 7), (14, 7), (4, 4), (11, 4), (13, 4), (14, 4)) or f["off"] % 4:
+            raise Unsupported(f"salida a búfer con formato {f['dfmt']}/{f['nfmt']}")
+        k = len(self.so)
+        self.so.append((buf, f["off"] // 4, n))
+        self.close()  # siempre: el límite lo pone D3D11
+        vals = ", ".join(self.reg(256 + f["vdata"] + c) for c in range(n))
+        return self.line(f"O.so{k} = uint{n if n > 1 else ''}({vals});")
 
     def ring_access(self, i, ring):
         """Datos entre etapas de geometría. El anillo pone cada dato cada 4 * 64 bytes."""
@@ -610,6 +630,8 @@ class Translator:
         if op in self.FLOAT:
             return self.setf(i, self.FLOAT[op].format(*self.srcs(i, "f")))
         if op.startswith("mbcnt") and self.stage == "CS" and f["src"][0] in (EXEC, EXEC + 1):
+            return self.setv(f["dst"], self.u(f["src"][1]))
+        if op.startswith("mbcnt") and self.stage == "COPY":  # carril dentro de la ola: un vértice por invocación
             return self.setv(f["dst"], self.u(f["src"][1]))
         if op == "lshlrev_b32" and f["src"][0] == 130 and f["src"][1] in self.vertex:
             v = self.vertex[f["src"][1]]  # desplazamiento del vértice en el anillo, en bytes
@@ -1306,7 +1328,8 @@ class Translator:
         n = max(self.ring) // 4 + 1
         o = self.decls() + ["struct In {"] + [f"  nointerpolation uint4 e{k} : E{k};" for k in range(n)] + ["};"]
         fields, tail, extra = copy.outputs()
-        o += ["struct Out {"] + fields + (["  uint layer : SV_RenderTargetArrayIndex;"] if 13 in copy.misc else []) + ["};"]
+        o += ["struct Out {"] + fields + (["  uint layer : SV_RenderTargetArrayIndex;"] if 13 in copy.misc else [])
+        o += [f"  uint{n if n > 1 else ''} so{k} : SO{'ABCD'[b]}{w};" for k, (b, w, n) in enumerate(copy.so)] + ["};"]
         # D3D11 admite 1.024 números por instancia. Las 6 caras de un cubo no caben: una instancia por tira.
         size = sum(4 if "float4" in x else 1 for x in fields) + 1
         body, pid, count, split = self.body(["  v2 = pid;"] if "v2" in self.regs else []), "v2" in self.regs, sh.max_out, ""

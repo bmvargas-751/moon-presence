@@ -26,6 +26,7 @@ struct Twin {
     u64 of = 0;                     // View: recurso del juego. En YEBIS, textura del motor envuelta
     u32 wanted = 0;                 // YEBIS: formato con que la envuelve
     u32 patch = 1;                  // Shader: puntos de entrada, si es un HS
+    u16 named[16]{};                // Shader: muestreador del motor que declara From en cada ranura (named_samplers)
 };
 extern ID3D11Device* g_dev;
 extern ID3D11DeviceContext* g_imm;

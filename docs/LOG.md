@@ -549,3 +549,102 @@ Capturas y registro: `~/bb-work/respaldo/newgame-1207`. Partida resultante: `~/b
 ### 2026-12-07 — El proyecto pasa a un repo
 
 Repo privado `bmvargas-751/the-hunters-dream`, en `~/projects/ports/the-hunters-dream` (antes, `ports/bloodborne`, sin git). Lo pendiente pasa a issues; `STATUS.md` se reparte en `STATUS.md`, `TOOLS.md` y `FINDINGS.md`. Los guiones de prueba, antes en `~/bb-work/host/test-scripts`, quedan en `host/test`. Compilado desde la ruta nueva y `host/test/trip.sh --warp --no-draw`: `0` caídas, `0` dibujos saltados, `29,9` fps.
+
+### 2026-12-07 — Flujo de trabajo: comparador, partida nueva sin manos, freno y candados (#19)
+
+**Cámara para las pruebas.** Con `--live`, el host lee `cbSceneParam` de BB (864 bytes): plano lejano en `0`, pantalla en `16` e inversa de vista en `720`. La del jugador es la única con el plano lejano en `3000`; las demás son sombras y sondas de luz. La posición va a `out-test/camera.txt`, y `walk.py` camina por puntos con ella y se corrige.
+
+**Partida nueva sin manos** (`host/test/newgame.sh`), dos pasadas en la NVIDIA, del título al Sueño, pasando por el creador, las dos escenas, la clínica y la muerte con la bestia:
+
+| Pasada | Juego | Caídas | Dibujos saltados | Por debajo de 29 fps | Capturas negras |
+|---|---|---|---|---|---|
+| 1 | `321` s | `0` | `0` | el arranque (`24,4`) | `0` de 11 |
+| 2 | `321` s | `0` | `0` | el arranque (`24,5`) | `0` de 11 |
+
+Hasta `1.638` dibujos por fotograma. Pilares y verja en los cuatro giros del Sueño. A mano, el mismo camino había llevado `441` s. Capturas y registros: `~/bb-work/respaldo/newgame-19`.
+
+**Validador y viaje corto.** `trip.sh --check --warp --no-draw`: `0` caídas, `894` archivos de la clínica, `29,5` fps y ningún aviso aparte del de `s2`. `trip.sh` en la NVIDIA: `0` caídas, `894`, `29,9` fps.
+
+**Freno.** Probado sin abrir el juego: una caída bloquea; tres caídas en un día bloquean aunque haya `ok`; «887a» dentro de una fecha no cuenta; `887a0005` de D3D sí. La alarma que lo había puesto era de ese tipo, por una fecha del registro.
+
+**Candados.** El de Claude Code (`tools/hooks/selftest.py`): `16` órdenes que deben pararse y `16` que deben pasar, todas bien. Los de git, en una copia del repo: paran una captura, un binario, pseudocódigo, un commit en `main` y un push a `main`; dejan pasar texto en una rama y el push a una rama.
+
+**Comparador.** `compare.py shader 01050c0068764ced`: es `gxposteffect/colorgrading.ppo`, `examen: igual`. En DS3 PC, From declara `s2` como `SS_ClampPoint` y lo usa para leer la imagen; aquí queda el muestreador por defecto de D3D11, que es lineal. Pasa a #20, y mientras tanto `trip.sh` excluye ese aviso.
+
+Arreglos en las pruebas:
+
+- `trip.sh`: la pulsación extra del título caía encima de la de `--input` a los `41` s y el juego veía una sola. El menú de cargar se quedaba esperando y el viaje se hacía durante la carga (`0` archivos de la clínica). Ahora espera a que pasen las programadas y solo pulsa si la partida no ha cargado.
+- `newgame.sh`: `menu()` leía la última línea de Scaleform, que a veces no es la de los dibujos («textura propia»), y no sacaba ningún número.
+
+### 2026-12-07 — Vídeos: la introducción se ve, se oye y se salta (#1)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`), DS3 PS4 (`74e0d5f3…7318`) y DS3 PC (`ef5e07c5…498c`).
+
+**Con DS3.** BB y DS3 PS4 llevan el mismo reproductor de PS4 (tabla de 16 ranuras en `0x8052e3800`; abrir `0x8028fddc0` = DS3 PS4 `0x800454930`, confianza alta) e importan las mismas `16` funciones de `libSceAvPlayer`. DS3 PC lo cambia por Bink (`MVMoviePlayerImplBink`, 18 ranuras) y dibuja con CG2 (`MVBinkGraphics`). El de PS4 también crea con CG2 sus texturas, luma `R8` y croma `R8G8` (`0x8028ff6a0`), y su destino `B8G8R8A8`, pero copia cada fotograma con DMA de Gnm (`0x8028fe7c0`), que no llega a D3D11. Por eso no hace falta cambiar el reproductor como hizo From: basta con `libSceAvPlayer` y subir el fotograma por el contexto de CG2.
+
+**Lo hecho.** `host/src/movie.cpp`: `libSceAvPlayer` sobre Media Foundation, con un hilo de decodificación por vídeo, `16` fotogramas NV12 por delante (fuera de la memoria del juego) y reloj desde `Start`. `cg2.cpp` engancha `0x28FE7C0` y sube luma y croma con `UpdateSubresource`. Los `.mp4` son H.264 High 1080p y AAC LC 5.1 a 48 kHz; la introducción dura `40,7` s y trae 8 audios, uno por idioma.
+
+Lo que salió por el camino:
+
+| Fallo | Causa medida | Arreglo |
+|---|---|---|
+| El juego cerraba el vídeo a los 15 ms | `sceAudioOutOpen` rechazaba bloques de `1024` muestras sin decirlo (`QUEUE / 2` = 512) | Cada puerto puede tener pendiente el doble de su bloque; los rechazos quedan en el registro |
+| Sonaba el idioma que no era | Media Foundation da los audios de `sprj_opening` al revés que el archivo (MF 0 = el último … MF 7 = el primero; cada uno igual a su pareja, correlación `1,0000`) | Se invierte el orden de los audios; el juego pide el segundo (idioma 1, inglés) y suena `a:1` |
+| Al saltar, el último subtítulo se quedaba en el creador | Tras `Stop`, el juego pide el tiempo una vez más, y se le daba uno dentro del subtítulo | Parado, el tiempo es `0` |
+
+El sonido va en estéreo: con más canales, el juego abre un puerto de 8 (`0x802822790`) y el bloque no cuadra. El 5.1 se mezcla con centro y traseros a `0,707`.
+
+**En la NVIDIA**, con lo instalado:
+
+| Prueba | Resultado |
+|---|---|
+| `newgame.sh --wav`, 3 veces | La introducción acaba en `40.702`, `40.710` y `40.718` ms y sigue al creador y al Sueño; `0` caídas, `0` dibujos saltados, `0` capturas negras |
+| Sonido grabado contra `a:1`, por tramos de 5 s | Correlación `0,86`–`1,00` en toda la introducción, desfase constante: sin cortes ni deriva |
+| `SKIP=1 STOP=contract newgame.sh`, 3 veces | `options` la salta (a los `12,8` s) y sigue al creador, sin subtítulo |
+| `trip.sh --check --warp --no-draw` | `0` caídas, `0` avisos, `29,6` fps |
+
+Sin probar: `sprj_advertise` y los dos `sprj_staffroll`, que tienen un solo audio; la sincronía exacta entre imagen y sonido; si el orden de Media Foundation cambia con otra versión de Windows. Instalado; lo anterior, en `~/bb-work/respaldo/install-20261207-152443`. Capturas y sonido: `~/bb-work/respaldo/videos-1`.
+
+### 2026-12-07 — Los 4.376 shaders de escena, traducidos (#2)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`).
+
+**Los 10 eran 2.** El registro dice ahora la etapa y la clave de cada shader sin traducir (una vez por clave). En `trip.sh` salían solo 2 claves con un total de `10`: son los 2 de geometría con salida a búfer, creados una vez por nombre. `GXFlver_*_DeepSnow_SO*` tiene 6 nombres y `GXFlver_SOPos_SO*` tiene 4. El juego los crea al cargar los shaders, con la creación normal, y en los 11 registros guardados (también la partida del usuario) nunca llama a `Dev_CreateGeometryShaderWithStreamOutput`, `Ctx_SOSetTargets` ni `Ctx_DrawAuto`.
+
+**Con DS3.** `GXFlver_SOPos_SO` está en las tres versiones. En DS3 PC es un GS de puntos que saca `SV_Position` y `NORMAL`, creado con la llamada de D3D11, un búfer y sin flujo que se dibuje (`0xffffffff`). BB hace la misma llamada (`0x8021a5a70`, a `0x802167140`). `DeepSnow_SO` solo está en BB. En PS4, lo que va al búfer lo escribe el programa de copia de la geometría (`tstore_format` sobre la tabla `SO`), y eso dice dónde va cada dato.
+
+**Lo hecho.**
+- `hlsl.py`: en la copia, cada escritura a la tabla `SO` es una salida propia, con su sitio en la semántica (`SOA3` = búfer 0, palabra 3), y `mbcnt` vale `0`, porque hay un vértice por invocación. El índice de escritura y el límite de vértices sobran: los pone D3D11.
+- `host/src/stream_out.h`: la declaración de D3D11 sale de esas salidas; la del juego nombra las de su HLSL y aquí no sirve.
+- `cg2.cpp`: engancha `Dev_CreateGeometryShaderWithStreamOutput` con esa declaración y los pasos del juego.
+
+| Prueba | Resultado |
+|---|---|
+| WARP: los 2 GS del paquete con la declaración de `stream_out.h`, 3 puntos | `SOPos_SO`: `e0.xyz` y `e1.xyz` por vértice (paso 24); `DeepSnow_SO`: `e0.x` (paso 4); lo mismo que escribe el GCN |
+| `hlsl.py` con los shaders de escena | `4.376` de `4.376` traducidos |
+| `ds3test.sh` | `1.993` iguales, `56` distintos, `186` sin comparar; en DS3 PS4, un GS más traducido (`7`), que `bbdiff` no compara |
+| `trip.sh --check --warp --no-draw` y `trip.sh` en la NVIDIA | `todo bien`, `0 shaders sin traducir`, `0` caídas, `30,1` fps |
+
+Enlazar los búferes y dibujar con lo escrito, cuando se llegue a un mapa que lo use: #22.
+
+### 2026-12-07 — Color grading: los muestreadores que nombra From (#20)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`).
+
+**Lo medido.**
+- **DS3 PC.** Los muestreadores no tienen ranura fija: `SS_ClampPoint` va en `s7` en 175 shaders y en `s2` en 23. Cada shader los nombra.
+- **BB.** El contenedor guarda los nombres en la reflexión: un registro de 16 bytes por muestreador, con la ranura en `+8` y el nombre en `+12`. Están en 308 de los 4.376.
+- **El volcado de un fotograma** (`--dump-at`, WARP). En los dibujos de escena, el motor enlaza su juego de siempre: `s2` = punto con recorte, `s3` = lineal con recorte. En el color grading enlaza punto con recorte en `s0` y lineal en `s3`, y deja `s2` vacío. El código que lo hace (`0x8021d5f80`) toma los dos de su tabla global (`+0x2D0` y `+0x2D8`) y nunca toca la ranura 2. El fallo es del juego, también en PS4.
+- **Sin medir:** qué recibe la PS4 en una ranura vacía.
+
+**Lo hecho.**
+- `cg2.cpp`: al crear un shader, lee de la reflexión qué muestreador declara en cada ranura. Si al dibujar el juego deja vacía una ranura con nombre conocido (`SS_ClampPoint`, `SS_ClampLinear`), pone el del motor con ese nombre, sacado de su tabla global.
+- `trip.sh`: ya no excluye el aviso.
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw`, sin la excepción | `todo bien`, `0` avisos del validador |
+| `trip.sh` en la NVIDIA, ejecutable de antes (2 veces) y nuevo, mismos paquetes | `todo bien` las tres; el Sueño se ve igual |
+| Color medio de las 6 viñetas de `walk.png` | entre dos pasadas del mismo ejecutable, hasta `6` puntos de 255; la nueva queda en ese margen, a `1`–`2` de una de las 12:51 |
+
+Aquí origen, destino y vista miden `1920x1080`, y cada píxel se lee en el centro de su texel. Por eso punto y lineal dan lo mismo, y la imagen no cambia. El arreglo quita el aviso y pone lo que pide el shader.

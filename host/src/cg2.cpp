@@ -1,6 +1,7 @@
 // CoreGraphics2 sobre D3D11, como en DS3 PC. Cada objeto que crea el juego tiene aquí un gemelo de D3D11.
 // De momento los métodos originales también se llaman: Scaleform y YEBIS leen los objetos de PS4.
 #include "cg2.h"
+#include "stream_out.h"
 #include "cg2_table.h"
 #include "detile.h"
 #include "hook.h"
@@ -14,10 +15,13 @@
 #include <dxgi1_4.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <mutex>
+#include <bit>
 #include <set>
+#include <string_view>
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
@@ -489,16 +493,53 @@ const std::vector<u8>* translated(u64 data, u64 size) {
         }
     return nullptr;
 }
+static void note_missing(const char* stage, u64 data, u64 size) {  // cada uno, una vez: etapa, clave del contenedor y tamaño
+    static std::mutex lock;
+    static std::set<std::string> seen;
+    const char* p = PTR(const char, data);
+    std::string key = "sin cabecera";
+    for (i64 at = i64(size) - 24; at > 0; at--)
+        if (p[at] == 'O' && !memcmp(p + at, "OrbShdr", 7)) {
+            char hex[25];
+            for (int i = 0; i < 12; i++) snprintf(hex + 2 * i, 3, "%02x", u8(p[at + 12 + i]));
+            key = hex;
+            break;
+        }
+    std::lock_guard l(lock);
+    if (seen.insert(std::string(stage) + key).second) logf("D3D: shader sin traducir: %s %s, %llu bytes", stage, key.c_str(), size);
+}
+// Muestreadores que declara From por su nombre (#20). La reflexión del contenedor (en 0x24 + la palabra de 0x10) trae,
+// tras los recursos (24 bytes) y los elementos (36), un registro de 16 bytes por muestreador: ranura en +8 y nombre en +12,
+// relativo a sí mismo. De los nombres, los dos del motor que se saben: el color grading los pide en s2 y s3, pero el juego
+// los enlaza en s0 y s3 (0x8021d5f80, BB 1.09 941f887a…5ae7), sacados de su tabla global (+0x2D0 y +0x2D8).
+static void named_samplers(Twin* t, u64 data, u64 size) {
+    auto word = [&](u64 o) { return o + 4 <= size ? *PTR(const u32, data + o) : 0u; };
+    u64 at = 0x24 + u64(word(0x10));
+    u32 nb = word(at), ne = word(at + 8), ns = word(at + 12);
+    at += 0x1C + 24ull * nb + 36ull * ne;
+    for (u32 k = 0; k < ns && at + 16 <= size; k++, at += 16) {
+        u32 slot = word(at + 8);
+        u64 name = at + 12 + word(at + 12);
+        if (slot >= 16 || name >= size) continue;
+        std::string_view n(PTR(const char, data + name), strnlen(PTR(const char, data + name), size - name));
+        if (n == "SS_ClampPoint") t->named[slot] = 0x2D0;
+        else if (n == "SS_ClampLinear") t->named[slot] = 0x2D8;
+    }
+}
+static ID3D11SamplerState* engine_sampler(u16 at) {
+    u64 g = *PTR(u64, 0x8055406C8), table = g ? *PTR(u64, g + 0x250) : 0;
+    return table ? sampler_state(*PTR(u64, table + at)) : nullptr;
+}
 #define SHADER(name, Iface)                                                                            \
     HOOK(Dev_Create##name) {                                                                           \
         u64 r = o_Dev_Create##name(PASS);                                                              \
         if (r) return r;                                                                               \
         Iface* s = nullptr;                                                                            \
         const std::vector<u8>* code = translated(a2, a3);                                              \
-        if (!code) g_missing++;                                                                        \
+        if (!code) g_missing++, note_missing(#name, a2, a3);                                           \
         else if (HRESULT hr = g_dev->Create##name(code->data(), code->size(), nullptr, &s); FAILED(hr)) complain("Create" #name ": %08lx", hr); \
         Twin* t = put(*PTR(u64, a1), Kind::Shader, s);                                                 \
-        t->code = code, check_shader(s, code);                                                         \
+        t->code = code, check_shader(s, code), named_samplers(t, a2, a3);                              \
         if (!strcmp(#name, "HullShader")) t->patch = std::clamp(*PTR(const u32, a2 + 0x58), 1u, 32u);  \
         return 0;                                                                                      \
     }
@@ -508,6 +549,26 @@ SHADER(ComputeShader, ID3D11ComputeShader)
 SHADER(HullShader, ID3D11HullShader)
 SHADER(DomainShader, ID3D11DomainShader)
 SHADER(GeometryShader, ID3D11GeometryShader)
+// Como en D3D11: declaración, entradas, pasos de los búferes, cuántos y el flujo que se dibuja. La declaración del juego
+// no sirve aquí (stream_out.h); sí los pasos y el flujo.
+HOOK(Dev_CreateGeometryShaderWithStreamOutput) {
+    u64 r = o_Dev_CreateGeometryShaderWithStreamOutput(PASS);
+    if (r) return r;
+    ID3D11GeometryShader* s = nullptr;
+    const std::vector<u8>* code = translated(a2, a3);
+    if (!code) g_missing++, note_missing("GeometryShader con salida a búfer", a2, a3);
+    else {
+        const char* why = nullptr;
+        auto decl = stream_out_decl(code->data(), code->size(), why);
+        HRESULT hr = decl.empty() ? E_INVALIDARG
+                                  : g_dev->CreateGeometryShaderWithStreamOutput(code->data(), code->size(), decl.data(), UINT(decl.size()), PTR(const UINT, a6),
+                                                                                UINT(a7), UINT(a8), nullptr, &s);
+        if (FAILED(hr)) complain("CreateGeometryShaderWithStreamOutput %s: %08lx; %s", code_key(code).c_str(), hr, why ? why : "D3D11 la rechaza");
+    }
+    Twin* t = put(*PTR(u64, a1), Kind::Shader, s);
+    t->code = code, check_shader(s, code), named_samplers(t, a2, a3);
+    return 0;
+}
 
 static void keep_layout(u64 p, u64 elems, u32 n) {
     Twin* t = put(p, Kind::Layout, nullptr);
@@ -586,6 +647,7 @@ struct Ctx {
     std::vector<Piece> written; // por el juego, desde el último dibujo
     u32 draws = 0, skipped = 0;
     std::vector<Mark> marks;   // depuración (--gpu-marks)
+    u32 named[6]{};            // por etapa: ranuras vacías con el muestreador del motor puesto (named_samplers)
 };
 static std::shared_mutex g_ctx_lock;
 static std::map<u64, Ctx*> g_ctxs;
@@ -663,12 +725,29 @@ static ID3D11Buffer* bound_buffer(u64 p) {
     object<IUnknown>(p, Kind::Buffer);  // solo comprueba la clase
     return p + 1 > 1 ? buffer(twin(p)) : nullptr;
 }
+// Dónde está la cámara, para las pruebas (--live): cbSceneParam de BB (864 bytes), con el plano lejano en 0, la pantalla en 16 y la
+// inversa de vista en 720. La del jugador es la única con el plano lejano en 3000; las demás son sombras y sondas de luz.
+static std::mutex g_camera_lock;
+static std::array<float, 5> g_camera;  // x, y, z y dirección (x, z)
+static void read_camera(const float* f) {
+    if (f[0] != 3000 || f[4] != 1920 || f[5] != 1080) return;
+    std::lock_guard lock(g_camera_lock);
+    g_camera = {f[183], f[187], f[191], f[182], f[190]};
+}
+static void save_camera() {
+    std::lock_guard lock(g_camera_lock);
+    if (FILE* o = _wfopen((g_opt.out + L"\\camera.txt").c_str(), L"wb")) {
+        fprintf(o, "%.2f %.2f %.2f %.1f\n", g_camera[0], g_camera[1], g_camera[2], std::atan2(g_camera[3], g_camera[4]) * 57.29578f);
+        fclose(o);
+    }
+}
 static void update(Ctx* c, Twin* t, u32 sub, const D3D11_BOX* box, const void* src, u32 row, u32 slice) {
     if (!t || !src) return;
     ID3D11Resource* res = t->kind == Kind::Buffer ? static_cast<ID3D11Resource*>(buffer(t)) : static_cast<ID3D11Resource*>(t->obj);
     if (!res) return;
     if (t->kind == Kind::Buffer && t->buf.BindFlags & 4 && box && (box->left || box->right < t->buf.ByteWidth - 15)) return complain("constantes: escritura parcial %u..%u de %u", box->left, box->right, t->buf.ByteWidth);
     c->d3d->UpdateSubresource(res, sub, t->kind == Kind::Buffer && t->buf.BindFlags & 4 ? nullptr : box, src, row, slice);
+    if (g_opt.live && t->kind == Kind::Buffer && t->buf.BindFlags & 4 && t->buf.ByteWidth == 864) read_camera(static_cast<const float*>(src));
 }
 static void flush_maps(Ctx* c) {
     for (const Piece& p : c->written) {
@@ -693,10 +772,17 @@ template <class T, size_t N> static bool changed(const T (&now)[N], const T (&wa
     for (b = N; !memcmp(&now[b - 1], &want[b - 1], sizeof(T)); b--) {}
     return true;
 }
-#define BIND_STAGE(X, field, Iface)                                                                                           \
+// Ranuras que el shader lee por su nombre y el juego deja vacías: el muestreador del motor con ese nombre.
+static u32 unbound_named(const Twin* t, const Stage& want) {
+    u32 m = 0;
+    for (u32 i = 0; t && i < 16; i++) m |= u32(t->named[i] && !want.samplers[i]) << i;
+    return m;
+}
+#define BIND_STAGE(X, field, Iface, k)                                                                                        \
     static bool bind_##X(Ctx* c, const Stage& want, bool all, bool srvs) {                                                    \
         Stage& now = c->now.field;                                                                                            \
-        u32 a, b;                                                                                                             \
+        Twin* t = want.shader ? twin(want.shader) : nullptr;                                                                  \
+        u32 a, b, named = unbound_named(t, want), diff = named ^ c->named[k];                                                 \
         if (all || now.shader != want.shader) c->d3d->X##SetShader(object<Iface>(want.shader, Kind::Shader), nullptr, 0);     \
         if (changed(now.cbs, want.cbs, all, a, b)) {                                                                          \
             ID3D11Buffer* v[14];                                                                                              \
@@ -708,21 +794,26 @@ template <class T, size_t N> static bool changed(const T (&now)[N], const T (&wa
             for (u32 i = a; i < b; i++) v[i] = object<ID3D11ShaderResourceView>(want.srvs[i], Kind::View);                    \
             c->d3d->X##SetShaderResources(a, b - a, v + a);                                                                   \
         }                                                                                                                     \
-        if (changed(now.samplers, want.samplers, all, a, b)) {                                                                \
+        bool moved = changed(now.samplers, want.samplers, all, a, b);                                                         \
+        if (diff) {                                                                                                           \
+            u32 lo = u32(std::countr_zero(diff)), hi = 32 - u32(std::countl_zero(diff));                                     \
+            a = moved ? std::min(a, lo) : lo, b = moved ? std::max(b, hi) : hi, moved = true;                                 \
+        }                                                                                                                     \
+        if (moved) {                                                                                                          \
             ID3D11SamplerState* v[16];                                                                                        \
-            for (u32 i = a; i < b; i++) v[i] = sampler_state(want.samplers[i]);                     \
+            for (u32 i = a; i < b; i++) v[i] = named >> i & 1 ? engine_sampler(t->named[i]) : sampler_state(want.samplers[i]); \
             c->d3d->X##SetSamplers(a, b - a, v + a);                                                                          \
         }                                                                                                                     \
+        c->named[k] = named;                                                                                                  \
         now = want;                                                                                                           \
-        Twin* t = want.shader ? twin(want.shader) : nullptr;                                                                  \
         return !want.shader || (t && t->obj);                                                                                 \
     }
-BIND_STAGE(VS, vs, ID3D11VertexShader)
-BIND_STAGE(HS, hs, ID3D11HullShader)
-BIND_STAGE(DS, ds, ID3D11DomainShader)
-BIND_STAGE(GS, gs, ID3D11GeometryShader)
-BIND_STAGE(PS, ps, ID3D11PixelShader)
-BIND_STAGE(CS, cs, ID3D11ComputeShader)
+BIND_STAGE(VS, vs, ID3D11VertexShader, 0)
+BIND_STAGE(HS, hs, ID3D11HullShader, 1)
+BIND_STAGE(DS, ds, ID3D11DomainShader, 2)
+BIND_STAGE(GS, gs, ID3D11GeometryShader, 3)
+BIND_STAGE(PS, ps, ID3D11PixelShader, 4)
+BIND_STAGE(CS, cs, ID3D11ComputeShader, 5)
 
 static bool begin(Ctx* c, bool compute) {  // ¿hay que ponerlo todo?
     flush_maps(c);
@@ -1316,7 +1407,7 @@ HOOK(Swap_Present) {
     Twin* t = twin(g_back);
     if (back && t && t->obj) g_imm->CopyResource(back, static_cast<ID3D11Resource*>(t->obj));
     u32 n = ++g_presents;
-    if (back && g_live_shot.exchange(false)) save_shot(back, "live");
+    if (back && g_live_shot.exchange(false)) save_camera(), save_shot(back, "live");
     if (back && n % 300 == 0 && !g_opt.play) save_shot(back, ("shot" + std::to_string(n / 300)).c_str());
     if (back) back->Release();
     HRESULT hr = g_swap->Present(0, 0);
@@ -1386,12 +1477,32 @@ static const struct { const char* id; void* fn; void** orig; } g_hooks[] = {
     H(Dev_CreateBuffer), H(Dev_CreateTexture2D), H(Dev_CreateTexture3D), H(Dev_CreateShaderResourceView), H(Dev_CreateRenderTargetView),
     H(Dev_CreateDepthStencilView), H(Dev_CreateUnorderedAccessView), 
     H(Dev_CreateVertexShader), H(Dev_CreatePixelShader), H(Dev_CreateComputeShader),
-    H(Dev_CreateHullShader), H(Dev_CreateDomainShader), H(Dev_CreateGeometryShader), H(Dev_CreateInputLayout), H(Dev_CreateInputLayout2),
+    H(Dev_CreateHullShader), H(Dev_CreateDomainShader), H(Dev_CreateGeometryShader), H(Dev_CreateGeometryShaderWithStreamOutput), H(Dev_CreateInputLayout), H(Dev_CreateInputLayout2),
     H(Ctx_Draw), H(Ctx_DrawIndexed), H(Ctx_DrawInstanced), H(Ctx_DrawIndexedInstanced), H(Ctx_DrawInstancedIndirect), H(Ctx_DrawIndexedInstancedIndirect),
     H(Ctx_ClearState), H(Ctx_CopyStructureCount), H(Ctx_CopyResource), H(Ctx_CopySubresourceRegion),
     H(Ctx_UpdateSubresource), H(Ctx_ResolveSubresource), H(Ctx_Map), H(Ctx_FinishCommandList), H(Ctx_ExecuteCommandList),
     H(Ctx_ExecuteCommandLists), H(Swap_Present),
 };
+
+// Vídeos (movie.cpp). El reproductor de PS4 (0x28FE7C0 en 1.09, 941f887a…; en DS3 PS4, 0x800455440) pide el fotograma y lo copia a
+// sus texturas de luma (+0xC0) y croma (+0xD0) con DMA de Gnm, que no llega a D3D11. Aquí se sube por su contexto de CG2,
+// como DS3 PC sube los de Bink (MVBinkGraphics).
+static thread_local u64 t_movie_player, t_movie_ctx;
+HOOK(movie_draw) {
+    t_movie_player = a0, t_movie_ctx = a1;
+    u64 r = o_movie_draw(PASS);
+    t_movie_player = t_movie_ctx = 0;
+    return r;
+}
+void cg2_movie_frame(const u8* nv12, u32 pitch, u32 height) {
+    if (!t_movie_player || !t_movie_ctx) return complain("vídeo: fotograma fuera del dibujo del reproductor");
+    Use use(t_movie_ctx);
+    Ctx* c = ctx(t_movie_ctx);
+    ID3D11Resource *y = resource(*PTR(u64, t_movie_player + 0xC0)), *uv = resource(*PTR(u64, t_movie_player + 0xD0));
+    if (!y || !uv) return complain("vídeo: texturas sin gemelo");
+    c->d3d->UpdateSubresource(y, 0, nullptr, nv12, pitch, 0);
+    c->d3d->UpdateSubresource(uv, 0, nullptr, nv12 + size_t(pitch) * height, pitch, 0);
+}
 
 void cg2_install() {
     load_pak(L"shaders.pak");
@@ -1415,6 +1526,7 @@ void cg2_install() {
     o_rename = reinterpret_cast<Fn>(hook_function(0x26D0D30, reinterpret_cast<void*>(h_rename)));
     o_ring = reinterpret_cast<Fn>(hook_function(0x26DB1B0, reinterpret_cast<void*>(h_ring)));
     o_gnm_dispatch = reinterpret_cast<Fn>(hook_function(0x1074C50, reinterpret_cast<void*>(h_gnm_dispatch)));
+    o_movie_draw = reinterpret_cast<Fn>(hook_function(0x28FE7C0, reinterpret_cast<void*>(h_movie_draw)));
     hooks_seal();
     logf("CoreGraphics2: %zu métodos, %zu sobre D3D11", g_methods.size(), done);
 }

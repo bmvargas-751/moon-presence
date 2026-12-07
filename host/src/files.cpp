@@ -235,6 +235,12 @@ i64 posix(i64 r) { if (r < 0) { *thread_errno() = int(-r); return -1; } return r
 
 }  // namespace
 
+// Para movie.cpp: Media Foundation abre el vídeo por su ruta de Windows.
+bool guest_path(const char* guest, std::wstring& out) {
+    bool writable = false;
+    return translate(guest, out, writable);
+}
+
 HLE(int, sceKernelOpen, (const char* path, int flags, int)) {
     i64 r = do_open(path, flags);
     logf("abrir %s (flags %#x) = %lld", path ? path : "(nulo)", flags, r);

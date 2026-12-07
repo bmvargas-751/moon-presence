@@ -3,5 +3,19 @@
     "commit": "",
     "pr": "",
     "sessionUrl": false
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "g=\"$CLAUDE_PROJECT_DIR/tools/hooks/guard.py\"; [ ! -f \"$g\" ] || python3 -I \"$g\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }

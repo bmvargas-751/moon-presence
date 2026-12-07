@@ -1,10 +1,21 @@
 #!/bin/bash
 # Abre una prueba en vivo y espera a estar dentro. Se maneja con step.sh y se cierra con close.sh.
 # Uso: host/test/live.sh dream|new|same SEGUNDOS [opciones de bbnative]
+# Freno: tras una caída de la gráfica solo abre con --warp, hasta que pase «trip.sh --check --warp --no-draw».
+# Con 3 caídas en un día, ni así: rodeo, anotarlo en el issue y seguir. BRAKE=off, solo si lo pide el usuario.
 #   dream: copia de la partida del Sueño; new: sin datos de guardado, parado en el arranque; same: la copia que haya
 . "$(dirname "$0")/env.sh"
 save=$1 secs=$2; shift 2 || exit 1
 running bbtest && { echo "ya hay una prueba abierta" >&2; exit 1; }
+note_crash
+case " $* " in
+    *" --warp "*) ;;
+    *)  if [ "${BRAKE:-on}" = on ]; then
+            [ "$(grep -c "^$(date +%F) caída" "$crashes" 2>/dev/null)" -ge 3 ] 2>/dev/null && { echo "freno: 3 caídas hoy. Rodeo, anotarlo en el issue y seguir" >&2; exit 3; }
+            tail -1 "$crashes" 2>/dev/null | grep -q caída && { echo "freno: la última prueba tiró la gráfica. Antes, host/test/trip.sh --check --warp --no-draw" >&2; exit 3; }
+        fi
+        touch "$BB_OUT/on-gpu" ;;
+esac
 input=(--input "$keys") until=4
 case $save in
     dream) rm -rf "$BB_USER"; cp -r "$work/user-dream" "$BB_USER" ;;

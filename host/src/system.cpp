@@ -1,5 +1,5 @@
 // Bibliotecas del sistema de la PS4: respuestas coherentes con una consola sin red, un usuario
-// y un mando. Lo que depende de fases posteriores (audio, partidas, vídeo, GPU) responde lo mínimo.
+// y un mando. Lo que depende de fases posteriores (audio, partidas, GPU) responde lo mínimo.
 #include <algorithm>
 #include "common.h"
 
@@ -295,9 +295,4 @@ HLE(int, sceImeDialogGetResult, (i32* r)) { r[0] = 0; return 0; }
 HLE(int, sceImeDialogTerm, ()) { g_ime = 0; return 0; }
 OK(sceImeDialogAbort);
 
-// Vídeos: sin reproductor todavía; el juego los salta.
-HLE(void*, sceAvPlayerInit, (const void*)) { logf("vídeo: sin reproductor, se salta"); return nullptr; }
-HLE(int, sceAvPlayerPostInit, (void*, const void*)) { return int(0x806A0001); }
-OK(sceAvPlayerClose);
-OK(sceAvPlayerStop);
-OK(sceAvPlayerIsActive);
+// Vídeos: movie.cpp

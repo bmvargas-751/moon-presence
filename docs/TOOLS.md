@@ -93,13 +93,29 @@ host/run.sh --keep-destroyed …      # no suelta lo que el juego destruye (prue
 python3 -I tools/host/selftest.py   # prueba
 ```
 
+### Comparar con DS3
+
+```sh
+python3 -I tools/ds3/compare.py shader <nombre, clave o sha1>            # DXBC de From, GCN de PS4 y nuestro HLSL, a ~/bb-work/compare
+python3 -I tools/ds3/compare.py func <dirección, clase o texto> --code   # la misma función en los tres, decompilada
+```
+
+### Candados (`tools/hooks`)
+
+`pre-commit` y `pre-push`, de git: nada del juego en un commit y nada directo en `main`. `guard.py`, de Claude Code: la partida del usuario no se toca. `host/play.sh` copia la partida en `~/bb-work/respaldo/saves` antes de abrir.
+
 ### Pruebas (`host/test`)
 
 Usan `bbtest.exe`, `modules-test`, `out-test` y `user-test`: nunca el ejecutable, los shaders ni la partida con los que se juega.
 
+**Freno:** si una prueba tira la gráfica, `live.sh` solo abre con `--warp` hasta que pase `trip.sh --check --warp --no-draw`. Con 3 caídas en un día, se deja y se anota.
+
 ```sh
 host/test/build.sh                  # compila en bbtest.exe
 host/test/trip.sh [opciones]        # prueba corta: carga, Sueño y viaje a la clínica (100 s); acaba en «todo bien»
+host/test/newgame.sh                # prueba larga: partida nueva, del título al Sueño, con la introducción, sin manos (6 min); capturas en out-test/newgame/sheet.png
+SKIP=1 STOP=contract host/test/newgame.sh   # salta la introducción con options y para en el creador (1 min)
+python3 -I host/test/walk.py -200.6,210   # lleva al personaje a ese punto (x,z) y dice dónde está; sin puntos, solo lo dice. --live deja la cámara en out-test/camera.txt
 host/test/live.sh dream 1200        # abre en vivo la partida del Sueño; «new», sin datos de guardado
 COLS=4 host/test/step.sh "w - 800" "- cross 150" "- - 300 90 0"   # mueve, pulsa, gira; capturas en out-test/live.png
 host/test/close.sh                  # cierra la prueba
@@ -119,6 +135,7 @@ host/test/install.sh                # pasa lo probado a lo que se juega, con cop
 | `check.cpp` | `--check`: compara lo enlazado con lo que declaran los shaders (tipos, enlaces entre etapas, vistas, vértices, destinos) |
 | `detile.cpp`, `hook.cpp` | Texturas de PS4 a lineales; ganchos sobre funciones del eboot |
 | `video.cpp` | Salida de vídeo: refresco de 59,94 Hz y cambios de búfer, sin ventana |
+| `movie.cpp` | Vídeos del juego: `libSceAvPlayer` sobre Media Foundation (H.264 a NV12, AAC 5.1 a estéreo). El fotograma se sube a las texturas del reproductor en `cg2.cpp` |
 | `gpu.cpp` | **Andamio**: da por terminado cada envío a la GPU sin dibujar. Lo quita la fase 5 |
 | `savedata.cpp` | Partidas en `~/bb-work/host/user/savedata` |
 | `steps.cpp` | Visor: en qué paso (`Clase::STEP_X`) está cada proceso del motor |

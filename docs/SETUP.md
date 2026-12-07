@@ -27,6 +27,7 @@ En Windows con WSL. Las rutas y las opciones de cada herramienta, en `docs/TOOLS
    BB_MODULES=~/bb-work/host/modules tools/shaders/all.sh $BB/dvdroot_ps4
    ```
 
-7. **Compilar y jugar:** `host/build.sh` y `host/play.sh`. Mando de Xbox o compatible; Alt+F4 cierra. Si el volcado está en otra carpeta, `BB_GAME=/ruta host/play.sh`.
+7. **Candados de git:** `git config core.hooksPath tools/hooks`.
+8. **Compilar y jugar:** `host/build.sh` y `host/play.sh`. Mando de Xbox o compatible; Alt+F4 cierra. Si el volcado está en otra carpeta, `BB_GAME=/ruta host/play.sh`.
 
 Esta guía no se ha seguido todavía en un PC limpio.
