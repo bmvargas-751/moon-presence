@@ -2,7 +2,7 @@
 # Prueba corta: carga la partida del Sueño, va a la lápida y viaja a la clínica (unos 100 s). Se comprueba en el registro.
 # Uso: host/test/trip.sh [opciones de bbnative]     capturas: out-test/walk.png (Sueño) y live.png (clínica)
 here=$(dirname "$0"); . "$here/env.sh"
-bad() { grep -aq '887a\|== FALLO' "$log"; }
+bad() { grep -aq "$gone\|== FALLO" "$log"; }
 go() { bad || COLS=3 timeout 100 "$here/step.sh" "$@" >/dev/null 2>&1; }
 "$here/close.sh" && "$here/live.sh" dream 1200 "$@" || exit 1
 grep -aq 'm21_00_00_00.msb' "$log" || go "- cross 150"
@@ -15,7 +15,11 @@ for _ in 1 2 3; do
 done
 go "- - 12000" "- - 5000" "w - 600" "- - 2000"
 "$here/close.sh"
-crashes=$(grep -ac '887a\|== FALLO' "$log") clinic=$(grep -ac '/map/m24_01_00_00/' "$log")
+fails=$(grep -ac "$gone\|== FALLO" "$log") clinic=$(grep -ac '/map/m24_01_00_00/' "$log")
 skipped=$(grep -a 'dibujos por fotograma, ' "$log" | grep -v Scaleform | grep -vc ' 0 saltados')
-echo "caídas $crashes; archivos de la clínica $clinic; $(grep -a 'salud:' "$log" | tail -1 | grep -o '[0-9.]* por segundo'); tramos con dibujos saltados $skipped"
-[ "$crashes" = 0 ] && [ "$clinic" -gt 0 ] && echo "todo bien"
+echo "caídas $fails; archivos de la clínica $clinic; $(grep -a 'salud:' "$log" | tail -1 | grep -o '[0-9.]* por segundo'); tramos con dibujos saltados $skipped"
+found=$(grep -ac 'CHECK: ' "$log")
+[ "$found" = 0 ] || { echo "el validador avisa de $found cosas:"; grep -a 'CHECK: ' "$log" | head -5 | cut -c1-200; }
+[ "$fails" = 0 ] && [ "$clinic" -gt 0 ] && [ "$found" = 0 ] || exit 1
+echo "todo bien"
+case " $* " in *" --check "*) [ ! -f "$crashes" ] || echo "$(date +%F) ok" >> "$crashes" ;; esac  # suelta el freno

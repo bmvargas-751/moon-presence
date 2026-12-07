@@ -1,0 +1,6 @@
+#!/bin/sh
+# Candado de git: a main solo se llega por pull request.
+while read -r _ _ ref _; do
+    [ "$ref" = refs/heads/main ] && { echo "candado: a main solo se llega por pull request" >&2; exit 1; }
+done
+exit 0

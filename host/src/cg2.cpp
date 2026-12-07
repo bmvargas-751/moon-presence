@@ -14,6 +14,7 @@
 #include <dxgi1_4.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <mutex>
@@ -663,12 +664,29 @@ static ID3D11Buffer* bound_buffer(u64 p) {
     object<IUnknown>(p, Kind::Buffer);  // solo comprueba la clase
     return p + 1 > 1 ? buffer(twin(p)) : nullptr;
 }
+// Dónde está la cámara, para las pruebas (--live): cbSceneParam de BB (864 bytes), con el plano lejano en 0, la pantalla en 16 y la
+// inversa de vista en 720. La del jugador es la única con el plano lejano en 3000; las demás son sombras y sondas de luz.
+static std::mutex g_camera_lock;
+static std::array<float, 5> g_camera;  // x, y, z y dirección (x, z)
+static void read_camera(const float* f) {
+    if (f[0] != 3000 || f[4] != 1920 || f[5] != 1080) return;
+    std::lock_guard lock(g_camera_lock);
+    g_camera = {f[183], f[187], f[191], f[182], f[190]};
+}
+static void save_camera() {
+    std::lock_guard lock(g_camera_lock);
+    if (FILE* o = _wfopen((g_opt.out + L"\\camera.txt").c_str(), L"wb")) {
+        fprintf(o, "%.2f %.2f %.2f %.1f\n", g_camera[0], g_camera[1], g_camera[2], std::atan2(g_camera[3], g_camera[4]) * 57.29578f);
+        fclose(o);
+    }
+}
 static void update(Ctx* c, Twin* t, u32 sub, const D3D11_BOX* box, const void* src, u32 row, u32 slice) {
     if (!t || !src) return;
     ID3D11Resource* res = t->kind == Kind::Buffer ? static_cast<ID3D11Resource*>(buffer(t)) : static_cast<ID3D11Resource*>(t->obj);
     if (!res) return;
     if (t->kind == Kind::Buffer && t->buf.BindFlags & 4 && box && (box->left || box->right < t->buf.ByteWidth - 15)) return complain("constantes: escritura parcial %u..%u de %u", box->left, box->right, t->buf.ByteWidth);
     c->d3d->UpdateSubresource(res, sub, t->kind == Kind::Buffer && t->buf.BindFlags & 4 ? nullptr : box, src, row, slice);
+    if (g_opt.live && t->kind == Kind::Buffer && t->buf.BindFlags & 4 && t->buf.ByteWidth == 864) read_camera(static_cast<const float*>(src));
 }
 static void flush_maps(Ctx* c) {
     for (const Piece& p : c->written) {
@@ -1316,7 +1334,7 @@ HOOK(Swap_Present) {
     Twin* t = twin(g_back);
     if (back && t && t->obj) g_imm->CopyResource(back, static_cast<ID3D11Resource*>(t->obj));
     u32 n = ++g_presents;
-    if (back && g_live_shot.exchange(false)) save_shot(back, "live");
+    if (back && g_live_shot.exchange(false)) save_camera(), save_shot(back, "live");
     if (back && n % 300 == 0 && !g_opt.play) save_shot(back, ("shot" + std::to_string(n / 300)).c_str());
     if (back) back->Release();
     HRESULT hr = g_swap->Present(0, 0);

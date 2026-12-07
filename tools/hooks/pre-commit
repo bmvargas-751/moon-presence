@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Candado de git: nada del juego en un commit, y nada directo en main. Se activa con «git config core.hooksPath tools/hooks»."""
+import os
+import re
+import subprocess
+import sys
+
+BAD = {".bin", ".prx", ".sprx", ".elf", ".self", ".exe", ".dll", ".dcx", ".bnd", ".pak", ".bbm", ".gcn", ".sb", ".dxbc", ".ppo", ".vpo", ".cpo", ".flver", ".tpf", ".dds",
+       ".gnf", ".fsb", ".fev", ".at9", ".mp4", ".gfx", ".bmp", ".png", ".jpg", ".jpeg", ".wav", ".log", ".gpr", ".bhd", ".bdt"}
+CODE = re.compile("undefine" + r"d[1248]?\s+\**\w*(?:FUN_|local_|param_|[a-z]{1,3}Var\d)")  # pseudocódigo de Ghidra
+LIMIT = 300_000
+
+
+def git(*a):
+    return subprocess.run(["git", *a], capture_output=True, check=True).stdout
+
+
+def main():
+    errors = []
+    if git("branch", "--show-current").strip() == b"main":
+        errors.append("estás en main: los cambios van en una rama y un pull request")
+    for name in git("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z").decode().split("\0"):
+        if not name:
+            continue
+        data = git("show", f":{name}")
+        if os.path.splitext(name)[1].lower() in BAD:
+            errors.append(f"{name}: tipo de archivo del juego o generado con él")
+        elif b"\0" in data:
+            errors.append(f"{name}: es binario")
+        elif len(data) > LIMIT:
+            errors.append(f"{name}: {len(data):,} bytes; nada del repo pasa de {LIMIT:,}")
+        elif CODE.search(data.decode("utf-8", "replace")):
+            errors.append(f"{name}: parece pseudocódigo decompilado")
+    for e in errors:
+        print("candado:", e, file=sys.stderr)
+    return bool(errors)
+
+
+sys.exit(main())
