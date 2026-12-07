@@ -1,0 +1,58 @@
+clase	metodo	pc_rva	bb_vaddr	evidencia
+CGDeviceContext	ClearState	1920180	2168530	lectura: en BB restaura todos los subobjetos del contexto
+CGDeviceContext	ClearDepthStencilView	19201a0	21685f0	lectura: vista, máscara, profundidad y stencil en los dos lados
+CGDeviceContext	ClearRenderTargetView	1920200	2168630	lectura: una vista y el color
+CGDeviceContext	ClearUnorderedAccessViewUint	1920220	-	no está en BB (CoreGraphics2 1.7.18)
+CGDeviceContext	ClearUnorderedAccessViewFloat	1920240	-	no está en BB (CoreGraphics2 1.7.18)
+CGDeviceContext	CopyResource	1920260	2168660	orden
+CGDeviceContext	CopySubresourceRegion	1920280	2168880	orden
+CGDeviceContext	UpdateSubresource	1920300	2168a20	orden
+CGDeviceContext	ResolveSubresource	1920350	2168b60	orden
+CGDeviceContext	CopyStructureCount	19203c0	2168be0	lectura: búfer, desplazamiento y vista UAV; en PC, ranura 0x188 del contexto
+CGDeviceContext	SOSetTargets	1920c30	21691a0	orden: hueco 4x4 entre órdenes de la tabla
+CGDeviceContext	RSSetState	1920ca0	2169290	orden: hueco 4x4 entre órdenes de la tabla
+CGDeviceContext	RSSetViewports	1920cd0	21692a0	orden: hueco 4x4 entre órdenes de la tabla
+CGDeviceContext	RSSetScissorRects	1920cf0	21692b0	orden: hueco 4x4 entre órdenes de la tabla
+CGDeviceContext	OMSetBlendState	1920ed0	21693f0	orden
+CGDeviceContext	OMSetDepthStencilState	1920f00	2169400	orden
+CGDeviceContext	OMSetEqaaState	1920f30	2169410	orden: vacía en los dos lados
+CGDeviceContext	OMSetRenderTargets	1920f40	2169420	orden
+CGDeviceContext	OMSetRenderTargetsAndUnorderedAccessViews	1920fc0	2169430	orden
+CGDeviceContext	CSSetUnorderedAccessViews	1921260	2169560	orden: hueco 1x1 entre órdenes de la tabla
+CGDeviceContext	DispatchIndirect	1921350	2169640	orden: hueco 1x1 entre órdenes de la tabla
+CGDeviceContext	Map	1921860	2169c30	orden: en BB espera a la GPU (scePthreadYield)
+CGDeviceContext	Unmap	1921940	2169eb0	orden
+CGDeviceContext	Begin	1921960	2169ec0	lectura: en BB separa consulta y predicado por tipo
+CGDeviceContext	End	19219d0	216a070	orden
+CGDeviceContext	GetData	1921a10	216a2f0	orden
+CGDeviceContext	SetPredication	1921a70	216a770	orden
+CGDeviceContext	GetType	1921ac0	216a7c0	lectura: devuelve el tipo de contexto
+CGDevice	CreateInputLayout (código y tamaño)	19250a0	2165650	lectura: 5 argumentos comprobados en los dos lados
+CGDevice	CreateInputLayout (código)	1925210	21657a0	lectura: 4 argumentos comprobados en los dos lados
+CGDevice	CreateBlendState	1925360	21658e0	orden y nombre en PC
+CGDevice	CreateDepthStencilState	19253b0	21659a0	orden y nombre en PC
+CGDevice	CreateRasterizerState	1925400	2165a80	orden y nombre en PC
+CGDevice	CreateSamplerState	1925450	2165b40	orden y nombre en PC
+CGDevice	CreateEqaaState	19254a0	-	no está en BB (CoreGraphics2 1.7.18)
+CGDevice	CreateBuffer	19254f0	2165c10	orden y nombre en PC
+CGDevice	CreateTexture1D	1925600	-	no está en BB (sin usar)
+CGDevice	CreateTexture2D	19256d0	2165f90	orden y nombre en PC
+CGDevice	CreateTexture3D	1925830	2166300	orden y nombre en PC
+CGDevice	CreateDepthStencilView	1925950	2166610	orden y nombre en PC
+CGDevice	CreateRenderTargetView	1925a30	21667a0	orden y nombre en PC
+CGDevice	CreateShaderResourceView	1925b10	21669a0	orden y nombre en PC
+CGDevice	CreateUnorderedAccessView	1925bf0	2166b60	orden y nombre en PC
+CGDevice	CreateVertexShader	1925cc0	2166d00	orden y nombre en PC
+CGDevice	CreateHullShader	1925d30	2166e10	orden y nombre en PC
+CGDevice	CreateDomainShader	1925da0	2166f20	orden y nombre en PC
+CGDevice	CreateGeometryShader	1925e10	2167030	orden y nombre en PC
+CGDevice	CreateGeometryShaderWithStreamOutput	1925e80	2167140	orden
+CGDevice	CreatePixelShader	1926030	21672d0	orden y nombre en PC
+CGDevice	CreateComputeShader	19260a0	21673e0	orden y nombre en PC
+CGDevice	CreateQuery	1926110	21674f0	lectura: el mismo switch de 16 tipos
+CGDevice	CreatePredicate	1926170	21675d0	lectura: dos tipos
+CGSwapChain	GetDesc	21391e0	26d5d50	lectura: copia la descripción
+CGSwapChain	SetFullscreenState	2139230	26d5db0	orden: en BB no hace nada
+CGSwapChain	GetFullscreenState	2139240	26d5dc0	lectura: en BB devuelve falso y nulo
+CGSwapChain	Present	2139260	26d5dd0	lectura: en BB acaba en sceGnmSubmitAndFlipCommandBuffers; la llama GXSwapChainCtrl.cpp
+CGSwapChain	SetGammaCurve	2139210	26d5d90	lectura: los dos guardan la curva de 0x300c bytes

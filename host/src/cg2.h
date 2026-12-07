@@ -1,0 +1,68 @@
+// Lo que comparten CoreGraphics2 (cg2.cpp) y la capa D3D11 de YEBIS (yebis.cpp).
+#pragma once
+#include "common.h"
+
+#include <mutex>
+#include <d3d11.h>
+
+#include <string>
+#include <vector>
+
+// Cada objeto que crea el juego tiene un gemelo de D3D11, por dirección.
+enum class Kind : u8 { None, Buffer, Texture, View, State, Shader, Layout, List, Query };
+struct Twin {
+    u64 serial = 0;                 // no se repite, al contrario que la dirección
+    Kind kind = Kind::None;
+    IUnknown* obj = nullptr;        // recurso, vista, shader o lista
+    D3D11_BUFFER_DESC buf{};        // Buffer
+    D3D11_TEXTURE2D_DESC tex{};     // Texture
+    std::vector<u8> initial;        // Buffer: datos iniciales hasta que se use por primera vez
+    const std::vector<u8>* code = nullptr;        // Shader: DXBC
+    std::vector<D3D11_INPUT_ELEMENT_DESC> elems;  // Layout
+    std::vector<std::string> names;
+    bool ring = false;              // Buffer: dinámico, repartido en trozos (h_ring)
+    u64 guest = 0;
+    bool foreign = false;           // no es del motor (YEBIS, listas)
+    u64 of = 0;                     // View: recurso del juego. En YEBIS, textura del motor envuelta
+    u32 wanted = 0;                 // YEBIS: formato con que la envuelve
+    u32 patch = 1;                  // Shader: puntos de entrada, si es un HS
+};
+extern ID3D11Device* g_dev;
+extern ID3D11DeviceContext* g_imm;
+Twin* twin(u64 p);
+Twin* texture_at(u64 base, u32 width, u32 height);  // la textura del motor cuyos datos están en esa dirección
+Twin* put(u64 p, Kind kind, IUnknown* obj, bool visible = true);
+void complain(const char* fmt, ...);  // una vez por texto
+ID3D11Buffer* buffer(Twin* t);
+ID3D11InputLayout* layout_for(Twin* layout, Twin* vs);
+DXGI_FORMAT depth_view(DXGI_FORMAT base, bool srv);
+const std::vector<u8>* translated(u64 data, u64 size);
+
+// Depuración (--dump-at).
+extern std::atomic<bool> g_tracing;
+void trace(u64 ctx, const char* fmt, ...);
+std::string shown(u64 p);
+std::string shader_key(u64 p);
+std::string code_key(const std::vector<u8>* code);
+void check_shader(IUnknown* s, const std::vector<u8>* code);
+void check_draw(ID3D11DeviceContext* d, u32 count, u32 instances, bool indexed);
+void check_dispatch(ID3D11DeviceContext* d, u32 x, u32 y, u32 z);
+void check_copy(ID3D11Resource* dst, ID3D11Resource* src);
+std::string float_stats(ID3D11Resource* res, DXGI_FORMAT f);
+
+// YEBIS graba en su contexto; se ejecuta en cuanto el motor vuelve a usar el inmediato.
+void yebis_install();
+extern std::recursive_mutex g_imm_lock;  // para usar g_imm
+bool yebis_flush();
+// Scaleform, igual (scaleform.cpp).
+void scaleform_install();
+bool scaleform_flush();
+void scaleform_frame();
+void scaleform_report(double frames);
+
+typedef GUEST u64 (*Fn)(u64, u64, u64, u64, u64, u64, u64, u64, u64, u64);
+#define ARGS u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9
+#define PASS a0, a1, a2, a3, a4, a5, a6, a7, a8, a9
+#define UNUSED (void)a0, (void)a1, (void)a2, (void)a3, (void)a4, (void)a5, (void)a6, (void)a7, (void)a8, (void)a9
+#define HOOK(name) static Fn o_##name; static GUEST u64 h_##name(ARGS)
+#define PTR(T, x) reinterpret_cast<T*>(x)

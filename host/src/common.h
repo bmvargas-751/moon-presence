@@ -1,0 +1,150 @@
+// Tipos y utilidades comunes del host.
+#pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <string_view>
+
+using u8 = uint8_t;
+using u16 = uint16_t;
+using u32 = uint32_t;
+using u64 = uint64_t;
+using i32 = int32_t;
+using i64 = int64_t;
+
+// El juego usa la ABI System V; Windows, la suya. Todo lo que cruza la frontera lleva GUEST.
+#define GUEST __attribute__((sysv_abi))
+
+// errno de FreeBSD (los de la PS4).
+enum : int {
+    G_EPERM = 1, G_ENOENT = 2, G_ESRCH = 3, G_EIO = 5, G_EBADF = 9, G_EDEADLK = 11, G_ENOMEM = 12, G_EACCES = 13,
+    G_EFAULT = 14, G_EBUSY = 16, G_EEXIST = 17, G_ENOTDIR = 20, G_EISDIR = 21, G_EINVAL = 22, G_EMFILE = 24,
+    G_EROFS = 30, G_EAGAIN = 35, G_ETIMEDOUT = 60, G_ENOTEMPTY = 66, G_ENOSYS = 78,
+};
+constexpr int sce_error(int err) { return err ? int(0x80020000u | u32(err)) : 0; }
+
+// ---- Registro de funciones propias que sustituyen a las del sistema de la PS4.
+struct HostSymbol {
+    HostSymbol(const char* name, void* address);
+};
+#define HLE(ret, name, params)                                              \
+    static GUEST ret hle_##name params;                                     \
+    static HostSymbol reg_##name(#name, reinterpret_cast<void*>(&hle_##name)); \
+    static GUEST ret hle_##name params
+#define HLE_ALIAS(name, other) static HostSymbol reg_##name(#name, reinterpret_cast<void*>(&hle_##other))
+#define HLE_OBJECT(name, address) static HostSymbol reg_##name(#name, reinterpret_cast<void*>(address))
+void* find_host_symbol(std::string_view name);
+
+// ---- Registro en pantalla y en run.log.
+void log_open(const std::wstring& path);
+void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+[[noreturn]] void fatal(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+
+// ---- Opciones de la línea de órdenes.
+enum class Trace { First, All, Sequence };
+struct Options {
+    std::wstring game;      // carpeta del juego (/app0), solo lectura
+    std::wstring modules;   // carpeta de los .bbm
+    std::wstring user;      // carpeta donde el juego puede escribir
+    std::wstring out;       // run.log y secuencias
+    Trace trace = Trace::First;
+    std::string stop_at;    // termina con código 0 al llamar a esta función
+    std::string input;      // pulsaciones de prueba: «40:cross,45:options»
+    bool keep_destroyed = false;  // prueba: no soltar lo que el juego destruye
+    double dump_at = 0;         // segundo en que se guardan todos los destinos de dibujo (depuración)
+    bool check = false;        // compara lo enlazado con lo que declaran los shaders (check.cpp)
+    bool warp = false;         // D3D11 por software: no toca la gráfica
+    bool no_draw = false;      // prepara cada dibujo, pero no lo manda
+    bool counts = false;       // depuración: valor de cada contador de partículas en cada paso, a out/counts.txt
+    bool gpu_marks = false;    // depuración: una señal de la GPU tras cada dibujo; si se cae, dice por dónde iba
+    bool debug_layer = false;  // capa de depuración de D3D11, si está instalada
+    bool play = false;      // para jugar: pantalla completa, en primer plano y sin capturas periódicas
+    bool live = false;      // mando por out\pad.txt (host/pad.sh)
+    bool mute = false;      // sin sonido por los altavoces
+    bool wav = false;       // guarda lo que suena en out\audio.wav
+    bool selftest = false;  // prueba libkernel y termina
+    int seconds = 0;        // termina con un volcado de hilos tras N segundos
+};
+extern Options g_opt;
+extern std::atomic<bool> g_live_dump, g_live_shot;  // system.cpp: pide guardar la pantalla
+void live_start();
+struct PadState {  // pad.cpp: el mando, con los valores de la PS4
+    u32 buttons = 0;
+    u8 sticks[4] = {128, 128, 128, 128};  // izquierda x, y; derecha x, y
+    u8 l2 = 0, r2 = 0;
+    u8 touch = 0;  // dedo en el panel: 1 a la izquierda, 2 a la derecha
+};
+void pad_start();
+std::string audio_report();  // audio.cpp: línea de estado
+PadState pad_now();
+void pad_rumble(u8 large, u8 small);
+bool window_focused();  // cg2.cpp
+
+// ---- Módulos cargados (loader.cpp).
+struct Module {
+    std::string name;
+    u8* base = nullptr;
+    u64 size = 0, entry = 0, init = 0, fini = 0, proc_param = 0;
+    u64 tls_vaddr = 0, tls_filesz = 0, tls_memsz = 0, tls_align = 1, tls_offset = 0;
+    u64 eh_hdr = 0, eh_hdr_size = 0, eh_frame = 0, eh_frame_size = 0;
+    struct Segment { u64 vaddr, memsz, flags; } segs[4] = {};
+    int nsegs = 0, id = 0;
+};
+void load_modules();
+Module* module_at(u64 address);
+Module* module_by_id(int id);
+int module_count();
+std::string describe(u64 address);   // «eboot+0x1234»
+void start_modules();                // módulos .prx: su función de inicio
+
+// ---- Hilos (threads.cpp).
+struct Thread;
+extern u32 g_tls_slot;
+Thread* current_thread();
+const char* thread_name(const Thread* t);
+int thread_id(const Thread* t);
+int* thread_errno();
+void run_main_thread();
+void dump_threads();
+void notify_sequence(Thread* t, u32 import);  // traza por hilo (--trace seq)
+void write_sequences();
+
+// ---- Tiempo (kernel.cpp).
+u64 process_time_us();
+void sleep_us(u64 us);
+
+// ---- Colas de eventos (threads.cpp), para vídeo y GPU.
+struct KernelEvent {
+    u64 ident;
+    short filter;
+    u16 flags;
+    u32 fflags;
+    i64 data;
+    void* udata;
+};
+static_assert(sizeof(KernelEvent) == 32);
+struct Equeue;
+void equeue_post(Equeue* eq, const KernelEvent& ev);
+
+// ---- Memoria baja (low.cpp). El juego guarda punteros en 40 bits, como permite la PS4: todo lo que
+// pueda recibir (hilos, pilas, objetos del sistema, código puente) tiene que estar por debajo de 1 TB.
+void low_init();                       // reservas de las dos zonas, antes que nada
+void memory_init();
+void* low_alloc(size_t size);          // bloques pequeños, a cero, alineados a 64
+void low_free(void* p, size_t size);
+void* low_pages(size_t size);          // páginas propias, reservadas y en uso
+struct LowObject {
+    static void* operator new(size_t n) { return low_alloc(n); }
+    static void operator delete(void* p, size_t n) { low_free(p, n); }
+};
+
+std::wstring widen(std::string_view s);
+std::string narrow(std::wstring_view s);

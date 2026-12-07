@@ -1,0 +1,22 @@
+#!/bin/sh
+# Compila bbnative.exe desde WSL con llvm-mingw. Uso: host/build.sh [carpeta de salida]
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+tool=${LLVM_MINGW:-$HOME/tools/llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64}
+out=${1:-$HOME/bb-work/host}
+mkdir -p "$out/obj"
+pids=
+for src in "$here"/src/*.cpp; do
+    "$tool/bin/x86_64-w64-mingw32-clang++" -std=c++20 -O2 -g -Wall -Wextra -Wno-format -municode -D_WIN32_WINNT=0x0A00 \
+        -c "$src" -o "$out/obj/$(basename "$src" .cpp).o" &
+    pids="$pids $!"
+done
+for src in "$here"/third_party/atrac9/*.c; do
+    "$tool/bin/x86_64-w64-mingw32-clang" -O2 -g -w -c "$src" -o "$out/obj/at9_$(basename "$src" .c).o" &
+    pids="$pids $!"
+done
+for p in $pids; do wait "$p"; done
+# Sin ASLR de alta entropía: Windows pone sus pilas y montones por debajo de las zonas fijas del juego.
+"$tool/bin/x86_64-w64-mingw32-clang++" -municode -static -g -Wl,--disable-high-entropy-va -Wl,--disable-dynamicbase \
+    "$out"/obj/*.o -o "$out/bbnative.exe" -lsynchronization -lwinmm -ld3d11 -ldxgi -ldxguid -luser32 -lole32
+echo "$out/bbnative.exe"

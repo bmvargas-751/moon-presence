@@ -1,0 +1,22 @@
+# Nada del juego entra en el repo: volcados, datos extraídos, capturas, shaders, partidas y proyectos de Ghidra.
+/dumps/
+/inventory/
+*.gpr
+*.rep/
+*.bin
+*.prx
+*.sprx
+*.elf
+*.exe
+*.dcx
+*.pak
+*.bbm
+*.gcn
+*.dxbc
+*.mp4
+*.bmp
+*.png
+*.wav
+*.log
+__pycache__/
+.claude/settings.local.json

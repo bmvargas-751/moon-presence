@@ -1,0 +1,37 @@
+# Reglas del repo
+
+Al empezar: `docs/STATUS.md` y los issues con la etiqueta `siguiente`. No rehacer cifras ni inventarios: están en `docs/LOG.md`.
+
+## Método
+
+- **DS3 es el eje.** Ante un fallo, por este orden:
+  1. Buscar el mismo shader, función o efecto en DS3 PS4 (GCN) y DS3 PC (DXBC, D3D11) y comparar.
+  2. `--check --warp --no-draw`, que no toca la gráfica.
+  3. Mirar en internet cómo lo resolvieron otros, solo para aprender.
+  4. La gráfica, al final.
+- No se usa ni se hereda shadPS4, ni se proponen forks de bbhost, bbport o el port de Mrsuss60.
+- Si un fallo no cede en pocos intentos: rodeo, anotarlo en su issue y seguir. Nada de relanzar el juego en bucle.
+- No se dice «causa encontrada» sin haberlo medido.
+
+## Límites
+
+- Nada del juego en el repo ni en los issues: ni binarios, ni assets, ni pseudocódigo decompilado, ni capturas. Todo eso vive en `~/bb-work`.
+- Solo copias propias. Nada del SDK filtrado de Sony.
+- Cada dirección se anota con el hash del binario del que sale.
+- Las pruebas van con `host/test`, nunca con la partida del usuario (`~/bb-work/host/user`). Avisar antes de una prueba que pueda colgar la gráfica.
+
+## Paso a paso de un issue
+
+1. Coger uno con `siguiente`. Rama `N-nombre-corto`, donde `N` es el número del issue.
+2. Seguir sus casillas y marcarlas al cumplirse.
+3. Probar: `host/test/trip.sh`; si se tocó `tools/shaders/hlsl.py`, también `tools/shaders/ds3test.sh`.
+4. Anotar en `docs/LOG.md` qué se probó y con qué cifras. Si cambia una fase, `docs/STATUS.md`.
+5. Commit, push y pull request con `Closes #N`, sin pedir permiso. Si el anterior sigue abierto, se sigue en esa misma rama.
+6. El usuario fusiona; el agente nunca fusiona. Todo cambio en `main` entra así.
+7. Lo probado se pasa a lo que se juega con `host/test/install.sh`.
+
+Lo nuevo que aparezca por el camino va a un issue aparte, en el milestone de su fase.
+
+## Estilo
+
+Documentos, issues, commits y pull requests en español, cortos y sin firma del agente. Código, opciones y nombres de archivo en inglés.

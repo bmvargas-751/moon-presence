@@ -1,0 +1,551 @@
+# Registro
+
+Una entrada por prueba: fecha, versión y hash del binario, qué se probó, resultado y si se cruzó la puerta.
+
+## Binarios
+
+| Juego | Plataforma | Versión | Archivo | sha256 |
+|---|---|---|---|---|
+| Bloodborne | PS4, `CUSA00900` (EE. UU.) | `APP_VER 01.09` | `eboot.bin` (SELF) | `d65f0b4f01d59166aed16f8604196d8b7dd805abbf0758b356e8f1354c9429f9` |
+| Bloodborne | ELF reconstruido | 1.09 | `SPRJ_ps4_Master_LTO.elf` | `941f887a562aae054fac35af8cc8f27cf075f3d4cc2e029fb5ae2a663aaa5ae7` (el que piden bbhost y los ports) |
+| Dark Souls III | PS4, `CUSA07439` (Europa) | `APP_VER 01.00`, sin actualizar | `eboot.bin` (SELF) | `83c9935a75a25033b3006580d7e2d49940cf1c7485df101adbe2a6df57efaa74` |
+| Dark Souls III | ELF reconstruido | 01.00 | `FDP_ps4_Master_LTO.elf` | `d5b7b8847e1d0f6b52eeb939c4e46b6bf23e4e8564af37812a47f6950b0d0871` |
+| Dark Souls III | PC (Steam) | `1.15.2.0` | `DarkSoulsIII.exe` | `ef5e07c55222f14ffddecf2c724a0c2a95cef0d4da0e075b0de0bb108b69498c` |
+
+Rutas: `D:\Emulation\roms\ps4\Bloodborne\CUSA00900`, `D:\Emulation\roms\ps4\Dark Souls 3\Image0`, `C:\Steam\steamapps\common\DARK SOULS III\Game`. Informes en `~/bb-inventario/` (WSL), fuera del repo.
+
+## Entradas
+
+### 2026-12-05 — Fase 0 y fase 1 (ejecutables)
+
+- Los eboot y los `.prx` son SELF con los segmentos **en claro** (firma falsa). `ps4elf.py` reconstruye el ELF en memoria; los datos de `PT_SCE_LIBVERSION` van pegados al final del SELF.
+- Verificación: el ELF reconstruido de BB coincide byte a byte con el hash público de la 1.09.
+
+| Dato | Bloodborne | DS3 PS4 |
+|---|---|---|
+| Proyecto interno | `SPRJ`, build `Master_LTO` | `FDP`, build `Master_LTO` |
+| SDK | `2.00` (`0x02000071`) | `4.00` (`0x04008061`) |
+| Código ejecutable | 81 MiB (incluye datos de solo lectura) | 71 MiB |
+| Imports (NIDs) | `701` (`661` funciones enlazadas) | `779` |
+| Imports comunes con DS3 | `640`; solo BB: `61` (22 de `libSceHttp`, 20 de `libc`) | — |
+| `libSceGnmDriver` | `50` | `110` |
+| SSE4a (`EXTRQ`/`INSERTQ`) | `0` | `0` |
+| Lecturas TLS `mov %fs:0x0` | ~`17.100` | ~`13.800` |
+| `rdtsc` (cota superior) | `3.191` | `2.739` |
+
+- DS3 PC 1.15.2: D3D11 + DXGI, XInput 1.3, FMOD (`fmodex64`, `fmod_event64`), Bink, Steam; lleva SteamStub (`.bind`) y una segunda `.text` de 9 MB.
+- RTTI: DS3 PC conserva ~9.400 nombres de clase (MSVC); en los eboot de PS4 la búsqueda de nombres con espacio de nombres da ~190. DS3 PC es el diccionario de nombres del motor.
+- Contraste con bbhost: su documentación reescribe el TLS en `17.127` puntos, la misma cifra de `mov %fs:0x0` de nuestro inventario. También dice que DS3 PC pone D3D11 bajo la misma capa gráfica (GX) que bbhost lleva a Vulkan.
+- Puerta de la fase 1 (ejecutables): **cruzada**. El inventario de datos sigue en curso.
+- Actualización de DS3 en `updates/`: es una release de la scene en RAR, no un volcado propio. No se usa (regla 1).
+
+### Decisión
+
+Proyecto propio, con DS3 como eje: sustituir el backend de GX de BB como From hizo con DS3 PC. No se parte de bbhost ni de los ports derivados de shadPS4: todos siguen dejando que BB genere comandos de GPU de PS4. Se usan solo para contrastar datos.
+
+### 2026-12-05 — Datos restaurados
+
+- `dvdroot_ps4/parts` tenía 144 enlaces simbólicos rotos del gestor BB Launcher (mod «Vertex Explosion fix»). Apuntaban a `D:\Emulators & Roms\…\Mods-Active`, que ya no existe.
+- Sustituidos por los 144 originales de `Mods-BACKUP`, verificados byte a byte. La copia de seguridad sigue intacta. BB Launcher todavía cree que el mod está activo.
+
+### 2026-12-05 — Pruebas a favor de basarse en DS3
+
+| Evidencia | Dato |
+|---|---|
+| Espacio de nombres del código de juego de DS3 | `NS_SPRJ` (1.631 clases en DS3 PC); `SPRJ` es el proyecto interno de BB |
+| RTTI | DS3 PC: 5.179 clases con espacio de nombres (capas gráficas `GXBS` 173, `GXSR` 115, `GXFFX` 42, `GXSG` 31, `GXVFX` 22). DS3 PS4 y BB: solo las de FMOD |
+| Cadenas compartidas | BB tiene 53.309 (≥ 6 caracteres): 32.664 también en DS3 PS4, 30.186 en DS3 PC, 26.350 en los tres |
+| Archivos `.cpp` nombrados | BB 454, DS3 PC 373, DS3 PS4 400; comunes BB ∩ DS3 PC: 301 |
+| Shaders de YEBIS (`.pso`) | 2.514 nombres en BB y 2.514 en DS3 PC (2.649 en DS3 PS4) |
+| Binarios de shader en el ejecutable | BB 5.493 GCN (`OrbShdr`); DS3 PS4 5.741 GCN; DS3 PC 3.534 DXBC |
+
+### 2026-12-05 — Fase 2a: shaders de YEBIS, BB ↔ DS3 PC
+
+Herramienta: `tools/rosetta/texutil.py` (prueba: `tools/rosetta/selftest.py`). Informe en `~/bb-inventario/rosetta-texutil/`.
+
+- Los dos ejecutables llevan el mismo archivo empaquetado `TexUtil_D3D11`: registros de 256 bytes (nombre, desplazamiento y tamaño en texto) y después los datos. **2.551 shaders en cada uno** (2.514 de píxeles y 37 de vértices) y **los mismos nombres, uno a uno**.
+- BB: contenedor `FXOR` con 2 programas GCN por shader de píxeles y 3 por shader de vértices, y la reflexión con nombres. DS3 PC: DXBC `ps_4_0` / `vs_4_0`.
+
+| Prueba | Pares reales | Control (pares barajados) |
+|---|---|---|
+| Correlación de Spearman entre el tamaño del código en PC y en BB | `0,935` | `0,020`, `−0,012`, `0,001` |
+| Variantes de una misma familia en el mismo orden por tamaño (72 familias) | `93,8 %` | `49,6 %`, `50,3 %`, `50,0 %` |
+| Nombres de la reflexión: «encaja» (descartada como prueba) | `94,8 %` | `21,0 %` (y `73,7 %` «parcial») |
+
+- Conclusión: cada par es el mismo programa compilado para dos máquinas, variante por variante. El postproceso de BB tiene su versión D3D11 escrita por From dentro de `DarkSoulsIII.exe`.
+- Descartado: la comparación de nombres no discrimina, porque casi todos los shaders declaran el mismo bloque de 32 constantes globales. Y la tabla de ranuras de entrada del pie `OrbShdr` no se dejó leer con el formato que se suponía: queda pendiente, sin adivinar.
+- Lo que esto no prueba todavía: que el backend de GX de BB se pueda emparejar con el de DS3 PC. Eso es la fase 2b.
+- Puerta de la fase 2a: **cruzada**.
+
+### 2026-12-05 — Fase 1 (datos)
+
+Herramienta: `tools/inventory/assets.py`. Informes en `~/bb-inventario/bb-assets/` y `~/bb-inventario/ds3ps4-assets/`.
+
+| Dato | Bloodborne | DS3 PS4 |
+|---|---|---|
+| Archivos / tamaño | 28.736 / 29,2 GiB | 15.245 / 21,7 GiB |
+| Contenedores | BND4, BHF4/BDF4, compresión DCX `DFLT` | Los mismos |
+| Formatos comunes | FLVER, TPF, MSB, FFX, Scaleform (`gfx`), Havok (`hkxbdt`), FMOD (`fsb` FSB5 + `fev`) | Los mismos |
+| Modelos de mapa | Sueltos: 11.033 `flver` | Empaquetados: 7.245 `mapbnd` |
+| Shaders de escena | `shaderbnd` (7) | `shaderbdlebnd`: el empaquetado de shaders cambió entre los dos |
+| Solo en uno | `gparambnd`, `paramdefbnd`, `filterparam`, `arealoadlist` | `behbnd`, `texbnd`, `mapbnd` |
+
+- Puerta de la fase 1 (datos): **cruzada**.
+
+### 2026-12-06 — Fase 0: Ghidra instalado; fase 2b preparada
+
+- Ghidra 12.2 (`ghidra_12.2_PUBLIC_20261016.zip`, sha256 `2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67`, publicado por la NSA en la release `Ghidra_12.2_build`).
+- Ghidra 12.2 pide **Java 25** (`application.java.min=25`): se instaló Temurin `25.0.5.1+2` (sha256 de la API de Adoptium, verificado). El JDK 21 que se bajó primero se borró.
+- Todo en `~/tools`, sin sudo. Lanzador: `tools/ghidra/headless.sh`. Prueba: importar y analizar `/bin/true` → `Analysis succeeded`.
+- Nueva herramienta `tools/rosetta/anchors.py` (con su prueba en `tools/rosetta/selftest.py`). Reproduce las cifras de «Pruebas a favor de basarse en DS3»: RTTI DS3 PC `5.179`, DS3 PS4 `191`, BB `179` (todo FMOD en PS4); cadenas de BB también en DS3 PC `30.186`; `.cpp` BB ∩ DS3 PC `301`.
+- Ficha de los ports existentes, comprobada en GitHub: `docs/research/existing-ports.md`.
+- Estado y siguiente paso para retomar: `docs/STATUS.md`.
+
+### 2026-12-06 — Fase 2b: preparación (en curso)
+
+**Steamless no hace falta para el análisis estático.** Entropía por sección de `DarkSoulsIII.exe` (`ef5e07c5…498c`): el `.text` principal (`0x2719e00` bytes) está entre 6,3 y 7,0, lo normal en código x86-64, y empieza con instrucciones válidas; `.bind` (el stub de SteamStub) está en 8,0 y la segunda `.text` (9 MB) en 7,5. `.pdata` declara `222.420` funciones en el `.text` principal y todas empiezan con opcodes corrientes: el stub no cifra el código. Steamless solo haría falta para ejecutar el exe sin Steam, y eso no se necesita.
+
+**GhidraOrbis no sirve:** su última release (`1.0156`, 2026-10-13) llega a Ghidra 12.1.4. Se hizo un convertidor propio.
+
+**Nombres de los imports:** de `idc/ps4libdoc` (rama `4.00`, tarball sha256 `72fa9e7f…380e`) se sacan solo los nombres (16.126); `ps4nid.py` calcula el NID de cada uno, así que un nombre solo se acepta si su hash coincide. Resultado: **701 de 701** imports de BB y **779 de 779** de DS3 PS4 con nombre (los 50 de `libSceGnmDriver` de BB incluidos). Lista en `~/bb-work/ext/ps4-names-4.00.txt`.
+
+**`tools/ghidra/ps4flat.py`** (prueba: `tools/ghidra/selftest.py`): ELF de PS4 → ELF x86-64 corriente en `0x800000000 + vaddr`, con las relocalizaciones aplicadas, un hueco con nombre por import y secciones `.eh_frame`/`.eh_frame_hdr`. Ghidra 12.2 lo importa como `x86:LE:64:default:gcc` sin extensiones.
+
+| Dato | BB 1.09 | DS3 PS4 01.00 |
+|---|---|---|
+| ELF de origen (sha256) | `941f887a…5ae7` | `d5b7b884…0871` |
+| ELF convertido (sha256) | `16b28d0f…dd5e` | `74e0d5f3…7318` |
+| Relocalizaciones aplicadas | RELATIVE `231.478`, R_X86_64_64 `2.838`, JUMP_SLOT `661`, GLOB_DAT `23` | RELATIVE `225.374`, R_X86_64_64 `2.406`, JUMP_SLOT `758` |
+| Inicios de función en `.eh_frame_hdr` | `162.959` | `139.358` |
+
+**Tabla de métodos COM:** `tools/rosetta/comvtbl.py` lee los IDL de Wine (`d3d11.idl`, `dxgi.idl`, `d3dcommon.idl`, `unknwn.idl`; commit `42c95e67`) y da interfaz, índice, desplazamiento, método y número de parámetros: 59 interfaces; `ID3D11DeviceContext` 115 métodos (`DrawIndexed` en `0x60`, 3 parámetros), `ID3D11Device` 43, `IDXGISwapChain::Present` en `0x40`.
+
+**Anclas de texto de GX en los tres ejecutables:** 317 cadenas con «GX» comunes a BB, DS3 PS4 y DS3 PC, entre ellas las categorías `GX.Device`, `GX.Shader`, `GX.State`, `GX.Resource`… y los parámetros `…:GXParamId`.
+
+**Clases de GX en la RTTI de DS3 PC** (403): `GXBS::GXDeviceContext`, `GXTexture2D`, `GXTexture3D`, `GXTextureCube`, `GXRenderTarget2D`, `GXDepthStencilBuffer`, `GXPixelShader`, `GXVertexShader`, `GXComputeShader`, `GXShaderResourceView`, `GXSwapChainOperator`, `GXSR::GXRenderContext`, `GXSR::GXRenderPassContext`…
+
+### 2026-12-06 — Fase 2b: análisis de los ELF de PS4 y emparejamiento DS3 PS4 ↔ BB
+
+**Fallo corregido: Ghidra no crea las funciones de `.eh_frame`.** En el primer análisis de DS3 PS4 solo había `35.930` funciones de las `139.358` que declara `.eh_frame_hdr` (`104.931` sin crear). `ps4flat.py` escribe ahora `<salida>.starts.txt` y `tools/ghidra/scripts/CreateFunctions.java` (`-preScript`) las crea antes del análisis: `139.357/139.357` en DS3 PS4 y `162.958/162.958` en BB.
+
+| Programa en Ghidra | Análisis | Funciones exportadas | Vtables (ABI Itanium) |
+|---|---|---|---|
+| DS3 PS4 (`74e0d5f3…7318`) | 20 min | `140.108` | `12.428` (`2.063` ranuras `__cxa_pure_virtual`) |
+| BB (`16b28d0f…dd5e`) | 32 min | `166.377` | `12.102` |
+
+**BB y DS3 PS4 no salen del mismo clang.** En los `3.319` pares seguros (conjunto de cadenas único en los dos), solo el `4,0 %` tiene la misma secuencia de mnemónicos y el `13,5 %` el mismo número de instrucciones (razón de tamaño: mediana `0,88`); en cambio el `72,1 %` llama al mismo número de funciones. Los SDK distintos (`2.00` y `4.00`) traen versiones distintas del compilador: las huellas exactas no sirven entre los dos; la estructura de llamadas sí.
+
+**Emparejamiento DS3 PS4 ↔ BB** (`gxmap.py --mode same`, con firmas de callees y callers): `24.998` pares (alta `4.763`, media `8.921`, baja `11.314`) y `1.106` vtables. **Validación** (`--holdout 0.2`: se esconden 663 anclas por cadenas y se mira si la propagación las recupera):
+
+| Confianza | Semilla 1 | Semilla 2 |
+|---|---|---|
+| media | `157` bien, `1` mal (`99,4 %`) | `139` bien, `3` mal (`97,9 %`) |
+| baja | `67` bien, `3` mal (`95,7 %`) | `53` bien, `2` mal (`96,4 %`) |
+| sin recuperar | `431` | `460` |
+
+Los pares son fiables; la cobertura es baja (18 % de las funciones de DS3 PS4).
+
+**Gnm, distinto en los dos:** DS3 PS4 llama a `108` funciones `sceGnm*` desde `400` funciones; BB a `45` desde `151`. BB no llama nunca a `sceGnmDrawIndex`, `sceGnmDispatchDirect` ni `sceGnmSetVgtControl` (DS3 PS4: 9 funciones cada una); solo BB usa `sceGnmSetPsShader`, `sceGnmSetCsShader`, `sceGnmUpdatePsShader` y `sceGnmDrawInitDefaultHardwareState200`. Solo `17` de las 400 funciones Gnm de DS3 PS4 tienen pareja en BB.
+
+**BB escribe los paquetes de draw en su propio código.** Nueva columna `pm4` en `ExportFeatures.java`: cabeceras PM4 de tipo 3 que aparecen como constantes (código de operación conocido, flags ≤ 3). DS3 PS4: `644` funciones con cabeceras PM4 y **ninguna** de draw o dispatch (las hace el driver). BB: `334`, y `15` con `DRAW*`/`DISPATCH*` (vaddr del ELF `941f887a…5ae7`):
+
+| vaddr | Paquete | Llamadores |
+|---|---|---|
+| `0x10740a0`, `0x1074360` | `DRAW_INDEX_2` | 1, 3 |
+| `0x10741b0`, `0x1074250` | `DRAW_INDEX_AUTO` | 9, 0 |
+| `0x1074420` | `DRAW_INDEX_OFFSET_2` | 5 |
+| `0x10744d0`, `0x10745d0`, `0x10746f0`, `0x10747f0` | `DRAW_INDIRECT`, `DRAW_INDIRECT_MULTI`, `DRAW_INDEX_INDIRECT`, `DRAW_INDEX_INDIRECT_MULTI` | 1, 0, 1, 0 |
+| `0x1074c50`, `0x1074d10`, `0x108a350`, `0x108a410` | `DISPATCH_DIRECT` | 13, 0, 1, 0 |
+| `0x1074de0`, `0x1074e80` | `DISPATCH_INDIRECT` | 3, 0 |
+
+Llamadores directos: `35` (3 en vtables); a dos niveles: `101` (17 en vtables). Es el fondo del camino de dibujo de BB: el backend de GX está por encima, en esos llamadores.
+
+**Pista sin confirmar:** DS3 PS4 contiene una sola vez la ruta `E:\__d\repos\orbisd3d\Library\src\gnmx\lwgfxcontext.cpp` (un archivo de Gnmx compilado dentro de un repositorio llamado `orbisd3d`). BB y DS3 PC no la tienen. Con un solo dato no se afirma nada sobre una capa tipo D3D11 en DS3 PS4.
+
+### 2026-12-06 — DS3 PC: análisis perdido y relanzado por etapas
+
+**El primer análisis de DS3 PC se perdió entero.** Empezó a las 00:09 de una sola vez (`-import` con análisis). El log calla desde las 01:01 y el PC se apagó antes de que terminara. Ghidra sin ventana solo guarda al final, así que el proyecto quedó vacío (`32K`) y con un bloqueo viejo.
+
+**Causa probable de la tardanza:** en un PE, Ghidra 12.2 activa por defecto `Decompiler Parameter ID`, que decompila cada función (en DS3 PC, `222.420`). En los ELF de BB y DS3 PS4 viene apagado y no corrió: sus análisis fueron `Decompiler Switch Analysis` `222 s` y `Call Convention ID` `7 s`, `18–30 min` en total.
+
+**Arreglo:** `tools/ghidra/staged.sh` (etapas que se guardan por separado y se reanudan) y `tools/ghidra/scripts/SetAnalyzers.java` (`skip-decompiler`, `like-ps4`). Etapa 2 sin decompilador; etapa 3 como en PS4: switch y convención de llamada sí, `Parameter ID` no, para que los tres análisis sean comparables. Probado con una DLL pequeña: las tres etapas guardan, cada una corre los analizadores esperados y al relanzar se saltan las hechas.
+
+**Segundo intento parado a mano (13:09, tras 1 h 58 min en la etapa 2).** El volcado de hilos de Java mostraba siempre `ConstantPropagationAnalyzer` / `X86Analyzer.flowConstants` (el analizador de constantes de x86): más de 80 min, frente a `234–240 s` en BB y DS3 PS4. Causa: la segunda `.text` de DS3 PC.
+
+- Saltos `JMP rel32` desde el `.text` principal hacia la segunda `.text` (`0x144dbd000`, `0x903c00` bytes, entropía 7,5): `16.483`, cada uno a un destino distinto. Control con ventanas del mismo tamaño: `1.358` y `2.943` en `.rdata`, `389` en memoria sin mapear. `CALL rel32`: `544` hacia `271` destinos.
+- El punto de entrada (`0x1456c1310`) cae en `.bind` (SteamStub, entropía 8,0).
+- Lectura: una protección contra manipulaciones con trampolines en la segunda `.text`; Ghidra seguía los saltos y desensamblaba bytes cifrados u ofuscados. No se confirma qué protección es.
+
+**Arreglo:** `tools/ghidra/scripts/ExcludeBlocks.java` deja sin bytes la segunda `.text` y `.bind` en la etapa 1 (`EXCLUDE_BLOCKS` en `staged.sh`); las direcciones siguen existiendo, así que los saltos quedan como referencias. Probado al importar el exe real en un proyecto aparte. Coste conocido: en las funciones con un trampolín, Ghidra no sigue el código posterior al salto; se podrá recuperar con los rangos de `.pdata`. Tercer intento lanzado a las 13:11; logs del segundo en `~/bb-work/ds3pc/staged-intento2-sin-exclusion/`.
+
+**Tercer intento, etapa 2 relanzada sin el analizador de constantes (14:15).** Sin la zona cifrada, `x86 Constant Reference Analyzer` empezó hacia las 13:38 (27 min dentro de la etapa) y a las 14:15 seguía (`~36 min`; en BB y DS3 PS4, `234–240 s`). El volcado de hilos muestra a los hilos de análisis turnándose el candado de la base de datos (`db.DBHandle`) al leer el contexto de registros: avanza con 1-2 núcleos. Medida previa en `d3d11.dll` de Windows (con / sin el analizador): referencias del código a cadenas `734` / `674` (se conserva el 92 %), a otros datos `16.368` / `8.978`, funciones `8.286` / `8.224`. Plan B: `STAGE2_MODES="skip-decompiler no-const"` (modo `no-const` de `SetAnalyzers.java`); la etapa 3 lo mantiene apagado. La etapa 1 guardada se reutilizó; logs de la etapa parada en `~/bb-work/ds3pc/staged/etapa2-intento3-con-const/`. Diferencia con PS4 a tener en cuenta al emparejar: allí sí corrió este analizador.
+
+**Qué analizadores necesita `ExportFeatures.java` (medido en `d3d11.dll` de Windows, 15:00).** Exportación con análisis completo / plan B (sin decompilador ni constantes) / mínimo (además sin pila, escalares, Function ID, Variadic, tablas de direcciones y Shared Return Calls) / mínimo con escalares / plan B sin pila:
+
+| Análisis | Tiempo | Funciones | Llamadas | Cadenas |
+|---|---|---|---|---|
+| completo | 57 s | 8.014 | 21.022 | 456 |
+| plan B | 30 s | 8.008 | 20.910 | 455 |
+| plan B sin pila | 16 s | 8.008 | 20.910 | 455 |
+| mínimo | 10 s | 7.941 | 20.821 | **7** |
+| mínimo con escalares | 14 s | 7.941 | 20.821 | 452 |
+
+`Scalar Operand References` es el que crea las referencias a cadenas de las que vive el emparejamiento; `Stack` no cambia nada de la exportación; el de constantes casi nada. Orden de Ghidra 12.2: constantes y escalares en `REFERENCE_ANALYSIS` (antes), pila en `DATA_TYPE_PROPOGATION` (después). En DS3 PC la etapa 2 (14:15) llegó a escalares hacia las 14:5x y avanza con un solo hilo, con el mismo cuello de botella (búsquedas del contexto de registros en la base de datos). La etapa 3 pasa a `only-switch` (solo `Decompiler Switch Analysis`), en `~/bb-work/ds3pc/staged/config.sh`, que `staged.sh` carga en cada etapa.
+
+**16:10: etapa 2 en `Function ID`** (los escalares ya pasaron). Todos los volcados de hilos de hoy (constantes, escalares, Function ID) caen en el mismo sitio: la lectura del contexto de instrucción (`InstructionDB.getRegisterValue` → `AddressRangeMapDB.getValue` → iterador de la base de datos). Hipótesis probada y **no confirmada**: que el analizador TEB (solo en PE; guarda `GS_OFFSET` en `200` rangos en `d3d11.dll`) obligara a ir a la base de datos. En `d3d11.dll`, sin él, la exportación es idéntica y los tiempos apenas cambian (pila `9,8` → `7,7 s`). DS3 PC tras la etapa 1: `163.299` funciones ya creadas por el cargador y ningún rango de contexto guardado.
+
+### 2026-12-06 — Paso 4: cobertura DS3 PS4 ↔ BB
+
+**Nueva regla en `gxmap.py`: propagación por orden de direcciones.** El enlazador deja juntas las funciones de un mismo `.cpp` en los dos ejecutables: el `89,6 %` de los pares «alta» consecutivos (ordenados por la dirección de DS3 PS4) también va en orden en BB. Entre dos pares seguros consecutivos (alta o media) en el mismo orden y a menos de `0x8000` bytes, las funciones sin pareja del hueco (hasta 6 por lado) se alinean por orden, con la misma similitud que el resto. Huecos 1×1 entre pares seguros: `724`; 2×2: `318`; 3×3: `223`. Rondas por defecto: 20 (para cuando no sale nada nuevo; converge en la 9.ª). Prueba nueva en `tools/rosetta/selftest.py`.
+
+| `--mode same`, DS3 PS4 ↔ BB | Sin orden | Con orden |
+|---|---|---|
+| Pares | `25.013` (alta 4.763, media 9.003, baja 11.247) | `30.102` (alta 4.763, media 12.354, baja 12.985) |
+| Holdout semilla 1: media / baja | `157`/`1` (99,4 %) · `67`/`3` (95,7 %) · sin recuperar `431` | `205`/`1` (99,5 %) · `91`/`5` (94,8 %) · `357` |
+| Holdout semilla 2: media / baja | `138`/`3` (97,9 %) · `53`/`2` (96,4 %) · `461` | `189`/`3` (98,4 %) · `81`/`2` (97,6 %) · `382` |
+
+(Antes de esta regla el mapa daba `25.013`, no los `24.998` anotados más arriba, que son de una versión anterior del script. Es determinista: mismo resultado con cualquier `PYTHONHASHSEED`.) Mapa nuevo en `~/bb-work/map/ps4-bb/`; el anterior, en `~/bb-work/map/ps4-bb-sin-orden/`.
+
+**La zona de GX casi no mejora.** Cobertura por nivel sobre las funciones que tocan Gnm (nivel 0: DS3 PS4 importa `sceGnm*`; BB importa `sceGnm*` o escribe PM4):
+
+| Nivel | DS3 PS4 con pareja | BB con pareja |
+|---|---|---|
+| 0 | `20` → `30` de 400 | `100` → `148` de 468 |
+| 1 | `47` → `48` de 445 | `98` → `101` de 315 |
+| 2 | `40` → `41` de 166 | `31` de 178 |
+| 3 | `49` → `52` de 160 | `29` → `32` de 238 |
+
+Probado sin éxito: (1) normalizar los imports de Gnm entre SDK (`SetPsShader350` = `SetPsShader`; `sceGnmDrawIndexAuto` = el PM4 `DRAW_INDEX_AUTO` que escribe BB): el mismo número de pares; (2) anclas por el conjunto de operaciones de GPU alcanzables (profundidad 0-2): precisas (todas las que ya tenían pareja coinciden) pero solo 1-5 nuevas; (3) firmas de callees con las operaciones de GPU de los callees sin pareja: 1 clave común. Lectura: la capa de Sony (Gnm, Gnmx) cambia entre el SDK `2.00` de BB y el `4.00` de DS3 PS4 (BB escribe los draws en su propio código; DS3 PS4 llama a `sceGnmDraw*` y lleva además Gnmx de `orbisd3d`), y el código de GX tiene muy pocas cadenas. La zona de GX hay que atacarla desde arriba (las clases de From, con los nombres de la RTTI de DS3 PC), no desde Gnm.
+
+### 2026-12-06 — DS3 PC sin Ghidra: `tools/pc/peexport.py`
+
+**El tercer intento con Ghidra falló a las 16:39** tras 144 min de la etapa 2: `OutOfMemoryError: Java heap space` en `Create Address Tables` (analizador 22 de 26; Java pasó de 7,9 a 10,8 GB en 4 min). Se deja Ghidra para DS3 PC.
+
+**Extractor propio** (`tools/pc/peexport.py`, mismo formato que `ExportFeatures.java`): vtables por la RTTI de MSVC (COL con `pSelf` = su RVA → TypeDescriptor → vftable en `[-1]`); funciones por `.pdata` (las encadenadas son trozos de la madre) más hojas sin `.pdata` (destinos de `call` directos, `lea` relativos a RIP hacia código y ranuras de vtable, hasta el primer `int3`); instrucciones con `objdump -d -M intel` sobre cada rango (también el código que sigue a los saltos hacia la zona cifrada). Validado contra la exportación de Ghidra de `d3d11.dll`: callees idénticos en el `98,6 %` de las funciones (`99,6 %` de los callees de Ghidra), imports `98,1 %`, cadenas `99,9 %`; todas sus funciones existen en Ghidra (Ghidra tiene un 11 % más, sobre todo trozos internos). Tamaño e instrucciones no coinciden (rango de `.pdata` frente a cuerpo por flujo).
+
+DS3 PC (`ef5e07c5…498c`, sin la segunda `.text` ni `.bind`): `61 s`; `10.692` vftables (`96.224` ranuras; `382` de clases GX con `1.810` métodos distintos); `187.702` funciones (`163.299` de `.pdata`); con callees `133.223`, con cadenas `23.264`, con vcalls `46.683`. Salida en `~/bb-work/ds3pc/export-propio/`.
+
+**Emparejamiento DS3 PC ↔ DS3 PS4** (`gxmap.py --mode cross`, 9 s): `4.435` pares (alta `2.092`, media `347`, baja `1.996`), `205` vtables. Holdout: media `24`/`0` y `26`/`1`; baja `41`/`3` (93,2 %) y `30`/`2` (93,8 %); sin recuperar `350` y `359` de `418`. **Métodos de GX de DS3 PC que llegan a BB** (PC → PS4 → BB): `44` de `1.810` (GXSR `33`, GXSG `10`, GXFFX `1`, GXBS `0`). Cuello de botella: el emparejamiento entre compiladores (solo `205` de ~10.000 vtables).
+
+Pendiente: pruebas de `peexport.py` en `tools/pc/` (validado solo contra `d3d11.dll`).
+
+**Vtables por su forma (`gxmap.py`, paso 0).** Cada ranura se resume en «virtual pura» o en cuántas vtables comparten su destino (1, 2-3, 4-9, 10-29, 30+, que refleja la herencia); entre MSVC e Itanium los dos destructores de Itanium cuentan como uno (el 85 % de las vtables ya emparejadas tiene exactamente una ranura más en PS4). Una firma única en los dos lados empareja las vtables, con un voto (sus ranuras salen como pares «baja» si la similitud llega a 0,35). El manejador de virtuales puras sin nombre (PE de `peexport.py`) se reconoce por ser, con mucho, el destino más repetido. Prueba previa: coincide con 38 de 39 vtables ya emparejadas por votos.
+
+| Mapa | Antes | Con forma | Holdout (media · baja) |
+|---|---|---|---|
+| DS3 PC ↔ DS3 PS4 | `4.435` pares, `205` vtables | `5.643` pares, `390` vtables (`215` por forma) | `24/0`, `25/1` · `44/3` (93,6 %), `36/2` (94,7 %) |
+| DS3 PS4 ↔ BB | `30.102` pares, `1.243` vtables | `32.183` pares, `1.551` vtables (`497` por forma) | `202/1`, `183/4` · `96/5` (95,0 %), `95/2` (97,9 %) |
+
+Mapas nuevos en `~/bb-work/map/pc-ps4/` y `~/bb-work/map/ps4-bb/` (los anteriores, con sufijo `-sin-forma`). Métodos de GX de DS3 PC con pareja en DS3 PS4: `89` → `137`; hasta BB: `44` → `57` (GXSR `40`, GXSG `10`, GXFFX `7`). **GXBS sigue en 0:** solo 4 de sus 158 vtables se emparejan con DS3 PS4 y ninguna llega a BB. Lectura: GXBS es la capa que habla con la API gráfica; su código es distinto por fuerza en PC (D3D11) y PS4 (Gnm), y muchas de sus vtables son pequeñas (firmas repetidas). Para GXBS hace falta emparejar por interfaz (las llamadas virtuales que le hacen las capas de arriba ya emparejadas), no por el código.
+
+### 2026-12-06 — La costura es `CoreGraphics2`, no GXBS: backend de BB emparejado con DS3 PC
+
+**La premisa anterior era falsa.** GXBS no habla con la API gráfica ni se la llama por vtable para eso. Debajo está `CoreGraphics2` (espacio `DLCG2`), y sus clases solo tienen el destructor virtual: GX la llama con llamadas directas. Versiones (cadenas de los ejecutables): BB `CoreGraphics2 v1.7.18` y `GraphicsFramework v0.147.3`; DS3 PS4 `v1.13.10` y `v1.34.32`; DS3 PC `v1.13.10` y `v1.34.33`. En PS4 la implementación está en `CoreGraphics2\Source\Detail\gnm\`. From portó DS3 cambiando esa implementación por la de D3D11.
+
+**Arreglo de `peexport.py`.** Entre funciones, DS3 PC lleva bytes basura que desalineaban el desensamblado lineal. Ahora `objdump` lee un ELF temporal con un símbolo por función. Funciones: `187.702` → `220.461`; callees `348.031` → `362.675`; 2 min. Los saltos de cola virtuales van en la columna nueva `vjumps`. Prueba: `tools/pc/selftest.py`. Exportación anterior: `~/bb-work/ds3pc/export-propio-sin-sincronia/`.
+
+**`gxmap.py`.** La regla de orden queda solo para `same`. En `cross`, con 8 semillas de holdout, la precisión de «baja» era `90,3 %` con ella y `95,4 %` sin ella, a cambio de 79 pares. Opción nueva `--seeds`.
+
+| Mapa | Pares | Holdout, 8 semillas (media · baja) |
+|---|---|---|
+| DS3 PC ↔ DS3 PS4 | `6.829` (antes `5.643`) | `151/6` (96,2 %) · `268/13` (95,4 %) |
+| DS3 PC ↔ BB, directo, con semillas | `10.574` | `533/17` (96,9 %) · `495/14` (97,2 %) |
+
+El camino directo rinde más que pasar por DS3 PS4, donde el compilador fundió más funciones.
+
+**`cg2map.py`: tabla de órdenes.** `CoreGraphics2` graba listas de órdenes: un byte de código más los argumentos, en bloques de `0x610` bytes. Una tabla de punteros da la función que reproduce cada orden: DS3 PC `0x3a3a0e8` (RVA), BB `0x52b9fb8` (vaddr), 36 entradas en los dos y en el mismo orden. Cada una llama a un método del contexto. De `93` métodos (contexto, dispositivo y cadena de presentación), `89` tienen pareja en BB: `36` por la tabla, `14` leídos en el código y `39` por el orden de las funciones (17 de ellos con el nombre en una cadena de PC). Resultado en `docs/engine-map.md`; los leídos y los de orden, en `tools/rosetta/cg2_methods.tsv`.
+
+Validación: sembrando la mitad de los métodos (6 repartos), las funciones nuevas de arriba aciertan `33` de `35` usos de la mitad oculta con confianza media y `44` de `59` con baja; control barajado, `2`–`13 %`. Sin semillas: `10` de `13` frente a `3,6 %`. Las semillas apenas hacen crecer el mapa (`10.428` → `10.574`) y los métodos virtuales de GXBS siguen sin pareja: ya no hacen falta, porque GX se queda como está y se sustituye lo de debajo.
+
+**Los métodos vacíos de BB reciben sus argumentos.** `VSSetShader`, `PSSetShader`, `RSSetState`, `IASetPrimitiveTopology`, `OMSetBlendState` y `OMSetRenderTargets` son un `ret` (o guardan un byte): el estado se guarda en una copia dentro del contexto y se aplica al dibujar. Aun así, el argumento `rdx` está preparado en `372` de `373` sitios de llamada. **Corrección (fase 5):** eso no basta para engancharlos; muchos métodos están incrustados en quien los llama, y el estado se lee del contexto al dibujar.
+
+**Quién usa Gnm sin pasar por `CoreGraphics2`** (por zonas de dirección y cadenas vecinas; `102` funciones de `CoreGraphics2` llaman a Gnm):
+
+| Grupo | Funciones | Nota |
+|---|---|---|
+| YEBIS y una capa D3D11 sobre Gnm (`ID3D11Device`, `IDXGIFactory1`…, `0x11d0000`–`0x11fffff`, `0x2a30000`–`0x2a4ffff`) | ~225 | YEBIS de BB ya habla D3D11 a través de esa capa |
+| Scaleform (`HAL::…`, `0x330000`, `0x3a0000`, `0x24b0000`–`0x24cffff`) | ~41 | Su HAL de PS4 |
+| Utilidades de shaders (`0x109d000`–`0x10affff`) | 28 | Lectura de binarios de shader |
+| GX y juego | 9 | `0x1f5c1b0`, `0x1f60860`, `0x1f62640`, `0x1f644e0` (cómputo asíncrono), `0x21a2270`, `0x21a2320` (dispatch), `0x21d2dd0`, `0x21d5f80` (LUT del desenfoque), `0x2250690` (predicación) |
+
+Sin resolver: `ExecuteCommandList`, `FinishCommandList` y `Flush` (candidatas en BB: `0x216a7d0`, `0x216a980`, `0x216aca0`), `ResizeBuffers`, y la creación del dispositivo y de la cadena de presentación.
+
+### 2026-12-06 — Fase 3: el eboot de BB corre en Windows. Puerta cruzada
+
+Binarios: ELF de BB `941f887a…`, `libc.prx` `9190c68ea3e1f5ce…`, `libSceFios2.prx` `8d52cf49b87b8127…` (sha256 del ELF reconstruido). PC: Ryzen 5 9600X, 32 GB, Windows `10.0.26300`.
+
+**Cómo funciona.** `tools/host/pack.py` pasa cada módulo a `.bbm`. `bbnative.exe` (`host/`) los coloca en `0x800000000` (la base de Ghidra), aplica relocalizaciones, une los imports y salta a la entrada. `libc` y `Fios2` son los del propio juego: cubren `256` imports. No hay traducción de código: se cambian `17.127` instrucciones, todas `mov rax, fs:[0]` → `mov rax, gs:[ranura TLS]`, del mismo tamaño (9 bytes).
+
+| Puerta | Resultado |
+|---|---|
+| Llega a `sceVideoOutOpen` sin fallo | `40` de `40` ejecuciones |
+| Misma secuencia de llamadas | Hilo principal: `28.334` llamadas (repeticiones seguidas cuentan una), idénticas en las 40. `GXRenderThread` y los `EzWorkPool`, también |
+| Hilos que varían | Los de sonido (FMOD, `MOMainThread`): siguen un reloj y el corte les cae en sitios distintos |
+
+Se repite con `host/gate3.sh 40`.
+
+**Más allá de la puerta:** 12 de 12 ejecuciones acaban en el mismo punto. El juego registra 3 búferes de `1920x1080`, carga `gxshader.shaderbnd.dcx`, texturas y menús, arranca Havok, llega a 40 hilos, manda su primer fotograma y `GXRenderThread` espera el aviso de que se ha mostrado (`eboot+0x26d6f2b`).
+
+**Lo que hubo que aprender:**
+
+- El juego guarda punteros en 40 bits (su cerrojo, `eboot+0x2036900`, mete ahí el identificador de hilo). Hilos, pilas y objetos del sistema van por debajo de 1 TB (`low.cpp`).
+- Con el ASLR de alta entropía, Windows pone a veces sus pilas en las zonas del juego (2 de 10 arranques fallaban). El `.exe` se enlaza sin él y reserva sus zonas lo primero.
+- La cola de trabajos (`eboot+0x208bf20`) no vuelve a comprobar tras esperar: un despertar de más la rompe. Las condiciones despiertan exactamente a un hilo por aviso.
+- Memoria directa que pide: unos `4,5 GB`, sin direcciones fijas.
+
+**Por comprobar en la consola:** tamaño total de la memoria directa (puesto a `4.800 MB`).
+
+**Compilador:** llvm-mingw `20261202` desde WSL, en lugar de CMake + clang-cl. No hay que instalar nada en Windows.
+
+### 2026-12-06 — Fase 4: dentro de la partida a 30 fps, sin dibujar. Puerta cruzada
+
+Binario: ELF de BB `941f887a…`.
+
+**Andamio de GPU (`host/src/gpu.cpp`).** Recorre los paquetes PM4 y ejecuta solo lo que el motor usa para saber por dónde va la GPU: marcas de fin (`EVENT_WRITE_EOP`, `EVENT_WRITE_EOS`, `RELEASE_MEM`), `WAIT_REG_MEM`, `WRITE_DATA`, `DMA_DATA` y el resultado de las consultas de visibilidad. Un hilo por cola. No dibuja, y la fase 5 lo quita. La salida de vídeo marca `59,94 Hz`.
+
+**Recorrido comprobado** (pulsaciones con `--input`, segundos desde el arranque):
+
+| Momento | Qué hace el juego |
+|---|---|
+| 3,4 s | Logos de Sony, Japan Studio y From |
+| 17 s | Pantalla de título |
+| Primera X | Crea la partida `SPRJ0005` (11 archivos) |
+| Partida nueva | Salta el vídeo, creador de personaje, pide el nombre, guarda |
+| Carga | `m24_01_00_00` en unos 7,5 s; luego, 30 fps dentro del mapa |
+| Siguiente arranque | Avisa de que no se salió bien (se cortó el proceso); tras X, «Continuar» carga la partida |
+
+Para partida nueva desde cero: `--input 22:cross,24:cross,26:cross,28:cross,34:up,35.5:cross,37:up,38.5:cross,42:cross,45:up,46.5:cross,48:left,49.5:cross`. Para continuar: `5:cross,24:cross,27:cross,30:cross,33:cross`.
+
+**Visor de pasos (`steps.cpp`).** El motor guarda cada proceso como una máquina de pasos (`FD4StepTemplate`). El juego rellena al arrancar 87 tablas de `{función, ajuste, nombre L"Clase::STEP_X"}`; el objeto lleva su vtable en `+0`, la tabla en `+8` o `+0x10`, el paso actual en `+0x58` y el siguiente en `+0x5c`. El volcado de `--seconds` dice en qué paso está cada uno.
+
+**Pruebas:** `host/run.sh --selftest`, 30 comprobaciones de `libkernel` llamadas como las llama el juego. La puerta 3 sigue dando la misma secuencia (10 de 10).
+
+**Fuera de esta fase:** AT9 (`sceAjmInstanceCreate` da error: sin sonido), vídeos (`sceAvPlayerInit` devuelve nulo: se saltan), mando real y ventana.
+
+**Puerta (30 min sin fallos ni crecimiento de memoria):**
+
+| Prueba | Duración | Fotogramas por segundo | En uso, 2 min → final | Reservada por el proceso |
+|---|---|---|---|---|
+| Título | 31 min, 0 fallos | 30,0 | `1.273` → `1.273 MB` | `5.139 MB`, fija |
+| Dentro de la partida (`host/gate4.sh 31`) | 32 min, 0 fallos | media `30,00`, mínimo `29,9` | `2.750` → `2.764 MB`; los últimos 8 min, quieta | `5.147 MB`, fija |
+
+Los `14 MB` son páginas de la memoria ya reservada que el juego toca por primera vez: la reservada no cambia. A los 146 s el juego guarda solo. El personaje no se movió en la prueba; jugar de verdad durante horas es la prueba de la fase 7.
+
+### 2026-12-06 — Fase 5: del arranque a la escena inicial, en D3D11
+
+Binario: ELF de BB `941f887a…`; direcciones como RVA del eboot.
+
+**Estado del contexto.** `GuestState` está en contexto + `0xB730` y se lee en cada dibujo:
+
+| Desplazamiento | Campo |
+|---|---|
+| `0x000` / `0x008` | Layout / topología |
+| `0x010` / `0x018` / `0x01C` | Búfer de índices / formato / desplazamiento |
+| `0x020` / `0x120` / `0x1A0` | Vértices[32] / pasos / desplazamientos |
+| `0x240` / `0x248` / `0x3C8` | Rasterizador / viewports[16] / scissors[16] |
+| `0x4D0` / `0x4D8` / `0x568` / `0x584` | Mezcla / profundidad / factor / referencia de stencil |
+| `0x4E0` / `0x520` / `0x2368` | Destinos[8] / profundidad / UAV de cómputo[8] |
+| `0x598` | Etapas vs, hs, ds, gs, ps, cs: `0x4F8` bytes cada una (16 muestreadores, 128 texturas, 14 constantes, shader) |
+
+Los objetos de estado de PS4 llevan dentro la descripción original. Un recurso guarda su dirección en `+0x20`, asignada después de crearlo. Funciones internas enganchadas, porque el método está incrustado: limpiar color `0x26B4EF0`, limpiar profundidad `0x26B5F50`, preparar dispatch `0x26CBE50` y dispatch de Gnm `0x1074C50`.
+
+**Shaders.** Todo se compila antes de jugar (`tools/shaders/all.sh`). La clave de cada uno son los bytes 12..24 de su último pie `OrbShdr`.
+
+| Grupo | De dónde | Compilan |
+|---|---|---|
+| Escena (`.shaderbnd`) | Traducidos de GCN a HLSL | `3.832` de `4.376`; faltan 529 de LS/HS/DS/ES/GS y 15 sueltos |
+| YEBIS | DS3 PC: en `2.521` de `2.551` las constantes están en el mismo sitio (control barajado: `833`) | `2.521` |
+| YEBIS, los 30 que cambiaron | Traducidos de BB, con las entradas de DS3 | `30` de `30` |
+| Scaleform | Traducidos de BB (101 de vértices y 199 de píxeles, en el eboot) | `300` de `300` |
+
+Scaleform usa los de BB y no los de DS3 PC: las constantes llegan ya colocadas para los binarios de BB, y traducirlos no exige emparejar nada.
+
+**YEBIS.** La capa D3D11 del eboot tiene las tablas de `ID3D11Device` (`0x5308810`) e `ID3D11DeviceContext1` (`0x530a380`). Las ranuras 45, 46 y 47 del dispositivo son extensiones: envuelven una textura 2D, una 3D y un destino de Gnm. El motor le entrega la escena con un dibujo directo a Gnm dentro de `0x21d5f80`; sin reproducirlo, la pantalla sale blanca.
+
+**Scaleform.** Su HAL son las funciones `0x33d5f0`–`0x33e6f0`; el contexto de Gnm está en HAL + `0x2ca30`. Se apuntan 16 funciones de Gnm, solo si el contexto es el suyo, y se dibuja en sus 3 funciones de dibujo. Las imágenes son texturas del motor; las letras, una textura propia de 1024×1024 que se sube cuando cambia.
+
+**Medido** (Ryzen 5 9600X, 110 s continuando la partida): `1.640` dibujos por fotograma en la escena inicial, de 5 a 12 saltados; Scaleform, hasta `21` por fotograma, ninguno perdido; D3D11 sin errores de dispositivo. Capturas en `~/bb-work/host/out/keep/`.
+
+### 2026-12-07 — Fase 5: geometría, teselación, partículas y el Sueño del Cazador
+
+Binario: ELF de BB `941f887a…`; direcciones como RVA del eboot.
+
+**Traductor.** Shaders de escena: `4.372` de `4.376`.
+
+- **ES/GS:** ES compila como `vs_5_0`; el GS lleva dentro su programa de copia. Anillos en la tabla global / 4: 2 escribe ES, 3 lee GS, 4 escribe GS, 8 lee la copia, 9 factores de teselación. 51 GS que pintan las 6 caras de un cubo van con una instancia por tira, por el límite de 1.024 números.
+- **LS/HS/DS:** como si cada grupo tuviera un solo parche. Las direcciones de la memoria local se resuelven al traducir. 28 HS son de triángulos PN y 11 de cuadrados. Con un HS puesto, la topología es una lista de parches con los puntos que declara su cabecera (`+0x58`).
+- **Recorte:** `PA_CL_VS_OUT_CNTL` está en `0x54` (VS y DS) o en `+0x20` de la copia del GS. 1.057 VS y 174 DS exportaban distancias de recorte que se perdían; ahora son `SV_ClipDistance0`.
+- **Contadores de UAV:** `append` es `IncrementCounter()` y `consume`, `DecrementCounter() + 1`. Valores iniciales en contexto + `0x1FD0`, solo si el bit `36 + i` de contexto + `0x1FB8` está puesto. `CopyStructureCount` es `0x2168BE0`; `DispatchIndirect` entra por `0x21A2320`.
+
+**Medido.** Continuando la partida: `0` dibujos saltados. De la clínica al Sueño, 341 s seguidos, entre `28,8` y `29,8` fps en el Sueño.
+
+**La caída de la GPU (sin resolver, rodeada).** Se probó a subir solo los trozos de vértices que lee cada dibujo, por si la cabeza que falta era un búfer sin subir. Resultado: la cabeza no salió, faltaban la capa, la niebla y las llamas, y la GPU se caía al cargar la partida en casi todos los arranques (`887a0006`, suceso 153 de `nvlddmkm`).
+
+| Prueba | Caídas |
+|---|---|
+| Con la subida antigua (4 MB enteros en cada `Map`) | `0` de 5 |
+| Sin el dibujo de la esfera de distorsión (VS `02030c00b513dd65`, PS `00060c0093b05001`, 2.160 vértices) | `0` de 4 |
+| Esa esfera sin shader de píxel, sin sus texturas o sin destinos (5 pruebas) | `3` de 3 en cada una |
+| Sin cómputo, indirectos, geometría ni teselación | `4` de 4 |
+
+Los vértices y las ranuras de ese dibujo son correctos. Se sospecha de una carrera que la subida antigua tapa por ser lenta, sin demostrar. Se ha vuelto a la subida antigua: los 2 arranques posteriores, sin caídas.
+
+**Arreglos que se quedan**, ninguno de ellos la causa: un cerrojo para el contexto inmediato, que al cargar también usa `main`; YEBIS y Scaleform solo se cierran desde el hilo que presenta; lo que el juego sustituye se suelta 8 fotogramas después (las listas no: retenerlas subía la memoria a `13,2 GB`); texturas y contadores nuevos a 0; copias recortadas a la textura.
+
+### 2026-12-07 — Memoria dinámica, 30 fps, sonido y mando
+
+Binario: BB 1.09, `941f887a…5ae7`. Direcciones como vaddr del ELF.
+
+**Memoria dinámica.** Un búfer dinámico no está en su dirección fija (`+0x20`): cada contexto guarda la suya en una tabla (contexto + `0xB6F8`). `0x26D0D30` pide sitio nuevo y `0x26D0FF0` lo busca al dibujar. Al cerrar la lista, `0x26D1090` copia lo escrito a la dirección fija. Consecuencias:
+
+- La subida por trozos de la entrada anterior leía de `+0x20`: datos equivocados. Por eso faltaban la capa, la niebla y las llamas.
+- `0x1449190` (vértices de un modelo, posición y normal) y `0x21D921D` (un cuadrado) piden sitio sin pasar por `Map`. Ahora se engancha `0x26D0D30`, que lo cubre todo.
+- `0x26DB1B0` reparte un búfer grande en trozos. Ahora ese búfer es dinámico en D3D11, con `DISCARD` y `NO_OVERWRITE` cuando lo hace el juego, como DS3 en PC.
+
+| Medida en el Sueño | Antes | Ahora |
+|---|---|---|
+| Velocidad | `23` fps | `30` fps |
+| Memoria en uso | `5,5 GB` | `3,4 GB` |
+| Trozos por fotograma | búfer entero | unos `80`, `50` KB |
+| Escritos después de subirlos | — | `0` |
+
+**La caída de la GPU vuelve al ir rápido**, con `UpdateSubresource` (1 de 2 arranques) y con búferes dinámicos (1 de 1): no depende de cómo se suban los datos. Sin el dibujo de la esfera de distorsión (PS `00060c0093b05001`), `0` de 5. Se omite ese dibujo.
+
+**Lecturas de la GPU.** `0xE49180`, `0xE49830` y `0x21BBAF0` (color medio de un mapa de entorno) leen texturas de vuelta. En el Sueño no se usan; si pasa, sale «el juego lee de la GPU» en el registro.
+
+**Sonido.** Códec AT9 de FMOD: `0xD18C40` a `0xD1A330`. Indicadores de AJM: versión en los bits 0-2; 11, datos del códec; 12, varias tramas; 13, reinicio; 14, inicio; 45, recorte; 47, cuenta. Al terminar un sonido la cuenta de muestras tiene que volver a 0: así lo detecta FMOD. Los lotes que no son de la mezcla leen de la pila de quien llama, que no espera: se ejecutan en el momento.
+
+Medido en 65 s: `0` errores, `0` cortes, `0,6 %` de un núcleo.
+
+**Otros:** textura BC1 de 2×2, que D3D11 rechaza, pasada a 4×4 repitiendo píxeles; cursor oculto con `--play`.
+
+### 2026-12-07 — Clínica y patio de Yharnam; la caída de la GPU ya se reproduce
+
+Binario: BB 1.09, `941f887a…5ae7`. Direcciones como vaddr del ELF.
+
+**Recorrido** (copia de la partida): Sueño → lápida → clínica → bestia → escalera → patio de Yharnam, con muertes, recargas y vuelta al Sueño por la lámpara. `30` fps, `0` dibujos saltados, sin lecturas de la GPU. La verja del patio no se ha cruzado.
+
+**Bordes de colores y escaleras: son del juego.** YEBIS aplica aberración cromática (`ps_MadT1_S3`) y después va el antialias del motor, `DLAA` (PS `01050c00a9ac1fda`): umbral `0,1`, lambda `2,44`, epsilon `0,25`, filtro lineal, desplazamientos correctos y lista ejecutada tras YEBIS. Los píxeles con luminancia menor de `0,1` no se suavizan. Falta compararlo con una captura de PS4.
+
+**Soltar lo que el juego destruye** (`--free-destroyed`, apagado). Se engancha la ranura 0 de la vtable (destructor) de búferes, texturas y vistas. Por muerte, la memoria sube `60` a `220` MB en vez de unos `220`. Memoria de la gráfica (`QueryVideoMemoryInfo`): `1.732` MB en el Sueño y `1.789` en la clínica, de `11.229`. Con la opción puesta, el viaje del Sueño a la clínica cuelga la GPU (`887a0006`):
+
+| Prueba del viaje | Caídas |
+|---|---|
+| Ejecutable instalado, sin soltar nada | `0` de 2 |
+| Soltar a los 8 fotogramas | `2` de 2 |
+| Quitar el objeto pero no soltarlo nunca | `1` de 1 |
+| Quitarlo y soltarlo a los 60 fotogramas | `1` de 1 |
+| Lo mismo, con el filtro de argumentos indirectos | `1` de 2 |
+| Lo mismo, y un despacho al poner a 0 cada contador nuevo | `1` de 1 |
+| Código actual, sin soltar nada y con el filtro | `0` de 1 |
+
+Con `--gpu-marks`, la última marca cumplida y la primera pendiente son dos `CopyStructureCount` de partículas de GPU. No hay HS sin DS ni al revés. La esfera de distorsión va sin teselación (topología 4); dibujarla sigue colgando la GPU al cargar, también con el filtro (1 de 1).
+
+**Fallo medido, sea o no la causa:** el CS `01030c009de754a9` prepara el despacho de cada grupo de partículas a partir de una cuenta, y esa cuenta llega con basura: `302` despachos en los primeros 40 s, todos de `0x200000` grupos (el tope de 65.536 vueltas del bucle traducido × 32 hilos). `arguments()` los deja ahora en 0 y los cuenta en el registro («argumentos indirectos con basura»). **Descartado:** que el 0 inicial de los contadores no llegue por no haber un despacho entre enlazar y soltar la vista; con él salen los mismos `304`. La cuenta no se corrige sola: más o menos un despacho malo por fotograma, desde que carga la partida. Por hacer: leer los 12 bytes de la cuenta en la CPU y ver por qué está mal la cuenta que deja `CopyStructureCount` tras `01070c009268a74c` (valor inicial de los contadores, `DecrementCounter` por debajo de 0).
+
+### 2026-12-07 — Cuentas de partículas con basura: dos fallos de shaders
+
+Binario: BB 1.09, `941f887a…5ae7`.
+
+**1. El traductor perdía el cuerpo de los simuladores.** El compilador de PS4 escribe un salto largo como `cbranch_execnz +5; branch LEJOS; nop×4`. `run()` lo pasaba a `cbranch_execz LEJOS`, pero dejaba el `branch`, que se saltaba todo. Afectaba a 4 CS (`010b0c0021a5f242`, `010b0c0060fea72d`, `000a0c00306c3997`, `000a0c007317b954`), con `3.632` a `4.622` instrucciones perdidas cada uno. Ahora `lost()` compara lo emitido con lo alcanzable en el programa original y rechaza el shader si falta algo.
+
+**2. `d3dcompiler_47` quitaba la salida de un bucle.** En `ex = ex & s106; if (ex == 0) break;` daba la condición por imposible y solo quedaba el tope de 65.536 vueltas. Eran 5 bucles en 4 CS (`01030c009de754a9`, `01030c005ae7f081`, `01040c00c053bf6b`, `01040c009e3c2b1f`; el último corre en el Sueño). De ahí los `0x200000` grupos (65.536 × 32), con cualquier cuenta. Normalizar `ex` al empezar cada vuelta lo evita. `bbfxc` rechaza los DXBC con un bucle que solo salga por el tope.
+
+También: `RWByteAddressBuffer` (tipo 19, sin índice). Shaders de escena: `4.374` de `4.376`.
+
+| Medido con `--counts` | Antes | Ahora |
+|---|---|---|
+| Despachos con basura (carga y Sueño) | `601` en 60 s | `0` |
+| Grupos que pide una cuenta de 30 | `2.097.152` | `1` |
+| Partículas tras simular 30 | `0` | `30` |
+
+**Los cuelgues de la GPU no venían de ahí**, los tres con los shaders nuevos:
+
+| Prueba | Caídas |
+|---|---|
+| Cargar la partida con `--draw-omitted` | `1` de 1 |
+| Viajar a la clínica con `--free-destroyed` | `1` de 1 |
+| Viajar a la clínica en modo normal (antes, con los shaders antiguos, `0` de 3) | `1` de 1 |
+
+El último se cuelga al aceptar el viaje, aún en el Sueño. Tres «viajes» anteriores de ese día con `ab.sh` no cuentan: las capturas muestran que no llegó a la lápida.
+
+### 2026-12-07 — La caída de la GPU: causa encontrada con DS3 y un validador propio
+
+Binarios: BB 1.09 `941f887a…5ae7`; DS3 PC `ef5e07c5…498c`.
+
+**Shaders de DS3 PC.** `tools/pc/ds3data.py` los saca de `Data1.bdt`. Son DXBC con los nombres de las variables. Coinciden por nombre:
+
+| Paquete | BB y DS3 PC | DS3 PS4 y DS3 PC |
+|---|---|---|
+| `gxffxshader` (los 62 CS incluidos) | `271` de 301 | `327` de 327 |
+| `gxflvershader` | `5.828` | `7.774` |
+| `gxposteffect` | `119` de 119 | `127` |
+| `gxrenderershader` | `71` de 111 | `96` de 96 |
+| `gxdecal`, `gxgui`, `gxshader` | todos los de BB | todos |
+
+**Tipo de búfer equivocado.** Comparando declaraciones en 455 pares: From lee las cuentas de partículas (`rUavCounter`, `rUpdateUavCounter`…) como `Buffer<uint3>` y nosotros como búfer estructurado, con una vista de formato 42. En D3D11 no está definido qué pasa. Ahora el tipo 0 de la reflexión es `Buffer<uint4>`. Con esto compilan `337` de 337 shaders del eboot.
+
+**Validador (`--check`).** Hace lo que la capa de depuración de D3D11, que no está en este Windows. Con `--warp --no-draw` va a 30 fps sin tocar la gráfica. Control: con los shaders antiguos detecta el tipo equivocado en 3 CS.
+
+**La causa.** Con la esfera incluida salía: dibujo sin VS, sin vista y sin topología. `begin()` usaba una sola marca de «estado puesto» para dibujo y cómputo. Si tras empezar una lista (o tras `arguments()`) lo primero era un despacho, se ponía solo el cómputo y se daba todo por puesto; el dibujo siguiente mandaba solo las diferencias sobre un contexto vacío. Al revés, el CS `00080c0023af09a5` corría sin `b0` ni `b5`. Explica que la esfera cayera sin PS, sin texturas y sin destinos, y que quitar ese dibujo lo evitara.
+
+**Arreglo:** `valid` y `generation` por separado para dibujo y cómputo. Tras un despacho se vuelven a poner vértices e índices, y las texturas de HS, DS y GS, que D3D11 suelta si el cómputo escribe en ellos.
+
+| Con WARP, `--draw-omitted` y `--free-destroyed` | Antes | Ahora |
+|---|---|---|
+| Avisos de estado que falta | `5` | `0` |
+| Carga, Sueño y viaje a la clínica | — | completo, con imagen correcta |
+
+Queda un aviso legal: el PS `01050c0068764ced` no tiene muestreador en `s2`, y D3D11 usa el de por defecto. **Sin probar aún en la NVIDIA.**
+
+**Visto en internet, solo como referencia:** un fork de shadPS4 perdía la gráfica NVIDIA (Xid 69) tras la intro por búferes de vértices no válidos (rilwal/shadPS4-launcher, PR 16), y shadPS4 trata `ds_append` con `mbcnt` como aquí (PR 3184).
+
+### 2026-12-07 — Confirmado en la NVIDIA: ya no se cuelga
+
+Carga de la partida y viaje a la clínica, con la esfera de distorsión dibujada y soltando lo que el juego destruye: `0` caídas en 4 arranques, a `30` fps, `0` dibujos saltados. Antes, con cualquiera de las dos cosas, caía casi siempre. Se quita la omisión de la esfera, y soltar lo destruido queda activo por defecto (`--keep-destroyed` lo apaga). Instalado para jugar; lo anterior, en `~/bb-work/respaldo/pak-1206`.
+
+### 2026-12-07 — El traductor, examinado con DS3
+
+`tools/shaders/ds3test.sh`: traduce los GCN de DS3 PS4 con `hlsl.py`, los ejecuta en WARP junto al DXBC de From del mismo shader, con las mismas constantes, texturas y vértices (tres rondas de valores), y compara las salidas (1 % de margen). Para leer DS3 se añaden `sad_u32` y `mad_u64_u32`, que BB no usa.
+
+| | Pares | Iguales | Distintos |
+|---|---|---|---|
+| Comparados (VS, PS, CS) | `2.049` | `1.993` | `56` |
+| Sin comparar (DS, GS, texturas 3D de escritura, `VT_aForceParam`) | `186` | | |
+
+Fallos del traductor que salieron:
+
+| Fallo | En BB |
+|---|---|
+| Cara trasera: el juego compara el registro con cero y se le daba `1.0` o `-1.0`. Las caras traseras no giraban la normal | `1.057` PS |
+| Tamaño del búfer leído en el descriptor (palabra 2): valía 0 y la escritura no se hacía nunca. Afecta a `InitSort`, `SparkInitSort`, `BitonicSort` y `WanderingVision` | `19` CS y `5` del eboot |
+| `pos.w` al revés (`1/w`) | `1` PS de depuración |
+| Carga de constantes que pisa su propia posición | `0` (94 en DS3) |
+
+Leer otra parte de un descriptor como dato da ahora error de traducción en vez de cero.
+
+Los 56 distintos: 17 VS que en PS4 van a HS o GS, o a búfer, y no se pueden comparar así; 10 partículas suaves (`0/0` con ceros en la prueba); 18 de agua y `GXRend_CopyShadowMapDepth`, sin explicar; el resto, cambios de From entre PS4 y PC, `log` de negativos, umbrales del FXAA HQ y el descarte con `exec = 0` al final, que el compilador de BB no genera.
+
+En la NVIDIA, con los shaders nuevos: 3 cargas y 3 viajes a la clínica, `0` caídas, `30` fps. En el Sueño aparece bruma que antes no se veía. Instalado; lo anterior, en `~/bb-work/respaldo/pak-1207`.
+
+### 2026-12-07 — Pilares lejanos del Sueño: las consultas de visibilidad decían «nada»
+
+Direcciones de BB 1.09 (`941f887a…5ae7`). El motor dibuja la caja de cada grupo de objetos (14 vértices, `0x802285e10`) dentro de una consulta de píxeles (Begin `0x2169ec0`, End `0x216a070`, GetData `0x216a2f0`). `0x802287920` compara la cuenta con un umbral de `10` (`0x80513ad50`): por debajo, el grupo no se dibuja. En DS3 PC hay clases con esos nombres: `GXSgVisibilityTestSceneImpl` y `GXVisibilityQueryHandle`.
+
+`gpu.cpp` escribía el mismo valor al empezar y al acabar: `0` píxeles siempre. Ahora la cuenta crece en cada marca, y todo sale visible. Misma vuelta de cámara en el Sueño, antes y después: los pilares y la verja del fondo desaparecían en un tramo y ahora están en todo el giro. Cargas y viaje a la clínica: `0` caídas, `30` fps, `0` dibujos saltados; hasta `1.475` dibujos por fotograma en la clínica.
+
+Coste: también se dibuja lo que está tapado. No se ha encontrado otro uso de la cuenta (brillos, por ejemplo). Instalado; el ejecutable anterior, en `~/bb-work/respaldo/exe-1207`.
+
+### 2026-12-07 — Partida nueva, del título al Sueño
+
+Sin datos de guardado, con lo instalado (`bbtest.exe` igual a `bbnative.exe`, carpeta `modules`) y el mando de prueba. Título → brillo y controles → creador → escena de la transfusión → clínica → bestia → muerte → escena de llegada → Sueño, con control. `441` s, `0` caídas, `0` dibujos saltados, `30` fps salvo en dos cargas (`24,9` al arrancar y `29,3` al entrar en la clínica).
+
+- El vídeo de introducción (`sceAvPlayerInit`, al pasar de controles al creador) no se ve: se salta, como ya se sabía.
+- El zoom del creador (L2/R2) no respondió con `pad.sh`, que manda el botón pero no el valor analógico del gatillo. Sin probar con mando real.
+- Sin destellos en las capturas.
+
+Capturas y registro: `~/bb-work/respaldo/newgame-1207`. Partida resultante: `~/bb-work/host/user-new`.
+
+### 2026-12-07 — El proyecto pasa a un repo
+
+Repo privado `bmvargas-751/the-hunters-dream`, en `~/projects/ports/the-hunters-dream` (antes, `ports/bloodborne`, sin git). Lo pendiente pasa a issues; `STATUS.md` se reparte en `STATUS.md`, `TOOLS.md` y `FINDINGS.md`. Los guiones de prueba, antes en `~/bb-work/host/test-scripts`, quedan en `host/test`. Compilado desde la ruta nueva y `host/test/trip.sh --warp --no-draw`: `0` caídas, `0` dibujos saltados, `29,9` fps.

@@ -1,0 +1,128 @@
+# Herramientas y rutas
+
+## Dónde está cada cosa
+
+| Qué | Ruta |
+|---|---|
+| Bloodborne 1.09 (`CUSA00900`, EE. UU.), volcado | `D:\Emulation\roms\ps4\Bloodborne\CUSA00900` → `/mnt/d/Emulation/roms/ps4/Bloodborne/CUSA00900` |
+| DS3 PS4 (`CUSA07439`, Europa, `01.00`) | `/mnt/d/Emulation/roms/ps4/Dark Souls 3/Image0` (`Sc0/` = `sce_sys`) |
+| DS3 PC (Steam, `1.15.2.0`) | `/mnt/c/Steam/steamapps/common/DARK SOULS III/Game` (lleva Seamless Coop instalado: `dinput8.dll`, `SeamlessCoop/`) |
+| Informes generados (solo metadatos) | `~/bb-inventario/`: `bb/`, `ds3ps4/`, `bb-assets/`, `ds3ps4-assets/`, `rosetta-texutil/`, `rosetta-anchors/` |
+| Ghidra 12.2 + Temurin 25.0.5.1+2 | `~/tools/ghidra_12.2_PUBLIC`, `~/tools/jdk-25.0.5.1+2` (instalado sin sudo; descargas verificadas por sha256 en `~/tools/downloads/`) |
+| Shaders de los tres juegos, con `index.tsv` (mismos nombres) | `~/bb-work/bb/shaders` (GCN), `~/bb-work/ds3ps4/shaders` (GCN), `~/bb-work/ds3pc/shaders` (DXBC de From, con nombres de variables) |
+| Lanzador de Ghidra sin ventana | `tools/ghidra/headless.sh <carpeta> <proyecto> [opciones]` |
+| Copias de trabajo (fuera del repo) | `~/bb-work/`: `ds3pc/DarkSoulsIII.exe` (copia, mismo hash), `bb/SPRJ.flat.elf`, `ds3ps4/FDP.flat.elf`, `ext/` (nombres de NIDs, IDL de Wine, `com_vtables.tsv`) |
+| Proyectos de Ghidra | `~/ghidra-projects/`: `ds3pc`, `ds3ps4` (y `bb` cuando se analice) |
+
+Hashes clave (detalle en `docs/LOG.md`): ELF de BB 1.09 reconstruido `941f887a…5ae7` (el público); ELF de DS3 PS4 `d5b7b884…0871`; `DarkSoulsIII.exe` `ef5e07c5…498c`.
+
+## Herramientas y cómo reproducirlo todo
+
+Todas solo leen y solo escriben metadatos. Se ejecutan con `python3 -I`.
+
+```sh
+cd ~/projects/ports/the-hunters-dream
+python3 -I tools/inventory/selftest.py && python3 -I tools/rosetta/selftest.py && python3 -I tools/ghidra/selftest.py && python3 -I tools/pc/selftest.py   # pruebas: «todo bien»
+BB=/mnt/d/Emulation/roms/ps4/Bloodborne/CUSA00900; DS="/mnt/d/Emulation/roms/ps4/Dark Souls 3/Image0"
+PC="/mnt/c/Steam/steamapps/common/DARK SOULS III/Game/DarkSoulsIII.exe"
+python3 -I tools/inventory/ps4elf.py --out ~/bb-inventario/bb --scan "$BB/eboot.bin" "$BB"/sce_module/*.prx
+python3 -I tools/inventory/ps4elf.py --out ~/bb-inventario/ds3ps4 --scan "$DS/eboot.bin" "$DS"/sce_module/*.prx
+python3 -I tools/inventory/assets.py --out ~/bb-inventario/bb-assets "$BB/dvdroot_ps4"         # ~6 min (disco D: desde WSL)
+python3 -I tools/rosetta/texutil.py --out ~/bb-inventario/rosetta-texutil --bb "$BB/eboot.bin" --pc "$PC"
+python3 -I tools/rosetta/anchors.py --out ~/bb-inventario/rosetta-anchors --bb "$BB/eboot.bin" --ds3ps4 "$DS/eboot.bin" --pc "$PC"
+# Fase 2b
+N=~/bb-work/ext/ps4-names-4.00.txt   # nombres de ps4libdoc 4.00; cada uno se verifica por hash
+python3 -I tools/ghidra/ps4flat.py --names $N --out ~/bb-work/bb/SPRJ.flat.elf "$BB/eboot.bin"
+python3 -I tools/ghidra/ps4flat.py --names $N --out ~/bb-work/ds3ps4/FDP.flat.elf "$DS/eboot.bin"
+EXCLUDE_BLOCKS="0x144dbd000 0x1456c1000" STAGE2_MODES="skip-decompiler no-const" STAGE3_MODES=only-switch tools/ghidra/staged.sh ~/ghidra-projects ds3pc ~/bb-work/ds3pc/DarkSoulsIII.exe ~/bb-work/ds3pc/staged   # por etapas; se reanuda
+GHIDRA_HEADLESS_MAXMEM=4G tools/ghidra/headless.sh ~/ghidra-projects ds3ps4 -import ~/bb-work/ds3ps4/FDP.flat.elf
+tools/ghidra/headless.sh ~/ghidra-projects ds3pc -process DarkSoulsIII.exe -noanalysis -readOnly \
+  -scriptPath tools/ghidra/scripts -postScript ExportFeatures.java ~/bb-work/ds3pc/export
+python3 -I tools/rosetta/comvtbl.py --out ~/bb-work/ext/com_vtables.tsv ~/bb-work/ext/wine-idl/{unknwn,d3dcommon,dxgi,d3d11}.idl
+python3 -I tools/pc/peexport.py --exclude 4dbd000,56c1000 --out ~/bb-work/ds3pc/export-propio ~/bb-work/ds3pc/DarkSoulsIII.exe   # 2 min
+python3 -I tools/rosetta/cg2map.py --pc ~/bb-work/ds3pc/DarkSoulsIII.exe --pc-export ~/bb-work/ds3pc/export-propio --bb ~/bb-work/bb/SPRJ.flat.elf \
+  --bb-export ~/bb-work/bb/export --com ~/bb-work/ext/com_vtables.tsv --out ~/bb-work/map/cg2.tsv --doc docs/engine-map.md
+python3 -I tools/rosetta/gxmap.py --mode cross --a ~/bb-work/ds3pc/export-propio --b ~/bb-work/bb/export --seeds ~/bb-work/map/cg2.tsv --out ~/bb-work/map/pc-bb
+python3 -I tools/rosetta/gxmap.py --mode cross --a ~/bb-work/ds3pc/export-propio --b ~/bb-work/ds3ps4/export --out ~/bb-work/map/pc-ps4
+python3 -I tools/rosetta/gxmap.py --mode same --a ~/bb-work/ds3ps4/export --b ~/bb-work/bb/export --out ~/bb-work/map/ps4-bb
+```
+
+| Herramienta | Qué hace |
+|---|---|
+| `tools/inventory/ps4nid.py` | NID de PS4 a partir de un nombre (verificado con 4 NIDs conocidos) |
+| `tools/inventory/ps4elf.py` | SELF en claro → ELF en memoria; imports por biblioteca; `--scan`: SSE4a, TLS, syscall, rdtsc |
+| `tools/inventory/assets.py` | Tipos de archivo de `dvdroot_ps4` por cabecera; anota enlaces rotos |
+| `tools/rosetta/texutil.py` | Empareja los 2.551 shaders de YEBIS de BB y DS3 PC, con controles barajados |
+| `tools/rosetta/anchors.py` | RTTI, cadenas, `.cpp` y binarios de shader compartidos entre los tres ejecutables |
+| `tools/ghidra/ps4flat.py` | ELF de PS4 → ELF corriente para Ghidra (`0x800000000` + vaddr): relocalizaciones aplicadas, imports con nombre, `.eh_frame` |
+| `tools/ghidra/staged.sh` | Análisis por etapas que se guardan por separado (1 importar, 2 sin decompilador, 3 como en PS4); al relanzar sigue desde la última guardada |
+| `tools/ghidra/scripts/ExcludeBlocks.java` | Deja sin bytes bloques de memoria antes de analizar (en DS3 PC, la segunda `.text` y `.bind`, cifradas) |
+| `tools/ghidra/scripts/SetAnalyzers.java` | Lista o cambia los analizadores del decompilador (`list`, `skip-decompiler`, `like-ps4`) |
+| `tools/ghidra/scripts/ExportFeatures.java` | Por función: tamaño, huellas, llamadas, imports, llamadas virtuales y cadenas; vtables (RTTI en PC, ABI Itanium en PS4) |
+| `tools/ghidra/scripts/ExportVirtualCalls.java` | Con el decompilador: cada llamada virtual con desplazamiento, nº de argumentos y origen del objeto |
+| `tools/shaders/pairs.py`, `host/tools/bbdiff.cpp` | Emparejan y ejecutan en WARP cada shader de DS3 PS4 traducido y el de From, con las mismas entradas; detalle en `~/bb-work/ds3pc/diff.tsv` |
+| `tools/pc/ds3data.py` | Saca archivos de los `DataN.bdt` de DS3 PC por su ruta (claves públicas en `~/bb-work/ext/ArchiveKeys.cs`, de UXM) |
+| `tools/pc/peexport.py` | PE x86-64 → `functions.tsv` y `vtables.tsv` como `ExportFeatures.java`, sin Ghidra (`.pdata`, RTTI de MSVC, `objdump`) |
+| `tools/rosetta/comvtbl.py` | Orden y nº de parámetros de los métodos COM (D3D11, DXGI) desde los IDL |
+| `tools/rosetta/d3dcalls.py` | Asigna grupos de llamadas virtuales a una interfaz COM solo si todas encajan |
+| `tools/rosetta/cg2map.py` | Empareja `CoreGraphics2` entre DS3 PC y BB por la tabla de órdenes y `cg2_methods.tsv`; escribe `docs/engine-map.md` |
+| `tools/rosetta/gxmap.py` | Empareja funciones y vtables entre dos ejecutables (anclas por cadenas o huellas, vtables, llamadas) |
+
+### Host nativo (fases 3 a 5)
+
+```sh
+BB=/mnt/d/Emulation/roms/ps4/Bloodborne/CUSA00900
+python3 -I tools/host/pack.py --names ~/bb-work/ext/ps4-names-4.00.txt --out ~/bb-work/host/modules \
+  $BB/eboot.bin $BB/sce_module/libc.prx $BB/sce_module/libSceFios2.prx
+tools/shaders/ds3test.sh [filtro]       # examina el traductor: DS3 PS4 traducido frente al DXBC de From, por software (3 min). Pasarlo tras tocar hlsl.py
+tools/shaders/all.sh $BB/dvdroot_ps4   # todos los shaders, a los .pak de ~/bb-work/host/modules-test; se reanuda. A modules (con lo que se juega), a mano
+host/build.sh                       # bbnative.exe en ~/bb-work/host (llvm-mingw en ~/tools)
+host/run.sh --seconds 12            # registro en ~/bb-work/host/out/run.log; a los 12 s, volcado de hilos
+host/gate3.sh 40                    # puerta de la fase 3
+host/gate4.sh 31                    # puerta de la fase 4 (continúa la partida de ~/bb-work/host/user)
+host/run.sh --selftest              # 33 comprobaciones (libkernel y mando)
+host/play.sh                        # para jugar: pantalla completa y mando por XInput; usa la partida de ~/bb-work/host/user
+host/run.sh --seconds 80 --input 5:cross,24:cross,27:cross,30:cross,33:cross   # continuar partida sin manos
+host/run.sh --seconds 70 --dump-at 64 --input …  # lo que recibe D3D11 en 2 fotogramas (out/frame.txt) y los destinos (out/rt)
+host/run.sh --seconds 600 --live --input …   # mando por órdenes: host/pad.sh [w|a|s|d|-] [botones|-] [ms] [giro x] [giro y]; deja out/live.bmp
+host/pad.sh - dump 1500             # con --live: vuelca el fotograma siguiente
+host/run.sh --gpu-marks …           # si la GPU se cae, dice por qué dibujo iba; --debug-layer, la capa de D3D11
+host/run.sh --counts …              # valor de cada contador de partículas en cada paso, a out/counts.txt
+host/run.sh --check --warp --no-draw …   # valida cada dibujo como la capa de depuración, por software y a 30 fps. Con --live, «host/pad.sh - look 9000» dibuja solo para esa captura
+host/run.sh --keep-destroyed …      # no suelta lo que el juego destruye (prueba)
+python3 -I tools/host/selftest.py   # prueba
+```
+
+### Pruebas (`host/test`)
+
+Usan `bbtest.exe`, `modules-test`, `out-test` y `user-test`: nunca el ejecutable, los shaders ni la partida con los que se juega.
+
+```sh
+host/test/build.sh                  # compila en bbtest.exe
+host/test/trip.sh [opciones]        # prueba corta: carga, Sueño y viaje a la clínica (100 s); acaba en «todo bien»
+host/test/live.sh dream 1200        # abre en vivo la partida del Sueño; «new», sin datos de guardado
+COLS=4 host/test/step.sh "w - 800" "- cross 150" "- - 300 90 0"   # mueve, pulsa, gira; capturas en out-test/live.png
+host/test/close.sh                  # cierra la prueba
+host/test/install.sh                # pasa lo probado a lo que se juega, con copia de lo anterior
+```
+
+| Archivo de `host/src` | Qué hace |
+|---|---|
+| `loader.cpp` | Módulos, relocalizaciones, imports y traza (`--trace first`, `all` o `seq`) |
+| `threads.cpp`, `memory.cpp`, `files.cpp`, `kernel.cpp` | `libkernel` sobre Windows |
+| `system.cpp` | Usuario, mando, audio, partidas y red: respuestas mínimas, sin conexión |
+| `cg2.cpp`, `cg2.h` | `CoreGraphics2` sobre D3D11: cada objeto del juego tiene un gemelo, y el estado se lee de `GuestState` al dibujar |
+| `yebis.cpp` | Posproceso: la capa D3D11 del eboot, repetida en el D3D11 de verdad, con los shaders de DS3 PC |
+| `scaleform.cpp` | Título, menús e interfaz: estado que Scaleform fija en su contexto de Gnm, repetido en D3D11 |
+| `audio.cpp` | AJM (ATRAC9 con `host/third_party/atrac9`, MIT) y AudioOut (WASAPI en estéreo). `--mute`: sin altavoces; `--wav`: guarda la mezcla en `out/audio.wav` |
+| `pad.cpp` | Mando de Xbox o compatible (XInput), con vibración; solo con la ventana en primer plano |
+| `check.cpp` | `--check`: compara lo enlazado con lo que declaran los shaders (tipos, enlaces entre etapas, vistas, vértices, destinos) |
+| `detile.cpp`, `hook.cpp` | Texturas de PS4 a lineales; ganchos sobre funciones del eboot |
+| `video.cpp` | Salida de vídeo: refresco de 59,94 Hz y cambios de búfer, sin ventana |
+| `gpu.cpp` | **Andamio**: da por terminado cada envío a la GPU sin dibujar. Lo quita la fase 5 |
+| `savedata.cpp` | Partidas en `~/bb-work/host/user/savedata` |
+| `steps.cpp` | Visor: en qué paso (`Clase::STEP_X`) está cada proceso del motor |
+| `tests.cpp` | `--selftest` |
+| `low.cpp` | Memoria por debajo de 1 TB para lo que recibe el juego |
+
+El juego (`/app0`) se abre solo para lectura; lo que escribe va a `~/bb-work/host/user`.
