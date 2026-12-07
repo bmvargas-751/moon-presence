@@ -604,3 +604,25 @@ El sonido va en estéreo: con más canales, el juego abre un puerto de 8 (`0x802
 | `trip.sh --check --warp --no-draw` | `0` caídas, `0` avisos, `29,6` fps |
 
 Sin probar: `sprj_advertise` y los dos `sprj_staffroll`, que tienen un solo audio; la sincronía exacta entre imagen y sonido; si el orden de Media Foundation cambia con otra versión de Windows. Instalado; lo anterior, en `~/bb-work/respaldo/install-20261207-152443`. Capturas y sonido: `~/bb-work/respaldo/videos-1`.
+
+### 2026-12-07 — Los 4.376 shaders de escena, traducidos (#2)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`).
+
+**Los 10 eran 2.** El registro dice ahora la etapa y la clave de cada shader sin traducir (una vez por clave). En `trip.sh` salían solo 2 claves con un total de `10`: son los 2 de geometría con salida a búfer, creados una vez por nombre. `GXFlver_*_DeepSnow_SO*` tiene 6 nombres y `GXFlver_SOPos_SO*` tiene 4. El juego los crea al cargar los shaders, con la creación normal, y en los 11 registros guardados (también la partida del usuario) nunca llama a `Dev_CreateGeometryShaderWithStreamOutput`, `Ctx_SOSetTargets` ni `Ctx_DrawAuto`.
+
+**Con DS3.** `GXFlver_SOPos_SO` está en las tres versiones. En DS3 PC es un GS de puntos que saca `SV_Position` y `NORMAL`, creado con la llamada de D3D11, un búfer y sin flujo que se dibuje (`0xffffffff`). BB hace la misma llamada (`0x8021a5a70`, a `0x802167140`). `DeepSnow_SO` solo está en BB. En PS4, lo que va al búfer lo escribe el programa de copia de la geometría (`tstore_format` sobre la tabla `SO`), y eso dice dónde va cada dato.
+
+**Lo hecho.**
+- `hlsl.py`: en la copia, cada escritura a la tabla `SO` es una salida propia, con su sitio en la semántica (`SOA3` = búfer 0, palabra 3), y `mbcnt` vale `0`, porque hay un vértice por invocación. El índice de escritura y el límite de vértices sobran: los pone D3D11.
+- `host/src/stream_out.h`: la declaración de D3D11 sale de esas salidas; la del juego nombra las de su HLSL y aquí no sirve.
+- `cg2.cpp`: engancha `Dev_CreateGeometryShaderWithStreamOutput` con esa declaración y los pasos del juego.
+
+| Prueba | Resultado |
+|---|---|
+| WARP: los 2 GS del paquete con la declaración de `stream_out.h`, 3 puntos | `SOPos_SO`: `e0.xyz` y `e1.xyz` por vértice (paso 24); `DeepSnow_SO`: `e0.x` (paso 4); lo mismo que escribe el GCN |
+| `hlsl.py` con los shaders de escena | `4.376` de `4.376` traducidos |
+| `ds3test.sh` | `1.993` iguales, `56` distintos, `186` sin comparar; en DS3 PS4, un GS más traducido (`7`), que `bbdiff` no compara |
+| `trip.sh --check --warp --no-draw` y `trip.sh` en la NVIDIA | `todo bien`, `0 shaders sin traducir`, `0` caídas, `30,1` fps |
+
+Enlazar los búferes y dibujar con lo escrito, cuando se llegue a un mapa que lo use: #22.

@@ -1,6 +1,7 @@
 // CoreGraphics2 sobre D3D11, como en DS3 PC. Cada objeto que crea el juego tiene aquí un gemelo de D3D11.
 // De momento los métodos originales también se llaman: Scaleform y YEBIS leen los objetos de PS4.
 #include "cg2.h"
+#include "stream_out.h"
 #include "cg2_table.h"
 #include "detile.h"
 #include "hook.h"
@@ -490,13 +491,28 @@ const std::vector<u8>* translated(u64 data, u64 size) {
         }
     return nullptr;
 }
+static void note_missing(const char* stage, u64 data, u64 size) {  // cada uno, una vez: etapa, clave del contenedor y tamaño
+    static std::mutex lock;
+    static std::set<std::string> seen;
+    const char* p = PTR(const char, data);
+    std::string key = "sin cabecera";
+    for (i64 at = i64(size) - 24; at > 0; at--)
+        if (p[at] == 'O' && !memcmp(p + at, "OrbShdr", 7)) {
+            char hex[25];
+            for (int i = 0; i < 12; i++) snprintf(hex + 2 * i, 3, "%02x", u8(p[at + 12 + i]));
+            key = hex;
+            break;
+        }
+    std::lock_guard l(lock);
+    if (seen.insert(std::string(stage) + key).second) logf("D3D: shader sin traducir: %s %s, %llu bytes", stage, key.c_str(), size);
+}
 #define SHADER(name, Iface)                                                                            \
     HOOK(Dev_Create##name) {                                                                           \
         u64 r = o_Dev_Create##name(PASS);                                                              \
         if (r) return r;                                                                               \
         Iface* s = nullptr;                                                                            \
         const std::vector<u8>* code = translated(a2, a3);                                              \
-        if (!code) g_missing++;                                                                        \
+        if (!code) g_missing++, note_missing(#name, a2, a3);                                           \
         else if (HRESULT hr = g_dev->Create##name(code->data(), code->size(), nullptr, &s); FAILED(hr)) complain("Create" #name ": %08lx", hr); \
         Twin* t = put(*PTR(u64, a1), Kind::Shader, s);                                                 \
         t->code = code, check_shader(s, code);                                                         \
@@ -509,6 +525,26 @@ SHADER(ComputeShader, ID3D11ComputeShader)
 SHADER(HullShader, ID3D11HullShader)
 SHADER(DomainShader, ID3D11DomainShader)
 SHADER(GeometryShader, ID3D11GeometryShader)
+// Como en D3D11: declaración, entradas, pasos de los búferes, cuántos y el flujo que se dibuja. La declaración del juego
+// no sirve aquí (stream_out.h); sí los pasos y el flujo.
+HOOK(Dev_CreateGeometryShaderWithStreamOutput) {
+    u64 r = o_Dev_CreateGeometryShaderWithStreamOutput(PASS);
+    if (r) return r;
+    ID3D11GeometryShader* s = nullptr;
+    const std::vector<u8>* code = translated(a2, a3);
+    if (!code) g_missing++, note_missing("GeometryShader con salida a búfer", a2, a3);
+    else {
+        const char* why = nullptr;
+        auto decl = stream_out_decl(code->data(), code->size(), why);
+        HRESULT hr = decl.empty() ? E_INVALIDARG
+                                  : g_dev->CreateGeometryShaderWithStreamOutput(code->data(), code->size(), decl.data(), UINT(decl.size()), PTR(const UINT, a6),
+                                                                                UINT(a7), UINT(a8), nullptr, &s);
+        if (FAILED(hr)) complain("CreateGeometryShaderWithStreamOutput %s: %08lx; %s", code_key(code).c_str(), hr, why ? why : "D3D11 la rechaza");
+    }
+    Twin* t = put(*PTR(u64, a1), Kind::Shader, s);
+    t->code = code, check_shader(s, code);
+    return 0;
+}
 
 static void keep_layout(u64 p, u64 elems, u32 n) {
     Twin* t = put(p, Kind::Layout, nullptr);
@@ -1404,7 +1440,7 @@ static const struct { const char* id; void* fn; void** orig; } g_hooks[] = {
     H(Dev_CreateBuffer), H(Dev_CreateTexture2D), H(Dev_CreateTexture3D), H(Dev_CreateShaderResourceView), H(Dev_CreateRenderTargetView),
     H(Dev_CreateDepthStencilView), H(Dev_CreateUnorderedAccessView), 
     H(Dev_CreateVertexShader), H(Dev_CreatePixelShader), H(Dev_CreateComputeShader),
-    H(Dev_CreateHullShader), H(Dev_CreateDomainShader), H(Dev_CreateGeometryShader), H(Dev_CreateInputLayout), H(Dev_CreateInputLayout2),
+    H(Dev_CreateHullShader), H(Dev_CreateDomainShader), H(Dev_CreateGeometryShader), H(Dev_CreateGeometryShaderWithStreamOutput), H(Dev_CreateInputLayout), H(Dev_CreateInputLayout2),
     H(Ctx_Draw), H(Ctx_DrawIndexed), H(Ctx_DrawInstanced), H(Ctx_DrawIndexedInstanced), H(Ctx_DrawInstancedIndirect), H(Ctx_DrawIndexedInstancedIndirect),
     H(Ctx_ClearState), H(Ctx_CopyStructureCount), H(Ctx_CopyResource), H(Ctx_CopySubresourceRegion),
     H(Ctx_UpdateSubresource), H(Ctx_ResolveSubresource), H(Ctx_Map), H(Ctx_FinishCommandList), H(Ctx_ExecuteCommandList),
