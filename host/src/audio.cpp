@@ -18,7 +18,7 @@
 #define OK(name) HLE(int, name, ()) { return 0; }
 
 // ---- Salida.
-constexpr u32 QUEUE = 1024;  // muestras que puede tener pendientes un puerto (21 ms)
+constexpr u32 QUEUE = 1024;  // muestras que puede tener pendientes un puerto (21 ms), o el doble de su bloque si es mayor (vídeos: 1024)
 struct Port {
     u32 len = 0, channels = 0;
     bool is_float = false;
@@ -119,7 +119,7 @@ OK(sceAudioOutSetVolume)
 HLE(int, sceAudioOutOpen, (int, int type, int, u32 len, u32 freq, u32 param)) {
     static const u8 channels[8] = {1, 2, 8, 1, 2, 8, 8, 8};
     u32 format = param & 0xFF;
-    if (format > 7 || !len || len > QUEUE / 2) return int(0x80260004);
+    if (format > 7 || !len || len > 4 * QUEUE) return logf("audio: puerto rechazado: %u muestras, formato %#x", len, param), int(0x80260004);
     if (freq != 48000) logf("audio: puerto a %u Hz, suena a 48000", freq);
     std::lock_guard lock(g_out_lock);
     for (int i = 0; i < 32; i++) {
@@ -142,7 +142,7 @@ HLE(int, sceAudioOutOutput, (int h, const void* data)) {  // bloquea mientras ha
     Port& p = g_ports[h - 1];
     std::unique_lock lock(g_out_lock);
     if (!p.len) return int(0x80260003);
-    g_out_room.wait(lock, [&] { return !p.len || p.queue.size() / 2 + p.len <= QUEUE; });
+    g_out_room.wait(lock, [&] { return !p.len || p.queue.size() / 2 + p.len <= std::max(QUEUE, 2 * p.len); });
     u32 n = p.len, c = p.channels;
     for (u32 i = 0; data && i < n; i++) {
         float v[8];

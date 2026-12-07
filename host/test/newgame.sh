@@ -1,6 +1,7 @@
 #!/bin/bash
-# Prueba larga: partida nueva, sin datos de guardado, del título al Sueño del Cazador (unos 5,5 min). Sin manos.
+# Prueba larga: partida nueva, sin datos de guardado, del título al Sueño del Cazador, con la introducción (unos 6 min). Sin manos.
 # Uso: host/test/newgame.sh [opciones de bbnative]     capturas: out-test/newgame/*.png y sheet.png; KEEP=1 deja el juego abierto
+# SKIP=1 salta la introducción con options; STOP=contract para en el creador (sin hoja de capturas)
 here=$(dirname "$0"); . "$here/env.sh"
 dir=$BB_OUT/newgame dark=
 fail() { echo "MAL: $1 (captura: $dir/last.png)"; [ -n "$KEEP" ] || "$here/close.sh"; exit 1; }
@@ -26,7 +27,20 @@ rm -rf "$dir"; mkdir -p "$dir"
 go "- - 12000"; shot 1-title
 go "- cross 150" "- - 6000" "- cross 150" "- - 2500" "- cross 150" "- - 4000"          # sin conexión
 go "- cross 150" "- - 3000" "- down 120" "- cross 150" "- - 3000" "- up 120" "- cross 150" "- - 4000"  # brillo y controles
+grep -aq 'vídeo: empieza' "$log" || fail "no empieza la introducción"
+go "- - 8000"; shot 1-video
+if [ -n "$SKIP" ]; then
+    go "- options 150" "- - 3000"; grep -aq 'vídeo: parado' "$log" || fail "options no salta la introducción"
+else
+    for _ in $(seq 45); do grep -aq 'vídeo: cerrado' "$log" && break; nap 1; done
+fi
+grep -aq 'vídeo: cerrado' "$log" || fail "la introducción no acaba"
+intro=$(grep -ao 'vídeo: \(acaba\|parado\) en [0-9]* ms' "$log" | tail -1 | cut -d' ' -f2-)
 go "- cross 150" "- - 2500"; shot 2-contract                                            # nombre
+if [ "$STOP" = contract ]; then
+    [ -n "$KEEP" ] || "$here/close.sh"
+    echo "introducción: $intro; capturas negras:${dark:- ninguna}"; [ -z "$dark" ] && echo "todo bien"; exit 0
+fi
 go "- up 120" "- cross 150" "- - 1500" "- left 120" "- cross 150" "- - 20000"           # firmar
 shot 3-transfusion; nap 45; shot 4-beast-scene
 until_play "la transfusión"; shot 5-clinic
@@ -48,6 +62,6 @@ for i in 1 2 3 4; do go "- - 800 120 0"; shot "8-turn$i"; done                  
 
 python3 -I "$here/sheet.py" "$dir/sheet.png" 4 4 "$dir"/[1-8]-*.bmp; rm -f "$dir"/*.bmp
 skipped=$(grep -a 'dibujos por fotograma, ' "$log" | grep -v Scaleform | grep -vc ' 0 saltados')
-echo "$(grep -a 'salud:' "$log" | tail -1 | grep -o 'salud: [0-9]* s'); tramos por debajo de 29 fps: $(grep -a 'salud:' "$log" | grep -o '([0-9.]* por' | tr -d '(' | awk '$1 < 29' | wc -l); con dibujos saltados: $skipped; capturas negras:${dark:- ninguna}"
+echo "$(grep -a 'salud:' "$log" | tail -1 | grep -o 'salud: [0-9]* s'); introducción: $intro; tramos por debajo de 29 fps: $(grep -a 'salud:' "$log" | grep -o '([0-9.]* por' | tr -d '(' | awk '$1 < 29' | wc -l); con dibujos saltados: $skipped; capturas negras:${dark:- ninguna}"
 echo "capturas: $dir/sheet.png"
 [ "$skipped" = 0 ] && [ -z "$dark" ] && echo "todo bien"

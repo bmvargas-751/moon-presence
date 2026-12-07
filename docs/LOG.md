@@ -575,3 +575,32 @@ Arreglos en las pruebas:
 
 - `trip.sh`: la pulsación extra del título caía encima de la de `--input` a los `41` s y el juego veía una sola. El menú de cargar se quedaba esperando y el viaje se hacía durante la carga (`0` archivos de la clínica). Ahora espera a que pasen las programadas y solo pulsa si la partida no ha cargado.
 - `newgame.sh`: `menu()` leía la última línea de Scaleform, que a veces no es la de los dibujos («textura propia»), y no sacaba ningún número.
+
+### 2026-12-07 — Vídeos: la introducción se ve, se oye y se salta (#1)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`), DS3 PS4 (`74e0d5f3…7318`) y DS3 PC (`ef5e07c5…498c`).
+
+**Con DS3.** BB y DS3 PS4 llevan el mismo reproductor de PS4 (tabla de 16 ranuras en `0x8052e3800`; abrir `0x8028fddc0` = DS3 PS4 `0x800454930`, confianza alta) e importan las mismas `16` funciones de `libSceAvPlayer`. DS3 PC lo cambia por Bink (`MVMoviePlayerImplBink`, 18 ranuras) y dibuja con CG2 (`MVBinkGraphics`). El de PS4 también crea con CG2 sus texturas, luma `R8` y croma `R8G8` (`0x8028ff6a0`), y su destino `B8G8R8A8`, pero copia cada fotograma con DMA de Gnm (`0x8028fe7c0`), que no llega a D3D11. Por eso no hace falta cambiar el reproductor como hizo From: basta con `libSceAvPlayer` y subir el fotograma por el contexto de CG2.
+
+**Lo hecho.** `host/src/movie.cpp`: `libSceAvPlayer` sobre Media Foundation, con un hilo de decodificación por vídeo, `16` fotogramas NV12 por delante (fuera de la memoria del juego) y reloj desde `Start`. `cg2.cpp` engancha `0x28FE7C0` y sube luma y croma con `UpdateSubresource`. Los `.mp4` son H.264 High 1080p y AAC LC 5.1 a 48 kHz; la introducción dura `40,7` s y trae 8 audios, uno por idioma.
+
+Lo que salió por el camino:
+
+| Fallo | Causa medida | Arreglo |
+|---|---|---|
+| El juego cerraba el vídeo a los 15 ms | `sceAudioOutOpen` rechazaba bloques de `1024` muestras sin decirlo (`QUEUE / 2` = 512) | Cada puerto puede tener pendiente el doble de su bloque; los rechazos quedan en el registro |
+| Sonaba el idioma que no era | Media Foundation da los audios de `sprj_opening` al revés que el archivo (MF 0 = el último … MF 7 = el primero; cada uno igual a su pareja, correlación `1,0000`) | Se invierte el orden de los audios; el juego pide el segundo (idioma 1, inglés) y suena `a:1` |
+| Al saltar, el último subtítulo se quedaba en el creador | Tras `Stop`, el juego pide el tiempo una vez más, y se le daba uno dentro del subtítulo | Parado, el tiempo es `0` |
+
+El sonido va en estéreo: con más canales, el juego abre un puerto de 8 (`0x802822790`) y el bloque no cuadra. El 5.1 se mezcla con centro y traseros a `0,707`.
+
+**En la NVIDIA**, con lo instalado:
+
+| Prueba | Resultado |
+|---|---|
+| `newgame.sh --wav`, 3 veces | La introducción acaba en `40.702`, `40.710` y `40.718` ms y sigue al creador y al Sueño; `0` caídas, `0` dibujos saltados, `0` capturas negras |
+| Sonido grabado contra `a:1`, por tramos de 5 s | Correlación `0,86`–`1,00` en toda la introducción, desfase constante: sin cortes ni deriva |
+| `SKIP=1 STOP=contract newgame.sh`, 3 veces | `options` la salta (a los `12,8` s) y sigue al creador, sin subtítulo |
+| `trip.sh --check --warp --no-draw` | `0` caídas, `0` avisos, `29,6` fps |
+
+Sin probar: `sprj_advertise` y los dos `sprj_staffroll`, que tienen un solo audio; la sincronía exacta entre imagen y sonido; si el orden de Media Foundation cambia con otra versión de Windows. Instalado; lo anterior, en `~/bb-work/respaldo/install-20261207-152443`. Capturas y sonido: `~/bb-work/respaldo/videos-1`.

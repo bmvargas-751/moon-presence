@@ -113,7 +113,8 @@ Usan `bbtest.exe`, `modules-test`, `out-test` y `user-test`: nunca el ejecutable
 ```sh
 host/test/build.sh                  # compila en bbtest.exe
 host/test/trip.sh [opciones]        # prueba corta: carga, Sueño y viaje a la clínica (100 s); acaba en «todo bien»
-host/test/newgame.sh                # prueba larga: partida nueva, del título al Sueño, sin manos (5,5 min); capturas en out-test/newgame/sheet.png
+host/test/newgame.sh                # prueba larga: partida nueva, del título al Sueño, con la introducción, sin manos (6 min); capturas en out-test/newgame/sheet.png
+SKIP=1 STOP=contract host/test/newgame.sh   # salta la introducción con options y para en el creador (1 min)
 python3 -I host/test/walk.py -200.6,210   # lleva al personaje a ese punto (x,z) y dice dónde está; sin puntos, solo lo dice. --live deja la cámara en out-test/camera.txt
 host/test/live.sh dream 1200        # abre en vivo la partida del Sueño; «new», sin datos de guardado
 COLS=4 host/test/step.sh "w - 800" "- cross 150" "- - 300 90 0"   # mueve, pulsa, gira; capturas en out-test/live.png
@@ -134,6 +135,7 @@ host/test/install.sh                # pasa lo probado a lo que se juega, con cop
 | `check.cpp` | `--check`: compara lo enlazado con lo que declaran los shaders (tipos, enlaces entre etapas, vistas, vértices, destinos) |
 | `detile.cpp`, `hook.cpp` | Texturas de PS4 a lineales; ganchos sobre funciones del eboot |
 | `video.cpp` | Salida de vídeo: refresco de 59,94 Hz y cambios de búfer, sin ventana |
+| `movie.cpp` | Vídeos del juego: `libSceAvPlayer` sobre Media Foundation (H.264 a NV12, AAC 5.1 a estéreo). El fotograma se sube a las texturas del reproductor en `cg2.cpp` |
 | `gpu.cpp` | **Andamio**: da por terminado cada envío a la GPU sin dibujar. Lo quita la fase 5 |
 | `savedata.cpp` | Partidas en `~/bb-work/host/user/savedata` |
 | `steps.cpp` | Visor: en qué paso (`Clase::STEP_X`) está cada proceso del motor |

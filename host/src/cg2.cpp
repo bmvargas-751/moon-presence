@@ -1411,6 +1411,26 @@ static const struct { const char* id; void* fn; void** orig; } g_hooks[] = {
     H(Ctx_ExecuteCommandLists), H(Swap_Present),
 };
 
+// Vídeos (movie.cpp). El reproductor de PS4 (0x28FE7C0 en 1.09, 941f887a…; en DS3 PS4, 0x800455440) pide el fotograma y lo copia a
+// sus texturas de luma (+0xC0) y croma (+0xD0) con DMA de Gnm, que no llega a D3D11. Aquí se sube por su contexto de CG2,
+// como DS3 PC sube los de Bink (MVBinkGraphics).
+static thread_local u64 t_movie_player, t_movie_ctx;
+HOOK(movie_draw) {
+    t_movie_player = a0, t_movie_ctx = a1;
+    u64 r = o_movie_draw(PASS);
+    t_movie_player = t_movie_ctx = 0;
+    return r;
+}
+void cg2_movie_frame(const u8* nv12, u32 pitch, u32 height) {
+    if (!t_movie_player || !t_movie_ctx) return complain("vídeo: fotograma fuera del dibujo del reproductor");
+    Use use(t_movie_ctx);
+    Ctx* c = ctx(t_movie_ctx);
+    ID3D11Resource *y = resource(*PTR(u64, t_movie_player + 0xC0)), *uv = resource(*PTR(u64, t_movie_player + 0xD0));
+    if (!y || !uv) return complain("vídeo: texturas sin gemelo");
+    c->d3d->UpdateSubresource(y, 0, nullptr, nv12, pitch, 0);
+    c->d3d->UpdateSubresource(uv, 0, nullptr, nv12 + size_t(pitch) * height, pitch, 0);
+}
+
 void cg2_install() {
     load_pak(L"shaders.pak");
     load_pak(L"yebis.pak");     // posproceso: los de DS3 PC (tools/shaders/yebis.py)
@@ -1433,6 +1453,7 @@ void cg2_install() {
     o_rename = reinterpret_cast<Fn>(hook_function(0x26D0D30, reinterpret_cast<void*>(h_rename)));
     o_ring = reinterpret_cast<Fn>(hook_function(0x26DB1B0, reinterpret_cast<void*>(h_ring)));
     o_gnm_dispatch = reinterpret_cast<Fn>(hook_function(0x1074C50, reinterpret_cast<void*>(h_gnm_dispatch)));
+    o_movie_draw = reinterpret_cast<Fn>(hook_function(0x28FE7C0, reinterpret_cast<void*>(h_movie_draw)));
     hooks_seal();
     logf("CoreGraphics2: %zu métodos, %zu sobre D3D11", g_methods.size(), done);
 }
