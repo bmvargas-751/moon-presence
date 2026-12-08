@@ -670,3 +670,32 @@ Direcciones de BB 1.09 (`941f887a…5ae7`).
 | `newgame.sh` | hasta `1.676` | hasta `1.654`; `361` s, `0` caídas, `0` saltados, `0` tardías, sin capturas negras |
 
 `0` caídas en todas, y `30` fps, el tope, igual que antes. La bajada es de un `3` a un `5` %: en estos sitios el motor solo pregunta por `10` a `30` grupos por fotograma. Instalado. Registros y capturas: `~/bb-work/respaldo/occlusion-1207`.
+
+### 2026-12-08 — Las 9 funciones que usan Gnm directamente (#5)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`).
+
+**Lo leído.** Ninguna dibuja algo que se pierda en D3D11. La tabla de la fase 2 las daba como «cómputo asíncrono» a las 4 primeras: son los menús.
+
+| Función | Qué es | En D3D11 |
+|---|---|---|
+| `0x1f60860` | Menús: crea el HAL de Scaleform (`+0x940`, `0x2cd60` bytes) y su contexto de Gnmx (`+0xc08`, 2 × 4 MB) | `scaleform.cpp` |
+| `0x1f5c1b0`, `0x1f62640`, `0x1f644e0` | Menús: fotograma, principio y fin; el fin envía su contexto (`0x109bc90`) | `scaleform.cpp`; el envío, `gpu.cpp` |
+| `0x21a2270`, `0x21a2320` | Dispatch y DispatchIndirect de GX, con la preparación de CG2 incrustada | `cg2.cpp` |
+| `0x21d2dd0` | YEBIS: `IPfxContext::Instantiate`, sus 2 contextos de Gnmx y sus texturas | `yebis.cpp` y los métodos de CG2 |
+| `0x21d5f80` | YEBIS: 3 dispatch de las LUT, la entrega de la escena y el envío de su contexto | `cg2.cpp` y `yebis.cpp`; el envío, `gpu.cpp` |
+| `0x2250690` | Grupo de mallas; con consulta, modo `3` (Begin/End) o `4` (predicación, `SetPredication` incrustado) | los dibujos, `cg2.cpp`; la predicación, sin hacer |
+
+Con DS3: solo `0x21d2dd0` y `0x21d5f80` tienen pareja en DS3 PS4 (`0x802150c90`, `0x802150bb0`). La pareja de `0x2250690` en DS3 PS4 (`0x8021d9130`) no tiene la predicación; DS3 PC hace `CGDeviceContext::SetPredication` (`0x141921a70`) con el de D3D11.
+
+**Lo hecho.** Una línea nueva en el registro, `Gnm directo por fotograma`, cuenta las 9 y la predicación de Gnm (`0x1077570`, `0x1077600`), y cuántos grupos de `0x2250690` traen consulta. `scaleform.cpp` avisa si los menús dibujan con otro HAL u otro contexto.
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien`. Menús `1` por fotograma, dispatch `0,3`–`4`, indirectos `0,8`–`3,5`, filtro de YEBIS `1`, grupos `6`–`101` |
+| `trip.sh` en la NVIDIA | `todo bien`, `30` fps, `0` saltados; `1.399` dibujos por fotograma en la clínica (#4: `1.400`) |
+| `newgame.sh` | `361` s, `0` caídas, `0` saltados, sin capturas negras; hasta `1.659` dibujos por fotograma (#4: `1.654`) |
+| Predicación, en las tres | `0` llamadas a `0x1077570`; `0` grupos con consulta en los 36 tramos de la partida nueva |
+| Aviso de HAL de los menús | ninguno |
+
+No hay nada que sustituir. El patio no se ha medido (hay que pasar la bestia), pero está en el mismo mapa que la clínica, `m24_01`. La predicación queda en el #24, para cuando aparezca. Los dos envíos de contexto, anotados en el #6. Registros: `~/bb-work/respaldo/gnm-direct-1208`.
