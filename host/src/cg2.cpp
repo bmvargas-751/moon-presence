@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <condition_variable>
 #include <map>
 #include <mutex>
 #include <bit>
@@ -774,12 +775,11 @@ static void read_camera(const float* f) {
     std::lock_guard lock(g_camera_lock);
     g_camera = {f[183], f[187], f[191], f[182], f[190]};
 }
-static void save_camera() {
+static std::string camera_text() {
     std::lock_guard lock(g_camera_lock);
-    if (FILE* o = _wfopen((g_opt.out + L"\\camera.txt").c_str(), L"wb")) {
-        fprintf(o, "%.2f %.2f %.2f %.1f\n", g_camera[0], g_camera[1], g_camera[2], std::atan2(g_camera[3], g_camera[4]) * 57.29578f);
-        fclose(o);
-    }
+    char b[96];
+    snprintf(b, sizeof b, "%.2f %.2f %.2f %.1f\n", g_camera[0], g_camera[1], g_camera[2], std::atan2(g_camera[3], g_camera[4]) * 57.29578f);
+    return b;
 }
 static void update(Ctx* c, Twin* t, u32 sub, const D3D11_BOX* box, const void* src, u32 row, u32 slice) {
     if (!t || !src) return;
@@ -1423,7 +1423,16 @@ HOOK(Ctx_ExecuteCommandLists) {
 }
 
 // ---- Pantalla.
-static void save_shot(ID3D11Texture2D* src, const char* name) {
+static std::vector<u8> bitmap(const D3D11_MAPPED_SUBRESOURCE& m, u32 width, u32 height) {
+    std::vector<u8> bmp(54 + size_t(width) * height * 4);
+    BITMAPFILEHEADER f{0x4D42, DWORD(bmp.size()), 0, 0, 54};
+    BITMAPINFOHEADER i{40, LONG(width), -LONG(height), 1, 32, 0, 0, 0, 0, 0, 0};
+    memcpy(bmp.data(), &f, 14), memcpy(bmp.data() + 14, &i, 40);
+    for (u32 y = 0; y < height; y++) memcpy(&bmp[54 + size_t(y) * width * 4], static_cast<u8*>(m.pData) + size_t(y) * m.RowPitch, width * 4);
+    return bmp;
+}
+static std::wstring out_path(const std::string& name) { return g_opt.out + L"\\" + std::wstring(name.begin(), name.end()); }
+static void save_shot(ID3D11Texture2D* src, const char* name) {  // depuración: lee la GPU y escribe aquí mismo
     D3D11_TEXTURE2D_DESC d;
     src->GetDesc(&d);
     d.Usage = D3D11_USAGE_STAGING, d.BindFlags = 0, d.CPUAccessFlags = D3D11_CPU_ACCESS_READ, d.MiscFlags = 0;
@@ -1432,16 +1441,80 @@ static void save_shot(ID3D11Texture2D* src, const char* name) {
     g_imm->CopyResource(st, src);
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(g_imm->Map(st, 0, D3D11_MAP_READ, 0, &m))) {
-        std::vector<u8> bmp(54 + size_t(d.Width) * d.Height * 4);
-        BITMAPFILEHEADER f{0x4D42, DWORD(bmp.size()), 0, 0, 54};
-        BITMAPINFOHEADER i{40, LONG(d.Width), -LONG(d.Height), 1, 32, 0, 0, 0, 0, 0, 0};
-        memcpy(bmp.data(), &f, 14), memcpy(bmp.data() + 14, &i, 40);
-        for (u32 y = 0; y < d.Height; y++) memcpy(&bmp[54 + size_t(y) * d.Width * 4], static_cast<u8*>(m.pData) + size_t(y) * m.RowPitch, d.Width * 4);
-        std::wstring path = g_opt.out + L"\\" + std::wstring(name, name + strlen(name)) + L".bmp";
-        if (FILE* o = _wfopen(path.c_str(), L"wb")) fwrite(bmp.data(), 1, bmp.size(), o), fclose(o);
+        std::vector<u8> bmp = bitmap(m, d.Width, d.Height);
         g_imm->Unmap(st, 0);
+        if (FILE* o = _wfopen(out_path(std::string(name) + ".bmp").c_str(), L"wb")) fwrite(bmp.data(), 1, bmp.size(), o), fclose(o);
     }
     st->Release();
+}
+// Las capturas de las pruebas: la de cada orden de --live y una cada 300 fotogramas. Antes se leían y se escribían dentro
+// del Present: la GPU se vaciaba y el BMP de 8 MB se escribía desde el hilo que presenta, unos 65 ms (#29). Ahora el
+// Present solo copia a una textura de lectura; la lee un Present siguiente, cuando la GPU ya ha acabado, y otro hilo la
+// escribe. Cada archivo se escribe con otro nombre y se renombra: aparece entero (pad.sh espera a live.bmp).
+struct Shot { ID3D11Texture2D* st; std::string name, camera; };
+static std::deque<Shot> g_unread;              // copiadas y sin leer, en orden; con g_imm_lock
+static std::vector<ID3D11Texture2D*> g_spare;  // texturas de lectura para reutilizar; con g_imm_lock
+struct OutFile { std::wstring path; std::vector<u8> data; };
+static std::mutex g_files_lock;
+static std::condition_variable g_files_cv;
+static std::deque<OutFile> g_files;  // por escribir, en orden; con g_files_lock
+static DWORD WINAPI file_writer(void*) {
+    for (;;) {
+        OutFile f;
+        {
+            std::unique_lock lock(g_files_lock);
+            g_files_cv.wait(lock, [] { return !g_files.empty(); });
+            f = std::move(g_files.front());
+            g_files.pop_front();
+        }
+        std::wstring tmp = f.path + L".tmp";
+        FILE* o = _wfopen(tmp.c_str(), L"wb");
+        if (!o) continue;
+        bool ok = fwrite(f.data.data(), 1, f.data.size(), o) == f.data.size();
+        if (fclose(o) == 0 && ok) MoveFileExW(tmp.c_str(), f.path.c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
+}
+static void write_later(std::wstring path, std::vector<u8> data) {
+    static bool started = (CloseHandle(CreateThread(nullptr, 0, file_writer, nullptr, 0, nullptr)), true);
+    (void)started;
+    std::lock_guard lock(g_files_lock);
+    g_files.push_back({std::move(path), std::move(data)});
+    g_files_cv.notify_one();
+}
+static void shot_later(ID3D11Texture2D* src, std::string name, bool camera) {  // con g_imm_lock
+    D3D11_TEXTURE2D_DESC d, s;
+    src->GetDesc(&d);
+    d.Usage = D3D11_USAGE_STAGING, d.BindFlags = 0, d.CPUAccessFlags = D3D11_CPU_ACCESS_READ, d.MiscFlags = 0;
+    ID3D11Texture2D* st = nullptr;
+    for (size_t i = 0; i < g_spare.size(); i++)
+        if (g_spare[i]->GetDesc(&s), s.Width == d.Width && s.Height == d.Height && s.Format == d.Format) {
+            st = g_spare[i], g_spare.erase(g_spare.begin() + ptrdiff_t(i));
+            break;
+        }
+    if (!st && FAILED(g_dev->CreateTexture2D(&d, nullptr, &st))) return;
+    g_imm->CopyResource(st, src);
+    g_unread.push_back({st, std::move(name), camera ? camera_text() : ""});
+}
+static void read_shots() {  // con g_imm_lock, en cada Present: las copias que la GPU ya ha hecho, al hilo que escribe
+    while (!g_unread.empty()) {
+        Shot& k = g_unread.front();
+        D3D11_MAPPED_SUBRESOURCE m;
+        HRESULT hr = g_imm->Map(k.st, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
+        if (hr == DXGI_ERROR_WAS_STILL_DRAWING) return;  // las siguientes, tampoco: van detrás
+        if (SUCCEEDED(hr)) {
+            D3D11_TEXTURE2D_DESC d;
+            k.st->GetDesc(&d);
+            std::vector<u8> bmp = bitmap(m, d.Width, d.Height);
+            g_imm->Unmap(k.st, 0);
+            if (!k.camera.empty()) write_later(out_path("camera.txt"), std::vector<u8>(k.camera.begin(), k.camera.end()));  // antes que la imagen
+            write_later(out_path(k.name + ".bmp"), std::move(bmp));
+        } else {
+            complain("captura: Map %08lx", hr);
+        }
+        if (g_spare.size() < 2) g_spare.push_back(k.st);
+        else k.st->Release();
+        g_unread.pop_front();
+    }
 }
 // Depuración: valores de un destino flotante (máximo, media, NaN, infinitos y negativos).
 static float small_float(u32 v, int mant) {
@@ -1549,6 +1622,7 @@ static void dump_targets() {
     logf("D3D: %d destinos guardados en out/rt", n);
 }
 HOOK(Swap_Present) {
+    telemetry_present_begin();
     static bool dumped;
     static int frames;
     if (g_live_dump.exchange(false) || (g_opt.dump_at && !dumped && process_time_us() > u64(g_opt.dump_at * 1000000))) {
@@ -1575,8 +1649,9 @@ HOOK(Swap_Present) {
     if (back && t && t->obj) g_imm->CopyResource(back, static_cast<ID3D11Resource*>(t->obj));
     if (back) ime_draw(back);
     u32 n = ++g_presents;
-    if (back && g_live_shot.exchange(false)) save_camera(), save_shot(back, "live");
-    if (back && n % 300 == 0 && !g_opt.play) save_shot(back, ("shot" + std::to_string(n / 300)).c_str());
+    read_shots();
+    if (back && g_live_shot.exchange(false)) shot_later(back, "live", true);
+    if (back && n % 300 == 0 && !g_opt.play) shot_later(back, "shot" + std::to_string(n / 300), false);
     if (back) back->Release();
     HRESULT hr = g_swap->Present(0, 0);
     telemetry_frame();

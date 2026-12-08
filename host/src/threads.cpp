@@ -212,6 +212,28 @@ void dump_threads() {
     }
 }
 
+std::string where_is(DWORD win_id) {
+    HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, win_id);
+    if (!h) return "?";
+    std::string line = "?";
+    if (SuspendThread(h) != DWORD(-1)) {
+        alignas(16) CONTEXT c = {};
+        c.ContextFlags = CONTEXT_CONTROL;
+        u64 stack[512];
+        SIZE_T got = 0;
+        bool ok = GetThreadContext(h, &c);
+        for (size_t n = sizeof stack; ok && n >= 64 && !got; n /= 2) ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(c.Rsp), stack, n, &got);
+        ResumeThread(h);
+        if (ok) {
+            line = describe(c.Rip);
+            for (u64 i = 0, shown = 0; i < got / 8 && shown < 5; i++)
+                if (module_at(stack[i])) line += " < " + describe(stack[i]), shown++;
+        }
+    }
+    CloseHandle(h);
+    return line;
+}
+
 static std::vector<Thread*> g_traced;  // con g_threads_lock
 void notify_sequence(Thread* t, u32 import) {
     if (!t || import == t->seq_last) return;  // las repeticiones seguidas cuentan una vez

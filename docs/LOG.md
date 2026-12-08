@@ -862,3 +862,36 @@ Con WARP, la memoria privada oscila entre `12,5` y `14,5` GB dentro de cada vida
 | `newgame.sh` | `todo bien`; la hoja, igual que antes |
 
 **El «Listo cuando» no se cumple al pie de la letra:** tras 10 muertes la memoria privada queda `95` MB (un 1 %) por encima de la segunda. Registros: `~/bb-work/respaldo/deaths-1208`.
+
+### 2026-12-08 — Los tirones de 100 ms eran las capturas de las pruebas (#29)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`).
+
+**Cómo se mide.** `--hitches` muestrea cada `4` ms, mientras un fotograma va tarde (más de `40` ms), dónde está el hilo que presenta: la función de Windows y las vueltas al juego de su pila. Si el fotograma pasa de `60` ms, escribe una línea `tirón:` en el registro. La telemetría cuenta además, por segundo, los fotogramas de más de `40` ms (`frames_over_40ms`).
+
+**Qué paraba el fotograma.** Con `deaths.sh 2 --hitches` en la NVIDIA hubo `120` tirones. Casi todos eran iguales: unos `65` ms dentro del `Present`, en `NtWriteFile`, `NtCreateFile` y `NtClose`. Era la captura de pantalla de las pruebas. El `Present` leía el búfer trasero de la GPU, esperando a que acabara, y escribía un BMP de `8` MB desde el hilo que presenta. Había dos clases de captura:
+
+- una cada `300` fotogramas: los tirones de cada `10` s, que coinciden segundo a segundo con ellas y no con la línea de salud;
+- una por cada orden de `pad.sh`: `walk.py` y `step.sh` las piden varias veces por segundo, y por eso parecía que la pelea con la bestia daba un tirón casi cada segundo.
+
+Jugando (`--play`) no hay ninguna de las dos. Esos tirones nunca llegaron a la partida del usuario; solo enturbiaban las medidas.
+
+**Arreglo.** El `Present` solo copia a una textura de lectura. Un `Present` siguiente la lee cuando la GPU ya ha acabado (`DO_NOT_WAIT`), y otro hilo escribe el archivo con otro nombre y lo renombra. Así `pad.sh` ve `live.bmp` entero, y `camera.txt` se escribe antes.
+
+| NVIDIA | Antes | Ahora |
+|---|---|---|
+| `deaths.sh 2`, tirones de más de `60` ms | `120` | `16`, todos cerca de una carga |
+| `deaths.sh 2`, el 99 % por debajo de | ~`100` ms | `38,8` ms |
+| `newgame.sh`, el 99 % por debajo de | `100` ms | `36,6` ms |
+| `newgame.sh`, pelea con la bestia (segundos `200`–`297`) | casi un fotograma de `100` ms por segundo | `9` de `2939` pasan de `40` ms (`0,31` %); el peor, `63` ms |
+
+Los tirones que quedan están en las cargas (viaje, muerte o partida) y en los segundos de después. El hilo que presenta espera al juego en `NtWaitForAlertByThreadId`, llamado desde `0x802083ecd`.
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien` |
+| `trip.sh`, NVIDIA | `todo bien`; el 99 % por debajo de `39,2` ms |
+| `newgame.sh` | `todo bien`; la hoja, igual que antes |
+| `deaths.sh 2 --hitches` | `0` caídas; `walk.py` llega con las capturas asíncronas |
+
+Registros: `~/bb-work/respaldo/hitches-1208`.

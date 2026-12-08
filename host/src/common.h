@@ -65,6 +65,7 @@ struct Options {
     bool no_draw = false;      // prepara cada dibujo, pero no lo manda
     bool counts = false;       // depuración: valor de cada contador de partículas en cada paso, a out/counts.txt
     bool twins = false;        // depuración: al cerrar, los gemelos vivos a out/twins.tsv
+    bool hitches = false;      // depuración: en cada fotograma de más de 60 ms, dónde estaba el hilo que presenta
     bool gpu_marks = false;    // depuración: una señal de la GPU tras cada dibujo; si se cae, dice por dónde iba
     bool debug_layer = false;  // capa de depuración de D3D11, si está instalada
     bool play = false;      // para jugar: pantalla completa, en primer plano y sin capturas periódicas
@@ -120,6 +121,7 @@ int thread_id(const Thread* t);
 int* thread_errno();
 void run_main_thread();
 void dump_threads();
+std::string where_is(DWORD win_id);  // dónde está ahora un hilo: su instrucción y las vueltas al juego de su pila
 void notify_sequence(Thread* t, u32 import);  // traza por hilo (--trace seq)
 void write_sequences();
 

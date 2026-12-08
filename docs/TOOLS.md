@@ -91,6 +91,7 @@ host/run.sh --counts …              # valor de cada contador de partículas en
 host/run.sh --check --warp --no-draw …   # valida cada dibujo como la capa de depuración, por software y a 30 fps. Con --live, «host/pad.sh - look 9000» dibuja solo para esa captura
 host/run.sh --keep-destroyed …      # no suelta lo que el juego destruye ni lo que suelta YEBIS (prueba)
 host/run.sh --twins …               # al cerrar, los gemelos vivos a out/twins.tsv: cuándo nació cada uno, tipo, clase del juego (vtable) y descripción
+host/run.sh --hitches …             # en cada fotograma de más de 60 ms, una línea «tirón:» en el registro con dónde estaba el hilo que presenta
 python3 -I tools/host/selftest.py   # prueba
 ```
 
@@ -135,7 +136,7 @@ host/test/install.sh                # pasa lo probado a lo que se juega, con cop
 | `audio.cpp` | AJM (ATRAC9 con `host/third_party/atrac9`, MIT) y AudioOut (WASAPI en estéreo). `--mute`: sin altavoces; `--wav`: guarda la mezcla en `out/audio.wav` |
 | `pad.cpp` | Mando de Xbox o compatible (XInput), con vibración; solo con la ventana en primer plano |
 | `ime.cpp` | Teclado en pantalla: el cuadro para escribir el nombre, dibujado con Direct2D sobre la imagen |
-| `telemetry.cpp` | Cada segundo, una línea en `out/telemetry.csv`: fotogramas, memoria, memoria de la gráfica, recursos vivos por tipo y shaders creados. El resumen va a `out/telemetry.txt` cada 10 s y al cerrar: tiempos de fotograma, el 1 % peor y la pendiente de la memoria. También jugando; cada sesión pisa la anterior |
+| `telemetry.cpp` | Cada segundo, una línea en `out/telemetry.csv`: fotogramas (y cuántos pasan de 40 ms), memoria, memoria de la gráfica, recursos vivos por tipo y shaders creados. El resumen va a `out/telemetry.txt` cada 10 s y al cerrar: tiempos de fotograma, el 1 % peor y la pendiente de la memoria. También jugando; cada sesión pisa la anterior |
 | `check.cpp` | `--check`: compara lo enlazado con lo que declaran los shaders (tipos, enlaces entre etapas, vistas, vértices, destinos) |
 | `detile.cpp`, `hook.cpp` | Texturas de PS4 a lineales; ganchos sobre funciones del eboot |
 | `video.cpp` | Salida de vídeo: refresco de 59,94 Hz y cambios de búfer, sin ventana |

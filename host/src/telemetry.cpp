@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -14,7 +15,11 @@ namespace {
 constexpr u32 kBuckets = 10000;  // tiempos de fotograma de 0,1 ms en 0,1 ms; el último junta lo que pasa de 1 s
 std::mutex g_frame_lock;         // lo de los fotogramas
 u32 g_hist[kBuckets];
-u64 g_second_us, g_second_n, g_second_max, g_frames, g_worst;
+u64 g_second_us, g_second_n, g_second_max, g_second_late, g_frames, g_worst;  // late: de más de 40 ms
+struct Slow { u64 from, begin, end; };  // --hitches: fin del Present anterior, entrada en este y fin
+std::vector<Slow> g_slow;               // con g_frame_lock
+std::atomic<u64> g_begin, g_end;        // del Present en curso y del último
+std::atomic<DWORD> g_presenter;
 
 struct Sample { double t, ws, priv, gpu; };
 std::mutex g_lock;  // el resto
@@ -79,10 +84,10 @@ DWORD WINAPI telemetry_thread(void*) {
     for (u64 second = 1;; second++) {
         u64 now = process_time_us();
         if (second * 1000000 > now) Sleep(DWORD((second * 1000000 - now) / 1000));
-        u64 count, sum, max;
+        u64 count, sum, max, late;
         {
             std::lock_guard lock(g_frame_lock);
-            count = std::exchange(g_second_n, 0), sum = std::exchange(g_second_us, 0), max = std::exchange(g_second_max, 0);
+            count = std::exchange(g_second_n, 0), sum = std::exchange(g_second_us, 0), max = std::exchange(g_second_max, 0), late = std::exchange(g_second_late, 0);
         }
         PROCESS_MEMORY_COUNTERS_EX m{};
         m.cb = sizeof m;
@@ -95,14 +100,48 @@ DWORD WINAPI telemetry_thread(void*) {
         double t = double(process_time_us()) / 1e6, ws = double(m.WorkingSetSize) / 1048576, priv = double(m.PrivateUsage) / 1048576, gpu = double(c.gpu) / 1048576;
         g_samples.push_back({t, ws, priv, gpu});
         g_last = c;
-        fprintf(g_csv, "%llu,%llu,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu\n", second, count, count ? sum / 1000.0 / double(count) : 0.0,
+        fprintf(g_csv, "%llu,%llu,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%llu\n", second, count, count ? sum / 1000.0 / double(count) : 0.0,
                 max / 1000.0, ws, priv, gpu, double(c.gpu_shared) / 1048576, c.kinds[1], c.kinds[2], c.kinds[3], c.kinds[4], c.kinds[5], c.kinds[6],
-                c.kinds[7], c.kinds[8], c.made[5], handles);
+                c.kinds[7], c.kinds[8], c.made[5], handles, late);
         fflush(g_csv);
         if (second % 10 == 0) write_summary(nullptr);
     }
 }
+// --hitches: mientras un fotograma va tarde (más de 40 ms desde el último Present), dónde está el hilo que presenta,
+// cada 4 ms. Si el fotograma pasa de 60 ms, una línea con los tres sitios más vistos.
+DWORD WINAPI hitch_thread(void*) {
+    std::vector<std::pair<u64, std::string>> samples;  // cuándo y dónde
+    u32 told = 0;
+    for (;;) {
+        Sleep(4);
+        u64 end = g_end;
+        std::vector<Slow> slow;
+        {
+            std::lock_guard lock(g_frame_lock);
+            slow.swap(g_slow);
+        }
+        for (const Slow& s : slow) {
+            std::map<std::string, u32> places;
+            u32 n = 0;
+            for (auto& [t, w] : samples)
+                if (t >= s.from && t <= s.end) places[w]++, n++;
+            std::vector<std::pair<u32, std::string>> top;
+            for (auto& [w, k] : places) top.emplace_back(k, w);
+            std::sort(top.rbegin(), top.rend());
+            std::string line;
+            for (size_t i = 0; i < top.size() && i < 3; i++) line += " | " + std::to_string(top[i].first) + "× " + top[i].second;
+            if (told++ < 400)
+                logf("tirón: %.1f ms al %.1f s, %.1f dentro del Present; %u muestras%s", double(s.end - s.from) / 1000, double(s.end) / 1e6,
+                     double(s.end - s.begin) / 1000, n, line.c_str());
+        }
+        std::erase_if(samples, [&](const auto& x) { return x.first < end; });
+        u64 now = process_time_us();
+        if (end && now - end > 40000 && g_presenter) samples.emplace_back(now, where_is(g_presenter));
+    }
+}
 }  // namespace
+
+void telemetry_present_begin() { g_begin = process_time_us(); }
 
 void telemetry_frame() {  // en cada Present, siempre desde el mismo hilo
     static u64 last;
@@ -112,18 +151,20 @@ void telemetry_frame() {  // en cada Present, siempre desde el mismo hilo
     if (last) {
         u64 us = now - last;
         g_hist[std::min<u64>(us / 100, kBuckets - 1)]++;
-        g_second_us += us, g_second_n++, g_second_max = std::max(g_second_max, us), g_worst = std::max(g_worst, us);
+        g_second_us += us, g_second_n++, g_second_max = std::max(g_second_max, us), g_second_late += us > 40000, g_worst = std::max(g_worst, us);
+        if (g_opt.hitches && us > 60000) g_slow.push_back({last, g_begin, now});
     }
-    last = now;
+    last = now, g_end = now, g_presenter = GetCurrentThreadId();
 }
 
 void telemetry_start() {
     g_csv = _wfopen((g_opt.out + L"\\telemetry.csv").c_str(), L"wb");
     if (!g_csv) return logf("telemetría: no se puede escribir telemetry.csv");
     fputs("t_s,frames,frame_ms_avg,frame_ms_max,ws_mb,private_mb,gpu_mb,gpu_shared_mb,buffers,textures,views,states,shaders,layouts,lists,queries,"
-          "shaders_created,handles\n", g_csv);
+          "shaders_created,handles,frames_over_40ms\n", g_csv);
     g_started = true;
     CloseHandle(CreateThread(nullptr, 0, telemetry_thread, nullptr, 0, nullptr));
+    if (g_opt.hitches) CloseHandle(CreateThread(nullptr, 0, hitch_thread, nullptr, 0, nullptr));
 }
 
 // Al cerrar: el resumen por última vez. Desde un fallo, el candado puede tenerlo otro hilo; se espera poco.
