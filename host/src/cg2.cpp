@@ -1536,6 +1536,7 @@ HOOK(Swap_Present) {
     g_swap->GetBuffer(0, IID_PPV_ARGS(&back));
     Twin* t = twin(g_back);
     if (back && t && t->obj) g_imm->CopyResource(back, static_cast<ID3D11Resource*>(t->obj));
+    if (back) ime_draw(back);
     u32 n = ++g_presents;
     if (back && g_live_shot.exchange(false)) save_camera(), save_shot(back, "live");
     if (back && n % 300 == 0 && !g_opt.play) save_shot(back, ("shot" + std::to_string(n / 300)).c_str());
@@ -1545,8 +1546,12 @@ HOOK(Swap_Present) {
     return r;
 }
 bool window_focused() { return g_window && GetForegroundWindow() == g_window; }
+void window_type(const wchar_t* text) {
+    for (; g_window && *text; text++) PostMessageW(g_window, WM_CHAR, *text, 1);
+}
 static LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_CLOSE) TerminateProcess(GetCurrentProcess(), 0);
+    if ((msg == WM_CHAR || msg == WM_KEYDOWN) && ime_input(msg, wp)) return 0;
     if (msg == WM_SETCURSOR && g_opt.play) return SetCursor(nullptr), TRUE;
     return DefWindowProcW(w, msg, wp, lp);
 }

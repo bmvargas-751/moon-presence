@@ -137,14 +137,16 @@ static DWORD WINAPI live_thread(void*) {
     std::wstring path = g_opt.out + L"\\pad.txt";
     DeleteFileW(path.c_str());
     for (int last = 0;; Sleep(30)) {
-        FILE* f = _wfopen(path.c_str(), L"r");
+        FILE* f = _wfopen(path.c_str(), L"rb");  // en binario: el texto puede llevar \r
         if (!f) continue;
         int id = 0, ms = 0;
         u32 s[4] = {}, buttons = 0;
-        int n = fscanf(f, "%d %u %u %u %u %x %d", &id, s, s + 1, s + 2, s + 3, &buttons, &ms);
+        char text[256] = "";
+        int n = fscanf(f, "%d %u %u %u %u %x %d %255[^\n]", &id, s, s + 1, s + 2, s + 3, &buttons, &ms, text);
         fclose(f);
-        if (n != 7 || id == last) continue;
+        if (n < 7 || id == last) continue;
         last = id;
+        if (wchar_t w[256]; n == 8 && MultiByteToWideChar(CP_UTF8, 0, text, -1, w, 256)) window_type(w);  // texto: como teclas
         const bool look = g_opt.no_draw && buttons >> 30 & 1;  // con --no-draw: dibuja solo durante esta orden
         if (look) g_opt.no_draw = false;
         g_live_pad = u64(buttons & 0x3FFFFFFF) << 32 | (s[0] & 255) | (s[1] & 255) << 8 | (s[2] & 255) << 16 | (s[3] & 255) << 24;
@@ -173,6 +175,7 @@ HLE(int, scePadReadState, (int, u8* d)) {
     d[0x4C] = d[0x68] = 1;
     u64 now = process_time_us();
     u32 buttons = scripted_buttons(now) | u32(live >> 32) | pad.buttons;
+    if (ime_pad(buttons)) memset(d + 4, 128, 4), d[8] = d[9] = 0, d[0x34] = 0;  // el cuadro de texto se queda el mando
     memcpy(d, &buttons, 4);
     memcpy(d + 0x50, &now, 8);
     return 0;
@@ -276,23 +279,6 @@ HLE(int, sceNetEpollWait, (int, void*, int, i32 us)) { if (us) sleep_us(us < 0 ?
 OK(sceNetEpollControl);
 OK(sceNetEpollDestroy);
 OK(sceNetEpollAbort);
-// Teclado en pantalla: escribe un nombre fijo y se cierra.
-struct ImeParam { i32 user, type; u64 languages; i32 enter, method; void* filter; u32 option, max; char16_t* text; };
-static std::atomic<int> g_ime{0};
-HLE(int, sceImeDialogInit, (const ImeParam* p, const void*)) {
-    const char16_t name[] = u"Cazador";
-    logf("teclado en pantalla: hasta %u letras", p->max);
-    if (p->text && p->max) {
-        u32 n = std::min<u32>(p->max, 7);
-        memcpy(p->text, name, n * 2);
-        p->text[n] = 0;
-    }
-    g_ime = 2;
-    return 0;
-}
-HLE(int, sceImeDialogGetStatus, ()) { return g_ime; }
-HLE(int, sceImeDialogGetResult, (i32* r)) { r[0] = 0; return 0; }
-HLE(int, sceImeDialogTerm, ()) { g_ime = 0; return 0; }
-OK(sceImeDialogAbort);
+// Teclado en pantalla: ime.cpp
 
 // Vídeos: movie.cpp

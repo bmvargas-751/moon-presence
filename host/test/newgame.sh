@@ -36,7 +36,9 @@ else
 fi
 grep -aq 'vídeo: cerrado' "$log" || fail "la introducción no acaba"
 intro=$(grep -ao 'vídeo: \(acaba\|parado\) en [0-9]* ms' "$log" | tail -1 | cut -d' ' -f2-)
-go "- cross 150" "- - 2500"; shot 2-contract                                            # nombre
+go "- cross 150" "- - 2500"; shot 2-contract                                            # nombre: se abre el cuadro
+go "- - 300 0 0 Ñandú\r" "- - 1500"; shot 2-name                                        # escrito con el teclado, e Intro
+grep -aq 'teclado: aceptado «Ñandú»' "$log" || fail "el nombre escrito no llega al juego"
 if [ "$STOP" = contract ]; then
     [ -n "$KEEP" ] || "$here/close.sh"
     echo "introducción: $intro; capturas negras:${dark:- ninguna}"; [ -z "$dark" ] && echo "todo bien"; exit 0
@@ -59,9 +61,10 @@ dead || fail "no encontró a la bestia o no murió"
 until_play "la llegada al Sueño"; shot 7-dream
 for i in 1 2 3 4; do go "- - 800 120 0"; shot "8-turn$i"; done                                            # pilares y verja, en toda la vuelta
 [ -n "$KEEP" ] || "$here/close.sh"
+saved=$(python3 -I -c 'import glob, sys; n = "Ñandú".encode("utf-16-le"); print(sum(open(f, "rb").read().count(n) for f in glob.glob(sys.argv[1] + "/savedata/*/userdata*")))' "$BB_USER")
 
 python3 -I "$here/sheet.py" "$dir/sheet.png" 4 4 "$dir"/[1-8]-*.bmp; rm -f "$dir"/*.bmp
 skipped=$(grep -a 'dibujos por fotograma, ' "$log" | grep -v Scaleform | grep -vc ' 0 saltados')
-echo "$(grep -a 'salud:' "$log" | tail -1 | grep -o 'salud: [0-9]* s'); introducción: $intro; tramos por debajo de 29 fps: $(grep -a 'salud:' "$log" | grep -o '([0-9.]* por' | tr -d '(' | awk '$1 < 29' | wc -l); con dibujos saltados: $skipped; capturas negras:${dark:- ninguna}"
+echo "$(grep -a 'salud:' "$log" | tail -1 | grep -o 'salud: [0-9]* s'); introducción: $intro; tramos por debajo de 29 fps: $(grep -a 'salud:' "$log" | grep -o '([0-9.]* por' | tr -d '(' | awk '$1 < 29' | wc -l); con dibujos saltados: $skipped; el nombre en la partida guardada: $saved veces; capturas negras:${dark:- ninguna}"
 echo "capturas: $dir/sheet.png"
-[ "$skipped" = 0 ] && [ -z "$dark" ] && echo "todo bien"
+[ "$skipped" = 0 ] && [ "$saved" -gt 0 ] && [ -z "$dark" ] && echo "todo bien"
