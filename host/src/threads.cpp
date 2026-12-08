@@ -259,13 +259,40 @@ std::string where_is(DWORD win_id, bool* waiting) {
     return line;
 }
 
-// --profile: dónde están los hilos del juego que no esperan. Por hilo e instrucción y, si no es del juego, la primera vuelta
-// al juego de su pila: así lo del host, D3D11 o el controlador se apunta a la función del juego que lo pidió.
+// --profile: dónde están los hilos del juego que no esperan. Por hilo e instrucción, las cuatro primeras funciones del host
+// en su pila y la primera del juego: así lo de Windows, D3D11 o el controlador se apunta a quien lo pidió. La pila se copia
+// con el hilo parado y se deshace sobre la copia con la información de desenrollado de Windows (la del host y la de las DLL).
+struct ProfileKey {
+    std::string thread;
+    u64 rip, host[4], game;
+    auto operator<=>(const ProfileKey&) const = default;
+};
 static SRWLOCK g_profile_lock = SRWLOCK_INIT;
-static std::map<std::tuple<std::string, u64, u64>, u32> g_profile;  // con g_profile_lock
+static std::map<ProfileKey, u32> g_profile;  // con g_profile_lock
+static void unwind(CONTEXT c, const u64* copy, u64 sp, SIZE_T got, ProfileKey& k) {  // sp: dónde empezaba la copia en el hilo
+    static const u64 host_lo = u64(GetModuleHandleW(nullptr)),
+                     host_hi = host_lo + reinterpret_cast<const IMAGE_NT_HEADERS*>(host_lo + reinterpret_cast<const IMAGE_DOS_HEADER*>(host_lo)->e_lfanew)->OptionalHeader.SizeOfImage;
+    Module* game = module_by_id(1);
+    u64 code = u64(game->base) + game->segs[0].vaddr, delta = u64(copy) - sp;
+    auto inside = [&](u64 a) { return a - sp < got; };
+    c.Rsp += delta;
+    for (int depth = 0, hosts = 0; depth < 48; depth++) {
+        if (c.Rip - code < game->segs[0].memsz) return void(k.game = c.Rip);
+        if (c.Rip - host_lo < host_hi - host_lo && hosts < 4) k.host[hosts++] = c.Rip;
+        if (inside(c.Rbp)) c.Rbp += delta;
+        DWORD64 base = 0;
+        if (PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c.Rip, &base, nullptr)) {
+            void* data;
+            DWORD64 frame;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, f, &c, &data, &frame, nullptr);
+        } else {  // sin datos de desenrollado: una hoja, o un puente de los ganchos (solo saltan)
+            c.Rip = *reinterpret_cast<const u64*>(c.Rsp), c.Rsp += 8;
+        }
+        if (c.Rsp - u64(copy) >= got) return;
+    }
+}
 void profile_sweep() {
     static thread_local u64 stack[4096];
-    Module* game = module_by_id(1);
     in_wait(0);  // su tabla, antes de parar a nadie: pide memoria
     AcquireSRWLockShared(&g_threads_lock);
     auto threads = g_threads;
@@ -273,28 +300,31 @@ void profile_sweep() {
     for (Thread* t : threads) {
         if (!t->handle || t->done || SuspendThread(t->handle) == DWORD(-1)) continue;
         alignas(16) CONTEXT c = {};
-        c.ContextFlags = CONTEXT_CONTROL;
+        c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
         SIZE_T got = 0;
         bool ok = GetThreadContext(t->handle, &c) && !in_wait(c.Rip);
         for (size_t n = sizeof stack; ok && n >= 64 && !got; n /= 2) ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(c.Rsp), stack, n, &got);
-        ResumeThread(t->handle);  // antes de pedir memoria: el hilo parado puede tener el candado del montón
-        if (!ok) continue;
-        u64 caller = 0, code = u64(game->base) + game->segs[0].vaddr;
-        if (c.Rip - code >= game->segs[0].memsz)
-            for (u64 i = 0; i < got / 8 && !caller; i++)
-                if (stack[i] - u64(game->base) >= 0x4000 && stack[i] - code < game->segs[0].memsz) caller = stack[i];
+        ResumeThread(t->handle);  // antes de pedir memoria o deshacer la pila: el hilo parado puede tener un candado de Windows
+        if (!ok || !got) continue;
+        ProfileKey k{t->name, c.Rip, {}, 0};
+        unwind(c, stack, c.Rsp, got, k);
         AcquireSRWLockExclusive(&g_profile_lock);
-        g_profile[{t->name, c.Rip, caller}]++;
+        g_profile[k]++;
         ReleaseSRWLockExclusive(&g_profile_lock);
     }
 }
 void profile_write() {
     std::vector<std::pair<u32, std::string>> rows;
     AcquireSRWLockShared(&g_profile_lock);
-    for (auto& [k, n] : g_profile) rows.emplace_back(n, std::get<0>(k) + "\t" + describe(std::get<1>(k)) + "\t" + (std::get<2>(k) ? describe(std::get<2>(k)) : "-"));
+    for (auto& [k, n] : g_profile) {
+        std::string host;
+        for (u64 h : k.host)
+            if (h) host += (host.empty() ? "" : " < ") + describe(h);
+        rows.emplace_back(n, k.thread + "\t" + describe(k.rip) + "\t" + (host.empty() ? "-" : host) + "\t" + (k.game ? describe(k.game) : "-"));
+    }
     ReleaseSRWLockShared(&g_profile_lock);
     std::sort(rows.rbegin(), rows.rend());
-    std::string text = "hilo\tdónde\tdesde el juego\tmuestras\n";
+    std::string text = "hilo\tdónde\thost\tdesde el juego\tmuestras\n";
     for (auto& [n, line] : rows) text += line + "\t" + std::to_string(n) + "\n";
     if (FILE* f = _wfopen((g_opt.out + L"\\profile.tsv").c_str(), L"wb")) fwrite(text.data(), 1, text.size(), f), fclose(f);
 }

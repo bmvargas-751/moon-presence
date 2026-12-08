@@ -133,6 +133,20 @@ void profile_write();  // --profile: las muestras a out/profile.tsv
 void notify_sequence(Thread* t, u32 import);  // traza por hilo (--trace seq)
 void write_sequences();
 
+// Candado de lectura y escritura sobre SRWLOCK, para std::shared_lock y std::unique_lock. El std::shared_mutex de libc++ es
+// un mutex con dos variables de condición: cada lectura lo toma en exclusiva un momento, y con los hilos que dibujan
+// leyendo miles de veces por fotograma se estorbaban: el 29 % de sus muestras, en ntdll (#36).
+class SharedLock {
+    SRWLOCK l = SRWLOCK_INIT;
+public:
+    void lock() { AcquireSRWLockExclusive(&l); }
+    bool try_lock() { return TryAcquireSRWLockExclusive(&l); }
+    void unlock() { ReleaseSRWLockExclusive(&l); }
+    void lock_shared() { AcquireSRWLockShared(&l); }
+    bool try_lock_shared() { return TryAcquireSRWLockShared(&l); }
+    void unlock_shared() { ReleaseSRWLockShared(&l); }
+};
+
 // ---- Tiempo (kernel.cpp).
 u64 process_time_us();
 void sleep_us(u64 us);
