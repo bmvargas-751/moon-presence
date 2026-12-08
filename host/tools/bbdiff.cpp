@@ -48,6 +48,15 @@ static float real(const string& s, u32 k) {
     return g_round == 0 ? f : g_round == 1 ? f * 2 - 1 : f * 6 - 3;
 }
 static u32 whole(const string& s, u32 k) { return mix(s, k) % (g_round == 0 ? 2 : 4); }
+static u32 half(float f) {  // a coma flotante de 16 bits, para valores normales pequeños
+    u32 x;
+    memcpy(&x, &f, 4);
+    int e = int(x >> 23 & 255) - 127 + 15;
+    return e <= 0 ? (x >> 16 & 0x8000) : (x >> 16 & 0x8000) | u32(std::min(e, 30)) << 10 | (x >> 13 & 0x3FF);
+}
+// Entero de una etapa que pasa medios flotantes empaquetados (las de geometría de PS4): enteros pequeños en la ronda 0,
+// dos medios flotantes después.
+static u32 packed(const string& s, u32 k) { return g_round == 0 ? whole(s, k) : half(real(s, 2 * k + 1000)) | half(real(s, 2 * k + 1001)) << 16; }
 
 struct Element { string name; u32 reg, sv, type, mask, used; };
 struct Bind { string name; D3D11_SHADER_INPUT_BIND_DESC d; };
@@ -512,6 +521,256 @@ static bool vertex(const Shader& pc, const Shader& s, std::map<string, Made>& ma
         }
     return true;
 }
+// Un VS que da a cada vértice, por nombre, lo que pide la etapa siguiente (GS o HS), en sus mismos registros.
+static bool feeder(const Shader& pc, const Shader& s, u32 n, Keep& keep, ID3D11VertexShader** out) {
+    string src = "struct O {\n", body;
+    std::vector<Element> in = s.in;
+    std::stable_sort(in.begin(), in.end(), [](auto& a, auto& b) { return a.reg != b.reg ? a.reg < b.reg : a.mask < b.mask; });
+    const char* types[] = {"float", "uint", "int", "float"};
+    for (size_t i = 0; i < in.size(); i++) {
+        const Element& e = in[i];
+        if (e.sv && e.sv != D3D_NAME_POSITION) continue;
+        string v = "a" + std::to_string(i), sem;
+        for (u32 k = 0; k < s.d.InputParameters; k++) {
+            D3D11_SIGNATURE_PARAMETER_DESC p;
+            s.r->GetInputParameterDesc(k, &p);
+            if (s.in[k].name == e.name) sem = p.SemanticName + std::to_string(p.SemanticIndex);
+        }
+        if (e.sv == D3D_NAME_POSITION) sem = "SV_Position";
+        bool whole_type = false;
+        for (const Element& x : pc.in) whole_type |= x.name == e.name && x.type != D3D_REGISTER_COMPONENT_FLOAT32;
+        u32 m = count(e.mask);
+        src += string(" ") + types[e.type & 3] + std::to_string(m) + " " + v + " : " + sem + ";\n";
+        for (u32 c = 0; c < m; c++) {
+            string t;
+            for (u32 k = 0; k < n; k++) {
+                u32 bits = packed(e.name, c + 8 * k);
+                float f = real(e.name, c + 8 * k);
+                if (!whole_type) memcpy(&bits, &f, 4);
+                t += (k ? ", " : "") + std::to_string(bits) + "u";
+            }
+            body += " { static const uint t[" + std::to_string(n) + "] = {" + t + "}; o." + v + "[" + std::to_string(c) + "] = as" + types[e.type & 3] + "(t[id]); }\n";
+        }
+    }
+    src += "};\nO main(uint id : SV_VertexID) {\n O o;\n" + body + " return o;\n}\n";
+    ID3DBlob *code = nullptr, *err = nullptr;
+    if (FAILED(g_compile(src.data(), src.size(), "vs", nullptr, nullptr, "main", "vs_5_0", 0, 0, &code, &err))) FAIL("VS a medida: %s", static_cast<char*>(err->GetBufferPointer()));
+    keep(code);
+    if (FAILED(g_dev->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, out))) FAIL("VS a medida");
+    keep(*out);
+    Shader made;
+    made.code.assign(static_cast<unsigned char*>(code->GetBufferPointer()), static_cast<unsigned char*>(code->GetBufferPointer()) + code->GetBufferSize()), made.names = s.names;
+    if (!load(made)) return false;
+    for (const Element& e : in)
+        for (const Element& x : made.out) if (x.name == e.name && (x.reg != e.reg || x.mask != e.mask)) FAIL("registros de %s", e.name.c_str());
+    return true;
+}
+// Salida a búfer de la última etapa: los vértices escritos, por nombre, 4 valores cada uno.
+struct Streamed { std::vector<D3D11_SO_DECLARATION_ENTRY> so; std::vector<const Element*> outs; std::vector<string> names; u32 stride = 0; };
+static void stream_decl(const Shader& s, Streamed& o) {
+    o.names.reserve(64);
+    for (u32 i = 0; i < s.d.OutputParameters; i++) {
+        D3D11_SIGNATURE_PARAMETER_DESC p;
+        s.r->GetOutputParameterDesc(i, &p);
+        if (p.Stream) continue;
+        o.names.push_back(p.SemanticName);
+        o.so.push_back({0, o.names.back().c_str(), p.SemanticIndex, 0, BYTE(count(p.Mask)), 0});  // el primer componente se cuenta desde el elemento
+        o.outs.push_back(&s.out[i]), o.stride += count(p.Mask) * 4;
+    }
+}
+static void stream_read(const Streamed& d, const Bytes& b, u32 verts, Result& out) {
+    for (u32 v = 0, p = 0, clips = 0; v < verts && p + d.stride <= b.size(); v++, clips = 0)
+        for (const Element* e : d.outs) {
+            float f[4]{};
+            memcpy(f, &b[p], count(e->mask) * 4), p += count(e->mask) * 4;
+            if (e->sv == D3D_NAME_CLIP_DISTANCE) {
+                for (u32 c = 0; c < count(e->mask); c++) out["recorte " + std::to_string(clips++)].push_back(f[c]);
+                continue;
+            }
+            auto& o = out[e->name];
+            o.insert(o.end(), f, f + 4);
+        }
+}
+static bool geometry(const Shader& pc, const Shader& s, std::map<string, Made>& made, Keep& keep, Result& out) {
+    u32 per;
+    D3D11_PRIMITIVE_TOPOLOGY topo;
+    switch (s.d.InputPrimitive) {
+        case D3D_PRIMITIVE_POINT: per = 1, topo = D3D11_PRIMITIVE_TOPOLOGY_POINTLIST; break;
+        case D3D_PRIMITIVE_LINE: per = 2, topo = D3D11_PRIMITIVE_TOPOLOGY_LINELIST; break;
+        case D3D_PRIMITIVE_TRIANGLE: per = 3, topo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST; break;
+        case D3D_PRIMITIVE_LINE_ADJ: per = 4, topo = D3D11_PRIMITIVE_TOPOLOGY_LINELIST_ADJ; break;
+        case D3D_PRIMITIVE_TRIANGLE_ADJ: per = 6, topo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST_ADJ; break;
+        default: FAIL("primitiva de entrada %u", u32(s.d.InputPrimitive));
+    }
+    ID3D11VertexShader* vs = nullptr;
+    if (!feeder(pc, s, VERTS, keep, &vs)) return false;
+    Streamed d;
+    stream_decl(s, d);
+    ID3D11GeometryShader* gs = nullptr;
+    if (FAILED(g_dev->CreateGeometryShaderWithStreamOutput(s.code.data(), s.code.size(), d.so.data(), u32(d.so.size()), &d.stride, 1, D3D11_SO_NO_RASTERIZED_STREAM, nullptr, &gs))) FAIL("GS con salida a búfer");
+    keep(gs);
+    Set set;
+    if (!inputs(keep, pc, s, made, set)) return false;
+    Bytes zero(size_t(d.stride) * std::max(1u, s.d.GSMaxOutputVertexCount) * 3 * (VERTS / per));
+    ID3D11Buffer* sb = buffer(keep, zero, D3D11_BIND_STREAM_OUTPUT, 0, 0);
+    D3D11_QUERY_DESC qd{D3D11_QUERY_SO_STATISTICS, 0};
+    ID3D11Query* q = nullptr;
+    g_dev->CreateQuery(&qd, &q), keep(q);
+    u32 off = 0;
+    g_ctx->ClearState();
+    g_ctx->IASetPrimitiveTopology(topo), g_ctx->VSSetShader(vs, nullptr, 0), g_ctx->GSSetShader(gs, nullptr, 0), g_ctx->SOSetTargets(1, &sb, &off);
+    g_ctx->GSSetConstantBuffers(0, 14, set.cb), g_ctx->GSSetShaderResources(0, 128, set.srv), g_ctx->GSSetSamplers(0, 16, set.smp);
+    g_ctx->Begin(q), g_ctx->Draw(VERTS, 0), g_ctx->End(q);
+    D3D11_QUERY_DATA_SO_STATISTICS st{};
+    while (g_ctx->GetData(q, &st, sizeof st, 0) == S_FALSE) {}
+    g_ctx->ClearState();
+    u32 vper = s.d.GSOutputTopology == D3D_PRIMITIVE_TOPOLOGY_POINTLIST ? 1 : s.d.GSOutputTopology == D3D_PRIMITIVE_TOPOLOGY_LINESTRIP ? 2 : 3;
+    out["primitivas"] = {float(st.NumPrimitivesWritten), 0, 0, 0};
+    stream_read(d, fetch(keep, sb, 0, 0), u32(st.NumPrimitivesWritten) * vper, out);
+    return true;
+}
+// Constantes de parche de un HS o un DS, con sus semánticas.
+static std::vector<Element> patch(const Shader& s, std::vector<string>* sems = nullptr) {
+    std::vector<Element> o;
+    D3D11_SIGNATURE_PARAMETER_DESC p;
+    for (u32 i = 0; i < s.d.PatchConstantParameters; i++) {
+        s.r->GetPatchConstantParameterDesc(i, &p);
+        o.push_back({s.common(upper(p.SemanticName) + std::to_string(p.SemanticIndex)), p.Register, u32(p.SystemValueType), u32(p.ComponentType), p.Mask, p.ReadWriteMask});
+        if (sems) sems->push_back(p.SemanticName + std::to_string(p.SemanticIndex));
+    }
+    return o;
+}
+// Palabra c de un elemento que lee un DS, para el punto o el parche k. Nuestros registros llevan varias: "NOMBRE:c|...".
+static u32 word(const std::vector<Element>& ref, const string& name, u32 c, u32 k) {
+    string n = name;
+    u32 comp = c;
+    if (name.find(':') != string::npos) {
+        size_t a = 0;
+        for (u32 i = 0; i < c && a != string::npos; i++) a = name.find('|', a), a = a == string::npos ? a : a + 1;
+        if (a == string::npos) return 0;
+        size_t colon = name.find(':', a);
+        n = name.substr(a, colon - a), comp = u32(atoi(name.c_str() + colon + 1));
+    }
+    bool whole_type = false;
+    for (const Element& x : ref) whole_type |= x.name == n && x.type != D3D_REGISTER_COMPONENT_FLOAT32;
+    if (whole_type) return packed(n, comp + 8 * k);
+    float f = real(n, comp + 8 * k);
+    u32 bits;
+    memcpy(&bits, &f, 4);
+    return bits;
+}
+static bool is_tess(u32 sv) { return sv >= D3D_NAME_FINAL_QUAD_EDGE_TESSFACTOR && sv <= D3D_NAME_FINAL_LINE_DENSITY_TESSFACTOR; }
+// Un VS y un HS hechos a medida para el DS s: factores de teselación fijos; los puntos de control y las constantes de
+// parche, por nombre, en los registros que lee s.
+static bool hull(const Shader& pc, const Shader& s, u32 patches, Keep& keep, ID3D11VertexShader** vs, ID3D11HullShader** hs) {
+    u32 n = s.d.cControlPoints;
+    if (!n) FAIL("DS sin puntos de control");
+    bool tri = s.d.TessellatorDomain == D3D_TESSELLATOR_DOMAIN_TRI, quad = s.d.TessellatorDomain == D3D_TESSELLATOR_DOMAIN_QUAD;
+    u32 edges = tri ? 3 : quad ? 4 : 2, insides = tri ? 1 : quad ? 2 : 0;
+    std::vector<Element> ref = pc.in, pp = patch(pc);
+    ref.insert(ref.end(), pp.begin(), pp.end());
+    const char* types[] = {"float", "uint", "int", "float"};
+    string factor = std::to_string(2 + g_round) + ".0";
+    // Campos de un struct y lo que los llena, en el orden de los registros de s
+    auto build = [&](std::vector<Element> els, std::vector<string> sems, u32 rows, const string& index, string& decl, string& body) {
+        std::vector<u32> order(els.size());
+        for (u32 i = 0; i < order.size(); i++) order[i] = i;
+        std::stable_sort(order.begin(), order.end(), [&](u32 a, u32 b) { return els[a].reg != els[b].reg ? els[a].reg < els[b].reg : els[a].mask < els[b].mask; });
+        bool edge = false, inside = false;
+        for (u32 i : order) {
+            const Element& e = els[i];
+            string v = "a" + std::to_string(i);
+            if (is_tess(e.sv)) {
+                bool in = e.sv == D3D_NAME_FINAL_TRI_INSIDE_TESSFACTOR || e.sv == D3D_NAME_FINAL_QUAD_INSIDE_TESSFACTOR;
+                if (in ? inside : edge) continue;
+                (in ? inside : edge) = true;
+                u32 k = in ? insides : edges;
+                decl += string(" float ") + (in ? "ti" : "te") + (k > 1 ? "[" + std::to_string(k) + "]" : "") + (in ? " : SV_InsideTessFactor;\n" : " : SV_TessFactor;\n");
+                for (u32 j = 0; j < k; j++) body += string(" o.") + (in ? "ti" : "te") + (k > 1 ? "[" + std::to_string(j) + "]" : "") + " = " + factor + ";\n";
+                continue;
+            }
+            u32 m = count(e.mask);
+            string sem = e.sv == D3D_NAME_POSITION ? "SV_Position" : sems[i];
+            decl += string(" ") + types[e.type & 3] + std::to_string(m) + " " + v + " : " + sem + ";\n";
+            for (u32 c = 0; c < m; c++) {
+                string t;
+                for (u32 k = 0; k < rows; k++) t += (k ? ", " : "") + std::to_string(word(ref, e.name, c, k)) + "u";
+                body += " { static const uint t[" + std::to_string(rows) + "] = {" + t + "}; o." + v + "[" + std::to_string(c) + "] = as" + types[e.type & 3] + "(t[" + index + "]); }\n";
+            }
+        }
+    };
+    std::vector<string> cps, pcs;
+    for (u32 i = 0; i < s.d.InputParameters; i++) {
+        D3D11_SIGNATURE_PARAMETER_DESC p;
+        s.r->GetInputParameterDesc(i, &p);
+        cps.push_back(p.SemanticName + std::to_string(p.SemanticIndex));
+    }
+    std::vector<Element> pe = patch(s, &pcs);
+    string cpd, cpb, pcd, pcb, N = std::to_string(n);
+    build(s.in, cps, patches * n, "pid * " + N + " + i", cpd, cpb);
+    build(pe, pcs, patches, "pid", pcd, pcb);
+    string src = "struct V { uint id : ID; };\nV vs(uint id : SV_VertexID) { V o; o.id = id; return o; }\n";
+    src += "struct Cp {\n" + cpd + "};\nstruct Pc {\n" + pcd + "};\n";
+    src += "Pc pcf(InputPatch<V, " + N + "> p, uint pid : SV_PrimitiveID) {\n Pc o = (Pc)0;\n" + pcb + " return o;\n}\n";
+    src += string("[domain(\"") + (tri ? "tri" : quad ? "quad" : "isoline") + "\")] [partitioning(\"integer\")] [outputtopology(\"" + (tri || quad ? "triangle_cw" : "line") + "\")]\n";
+    src += "[outputcontrolpoints(" + N + ")] [patchconstantfunc(\"pcf\")]\nCp main(InputPatch<V, " + N + "> p, uint i : SV_OutputControlPointID, uint pid : SV_PrimitiveID) {\n Cp o = (Cp)0;\n" + cpb + " return o;\n}\n";
+    ID3DBlob *vc = nullptr, *hc = nullptr, *err = nullptr;
+    if (FAILED(g_compile(src.data(), src.size(), "hs", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &vc, &err))) FAIL("VS a medida: %s", static_cast<char*>(err->GetBufferPointer()));
+    keep(vc);
+    if (FAILED(g_compile(src.data(), src.size(), "hs", nullptr, nullptr, "main", "hs_5_0", 0, 0, &hc, &err))) FAIL("HS a medida: %.250s", static_cast<char*>(err->GetBufferPointer()));
+    keep(hc);
+    if (FAILED(g_dev->CreateVertexShader(vc->GetBufferPointer(), vc->GetBufferSize(), nullptr, vs))) FAIL("VS a medida");
+    keep(*vs);
+    if (FAILED(g_dev->CreateHullShader(hc->GetBufferPointer(), hc->GetBufferSize(), nullptr, hs))) FAIL("HS a medida");
+    keep(*hs);
+    Shader made;
+    made.code.assign(static_cast<unsigned char*>(hc->GetBufferPointer()), static_cast<unsigned char*>(hc->GetBufferPointer()) + hc->GetBufferSize()), made.names = s.names;
+    if (!load(made)) return false;
+    std::vector<Element> mp = patch(made);
+    for (const Element& e : s.in)
+        for (const Element& x : made.out) if (x.name == e.name && (x.reg != e.reg || x.mask != e.mask)) FAIL("registros de %s", e.name.c_str());
+    for (const Element& e : pe)
+        for (const Element& x : mp) if (x.name == e.name && !is_tess(e.sv) && (x.reg != e.reg || x.mask != e.mask)) FAIL("registros de %s", e.name.c_str());
+    return true;
+}
+static bool domain(const Shader& pc, const Shader& s, std::map<string, Made>& made, Keep& keep, Result& out) {
+    const u32 patches = 4;
+    const char* dom[] = {"ninguno", "isolínea", "triángulo", "cuadrado"};
+    if (s.d.TessellatorDomain != pc.d.TessellatorDomain && g_note.find("dominio") == string::npos)  // lo pone el HS de PS4, no el DS
+        g_note += string(" dominio ") + dom[pc.d.TessellatorDomain & 3] + " en From, " + dom[s.d.TessellatorDomain & 3] + " aquí;";
+    ID3D11VertexShader* vs = nullptr;
+    ID3D11HullShader* hs = nullptr;
+    if (!hull(pc, s, patches, keep, &vs, &hs)) return false;
+    ID3D11DomainShader* ds = nullptr;
+    if (FAILED(g_dev->CreateDomainShader(s.code.data(), s.code.size(), nullptr, &ds))) FAIL("CreateDomainShader");
+    keep(ds);
+    Streamed d;
+    stream_decl(s, d);
+    ID3D11GeometryShader* so = nullptr;
+    if (FAILED(g_dev->CreateGeometryShaderWithStreamOutput(s.code.data(), s.code.size(), d.so.data(), u32(d.so.size()), &d.stride, 1, D3D11_SO_NO_RASTERIZED_STREAM, nullptr, &so))) FAIL("DS con salida a búfer");
+    keep(so);
+    Set set;
+    if (!inputs(keep, pc, s, made, set)) return false;
+    u32 f = 2 + g_round;
+    Bytes zero(size_t(d.stride) * patches * 3 * 2 * (f + 1) * (f + 1));
+    ID3D11Buffer* sb = buffer(keep, zero, D3D11_BIND_STREAM_OUTPUT, 0, 0);
+    D3D11_QUERY_DESC qd{D3D11_QUERY_SO_STATISTICS, 0};
+    ID3D11Query* q = nullptr;
+    g_dev->CreateQuery(&qd, &q), keep(q);
+    u32 off = 0, n = s.d.cControlPoints;
+    g_ctx->ClearState();
+    g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY(D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST + n - 1));
+    g_ctx->VSSetShader(vs, nullptr, 0), g_ctx->HSSetShader(hs, nullptr, 0), g_ctx->DSSetShader(ds, nullptr, 0), g_ctx->GSSetShader(so, nullptr, 0);
+    g_ctx->SOSetTargets(1, &sb, &off);
+    g_ctx->DSSetConstantBuffers(0, 14, set.cb), g_ctx->DSSetShaderResources(0, 128, set.srv), g_ctx->DSSetSamplers(0, 16, set.smp);
+    g_ctx->Begin(q), g_ctx->Draw(n * patches, 0), g_ctx->End(q);
+    D3D11_QUERY_DATA_SO_STATISTICS st{};
+    while (g_ctx->GetData(q, &st, sizeof st, 0) == S_FALSE) {}
+    g_ctx->ClearState();
+    out["primitivas"] = {float(st.NumPrimitivesWritten), 0, 0, 0};
+    stream_read(d, fetch(keep, sb, 0, 0), u32(st.NumPrimitivesWritten) * (s.d.TessellatorDomain == D3D_TESSELLATOR_DOMAIN_ISOLINE ? 2 : 3), out);
+    return true;
+}
 static bool compute(const Shader& pc, const Shader& s, std::map<string, Made>& made, Keep& keep, Result& out) {
     Set set;
     if (!inputs(keep, pc, s, made, set)) return false;
@@ -635,7 +894,7 @@ int main(int argc, char** argv) {
             Keep keep;
             std::map<string, Made> made;
             Result a, b;
-            auto run = f[1][0] == 'p' ? pixel : f[1][0] == 'v' ? vertex : f[1][0] == 'c' ? compute : nullptr;
+            auto run = f[1][0] == 'p' ? pixel : f[1][0] == 'v' ? vertex : f[1][0] == 'c' ? compute : f[1][0] == 'g' ? geometry : f[1][0] == 'd' ? domain : nullptr;
             if (!run) { g_why = "etapa " + f[1], ok = false; break; }
             if (!(ok = run(pc, pc, made, keep, b) && run(pc, ours, made, keep, a))) break;
             if (g_dev->GetDeviceRemovedReason()) return printf("WARP perdido en %s\n", f[0].c_str()), 3;

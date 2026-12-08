@@ -19,8 +19,8 @@ def index(root):
     return out
 
 
-def names(sh):
-    """Ranuras y semánticas L<n> de nuestro DXBC -> nombres del código de From."""
+def names(sh, hs=None):
+    """Ranuras y semánticas L<n> de nuestro DXBC -> nombres del código de From. hs: el HS que alimenta a un DS."""
     o = {f"{c}{slot}": e[2] for c, t in (("b", sh.cbuffers), ("t", sh.textures), ("u", sh.uavs)) for slot, e in t.items()}
     for slot, e in sh.uavs.items():  # un UAV que solo se lee puede venir de la tabla de texturas (rSortCounter)
         o.setdefault(f"t{slot}", e[2])
@@ -29,6 +29,24 @@ def names(sh):
     elif sh.stage in ("VS", "DS"):
         attrs = [a for a in sh.attrs_out if a[1] == 36]
         o.update({f"L{e & 0xFF}": f"{a[5].upper()}{a[2]}" for e, a in zip(sh.exports, attrs)})
+    elif sh.stage == "GS":  # entradas: las ranuras del anillo de un vértice; salidas: las del shader de copia
+        seen = set()
+        for a in sh.attrs_in:
+            if (a[1], a[5], a[2]) in seen:
+                break
+            seen.add((a[1], a[5], a[2]))
+            o[f"E{a[3]}"] = "SV_POSITION0" if a[1] == 46 else f"{a[5].upper()}{a[2]}"
+        attrs = [a for a in sh.attrs_out if a[1] == 36]
+        o.update({f"L{e & 0xFF}": f"{a[5].upper()}{a[2]}" for e, a in zip(sh.copy.exports if sh.copy else [], attrs)})
+    if hs:  # DS: lo que escribe el HS, palabra a palabra ("NOMBRE:componente|..."), medido en los 122 DS de DS3 (#8)
+        cp, pc, after = [], [], False
+        for a in hs.attrs_out:
+            after |= a[1] in (57, 58)  # los factores de teselación separan los puntos de control de las constantes
+            if a[1] == 36:
+                (pc if after else cp).append(a)
+        words = [f"{a[5].upper()}{a[2]}:{c}" for a in cp for c in range(a[0] + 1)]  # seguidos, sin huecos
+        o.update({f"E{k // 4}": "|".join(words[k:k + 4]) for k in range(0, len(words), 4)})
+        o.update({f"C{a[3]}": "|".join(f"{a[5].upper()}{a[2]}:{c}" for c in range(a[0] + 1)) for a in pc})  # una ranura cada una
     return o
 
 
@@ -52,7 +70,11 @@ def main():
             seen.add((sha, b[k]))
             key, profile, name = ours[sha]
             sh = container.Shader(open(os.path.join(ps4, "bin", name), "rb").read())
-            fh.write("\t".join([f"{k[0].split('.')[0]}/{k[1]}", profile, win(dxbc[key]), win(files[b[k]]), ",".join(f"{x}={y}" for x, y in names(sh).items())]) + "\n")
+            hs = None
+            if sh.stage == "DS":  # el HS del mismo nombre; los _dpta_ usan el de _dpt_
+                h = a.get((k[0], k[1].replace(".dpo", ".hpo"))) or a.get((k[0], k[1].replace("_dpta_", "_dpt_").replace(".dpo", ".hpo")))
+                hs = h and container.Shader(open(glob.glob(os.path.join(ps4, "bin", h + "*"))[0], "rb").read())
+            fh.write("\t".join([f"{k[0].split('.')[0]}/{k[1]}", profile, win(dxbc[key]), win(files[b[k]]), ",".join(f"{x}={y}" for x, y in names(sh, hs).items())]) + "\n")
     print(len(seen), "pares")
 
 

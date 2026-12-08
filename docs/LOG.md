@@ -743,3 +743,31 @@ Método: cuando el GCN de PS4 y el DXBC de From parecen hacer lo mismo, se mide 
 | `GXRend_CopyShadowMapDepth` | Nuestra traducción es igual que el DXBC de From pasado a mano, y esa versión también da distinto. Medido: el `1` de From sale de su última instrucción (`mov oDepth, 1`, tras `discard_nz`), que según D3D esos píxeles ya no ejecutan porque salieron antes con `retc_nz`. Al parchearla a `0.25`, cambian los `180` píxeles distintos; al parchear la primera, ninguno | Ninguno: es WARP ejecutando el DXBC de From. BB no tiene este shader |
 
 Examen completo: `2.013` iguales, `36` distintos y `186` sin comparar (antes `1.993`, `56` y `186`). Ningún par empeora. BB, traducido de nuevo: sus `4.695` shaders (escena y eboot) salen idénticos, así que en el juego no cambia nada y no hace falta rehacer los paquetes.
+
+### 2026-12-08 — Examen con DS3: los 186 pares que faltaban (#8)
+
+`bbdiff` compara ya todas las etapas. Lo nuevo:
+
+| Qué | Cómo se compara |
+|---|---|
+| `tbuffer` (las 48 hierbas) | Los mismos bytes en los dos lados: búfer estructurado en el nuestro, tipado `R32G32B32A32_UINT` en el de From, con el mismo tamaño para que leer fuera dé `0` en ambos |
+| Multimuestra (3 PS) | Textura de 4 muestras rellenada por un PS con `SV_SampleIndex` |
+| UAV 3D (6 CS) | Textura 64×64×64 a cero; se lee por cortes |
+| Recursos o entradas que From no usa | Ruido y una nota, en vez de quedar sin comparar |
+| GS (4) | Un VS hecho a medida da a cada vértice lo suyo por nombre; el GS escribe a un búfer de salida y se comparan los vértices y el número de primitivas. Las entradas enteras llevan dos medios flotantes desde la ronda 1: con enteros pequeños `gs_vfx_wanderingvision` no emitía nada en ninguno de los dos lados |
+| DS (122) | Un VS y un HS hechos a medida, con factores de teselación `2`, `3` y `4` según la ronda y 4 parches; el DS escribe a un búfer de salida |
+
+Cómo escribe el HS de PS4 lo que lee el DS, medido en los 122 pares: los puntos de control van seguidos, sin huecos, en el orden de `attrs_out` y con `a[0] + 1` componentes cada uno; cada constante de parche ocupa una ranura de 16 bytes, la `a[3]` (los factores de teselación, las `0..3`). Coincide en orden y componentes con las firmas de From en los 122, con `cp_stride` en 99 y con lo que lee el DS en los 23 cuyo HS solo deja pasar los puntos (`cp_stride = 0`). Los 24 `_dpta_` usan el HS de `_dpt_`. `pairs.py` lo pasa a `bbdiff` palabra a palabra.
+
+Arreglos en `hlsl.py`:
+
+| Shader | Qué pasaba | Arreglo |
+|---|---|---|
+| `gs_vfx_wanderingvision` (también en BB) | `v_cvt_f32_f16` en VOP3 con `omod = 3` (×0,5): se perdía el modificador y la partícula salía el doble de ancha | Las conversiones a coma flotante respetan `omod`, `clamp` y, si la entrada es de 16 bits, `neg` y `abs` |
+| `gxoceanwave` (también en BB, `Sea\GXOceanWave.ppo`) | `v_cvt_f32_i32` con `omod` (×2), el mismo fallo | El mismo |
+| 3 `gxffxtessellatesoftbumptexture` | Exportan 13 parámetros; los dos últimos van a las semánticas `26` y `27`, y fuera del VS se tiraban desde la `26` | Se tiran desde la `49`. En BB no hay semánticas entre `26` y `48`, y ningún PS lee de la `26` en adelante |
+| `rSortCounter` | Paso `4` en vez de `12` | El paso de un búfer de la tabla de texturas sale también de la lista de UAV |
+
+Queda distinto, con nota: `gxffxtessellatelinecoloronly` usa isolíneas, que fija el HS (`param` = VGT_TF_PARAM, bits 0-1 a `0`), y nuestro DS se declara cuadrado. BB no tiene ningún HS de isolíneas (11 cuadrados y 28 triángulos), así que no se arregla. `gxflver_common_aof_cloth_skin` también queda distinto: From cambió el shader para PC (un hueso por `NORMAL.w`; en PS4, 4 huesos o una matriz fija).
+
+Examen completo: `2.198` iguales, `37` distintos y `0` sin comparar (antes `2.013`, `36` y `186`). Los dos distintos nuevos son los de arriba. BB, traducido de nuevo: cambian 2 de sus `4.695` shaders, `GS_VFX_WanderingVision.gpo` y `Sea\GXOceanWave.ppo`; compilan y van en el `shaders.pak` instalado.

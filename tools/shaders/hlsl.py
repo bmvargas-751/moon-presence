@@ -639,7 +639,17 @@ class Translator:
             self.vertex[256 + f["dst"]] = v
             return None
         if op in self.UINT:
-            return self.setv(f["dst"], self.UINT[op].format(*self.srcs(i, "u"), "0u", "0u"))
+            e = self.UINT[op].format(*self.srcs(i, "u"), "0u", "0u")
+            half = op == "cvt_f32_f16" and (f.get("neg", 0) & 1 or f.get("abs", 0) & 1)
+            if op.startswith("cvt_f32_") and (f.get("omod") or f.get("clamp") or half):
+                # Da coma flotante: los modificadores cuentan (el GS de partículas de DS3 divide así entre 2)
+                x = f"asfloat({e})"
+                if half and f.get("abs", 0) & 1:
+                    x = f"abs({x})"
+                if half and f.get("neg", 0) & 1:
+                    x = f"(-{x})"
+                return self.setf(i, x)
+            return self.setv(f["dst"], e)
         d = self.f(256 + f["dst"])
         if op in ("mac_f32", "mac_legacy_f32"):
             a = self.srcs(i, "f")
@@ -1384,8 +1394,9 @@ class Translator:
         for e in self.sh.exports:
             sems[e & 0xFF] = e >> 8 & 31
         o = ["  precise float4 pos : SV_Position;"]
-        links = self.links([s for s in sems if s < 26 or self.stage == "VS"])
-        sems = {s: p for s, p in sems.items() if s in links}  # de 26 en adelante van las distancias de recorte: ningún píxel las lee
+        # De 49 en adelante, fuera del VS: ningún píxel de BB las lee (DS3 sí lee la 26 y la 27)
+        links = self.links([s for s in sems if s < 49 or self.stage == "VS"])
+        sems = {s: p for s, p in sems.items() if s in links}
         o += [f"  float4 p{sems[s]} : L{s};" if s in sems and list(sems.values()).count(sems[s]) == 1 else f"  float4 x{s} : L{s};"
               for s in links]
         have = {sems[s] for s in sems if list(sems.values()).count(sems[s]) == 1}
