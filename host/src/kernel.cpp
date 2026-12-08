@@ -62,6 +62,7 @@ HLE(int, getpagesize, ()) { return 0x4000; }
 HLE(int, getpid, ()) { return 1001; }
 HLE(void, _exit, (int code)) {
     logf("== El juego termina con código %d", code);
+    telemetry_close("el juego termina");
     ExitProcess(UINT(code));
 }
 HLE(int, getrusage, (int, void* out)) { memset(out, 0, 144); return 0; }

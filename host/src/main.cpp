@@ -47,6 +47,7 @@ void fatal(const char* fmt, ...) {
     va_start(ap, fmt);
     log_write(fmt, ap);
     va_end(ap);
+    telemetry_close("error del host");
     TerminateProcess(GetCurrentProcess(), 2);
     __builtin_unreachable();
 }
@@ -78,6 +79,7 @@ static LONG CALLBACK on_exception(EXCEPTION_POINTERS* e) {
         for (int shown = 0; sp < end && shown < 24; sp++)
             if (module_at(*sp)) logf("   pila %s", describe(*sp).c_str()), shown++;
     }
+    telemetry_close("fallo");
     TerminateProcess(GetCurrentProcess(), 3);
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -108,6 +110,7 @@ static DWORD WINAPI watchdog(void*) {
     logf("== %d s cumplidos: volcado de hilos", g_opt.seconds);
     dump_threads();
     write_sequences();
+    telemetry_close("fin de --seconds");
     TerminateProcess(GetCurrentProcess(), 4);
     return 0;
 }
@@ -153,11 +156,12 @@ int wmain(int argc, wchar_t** argv) {
     AddVectoredExceptionHandler(1, on_exception);
     g_tls_slot = TlsAlloc();
     load_modules();
-    if (!g_opt.selftest) cg2_install();
+    if (!g_opt.selftest) cg2_install(), telemetry_start();
     if (g_opt.live) live_start();
     pad_start();
     if (g_opt.seconds) CloseHandle(CreateThread(nullptr, 0, watchdog, nullptr, 0, nullptr));
     run_main_thread();
     logf("== El hilo principal ha terminado");
+    telemetry_close("fin del hilo principal");
     ExitProcess(0);
 }

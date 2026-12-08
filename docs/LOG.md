@@ -819,3 +819,16 @@ Direcciones de BB 1.09 (`941f887a…5ae7`) y DS3 PC 1.15.2.0 (`ef5e07c5…498c`)
 | `newgame.sh` | `todo bien`, `361` s. «Ñandú» en la partida guardada (`userdata0000` y `userdata0010`). Un tramo por debajo de `29` fps, el del arranque (`24,2`) |
 
 Registros y capturas: `~/bb-work/respaldo/ime-1208`.
+
+### 2026-12-08 — Telemetría a CSV (#14)
+
+**Lo hecho.** `telemetry.cpp` va siempre, también jugando; la línea de salud solo sale con `--seconds`. Cada segundo escribe una línea en `out/telemetry.csv`: fotogramas, tiempo medio y peor, memoria en uso y privada, memoria de la gráfica (local y compartida), gemelos vivos por tipo, shaders creados e identificadores. Cada 10 s y al cerrar, `out/telemetry.txt` da la mediana, el 99 %, el 1 % peor y el peor fotograma, y la pendiente de la memoria. La pendiente se mide desde el segundo `300`, o desde la mitad si la sesión dura menos de 10 min; en sesiones cortas no dice nada, porque pesa la carga. El resumen dice cómo acabó la sesión: ventana cerrada, fin de `--seconds`, fallo, error del host o que el juego termina. Si se mata el proceso, queda el resumen de hace menos de 10 s. Los gemelos por tipo se cuentan al crearlos y al soltarlos; la línea de salud los sigue contando con un recorrido de `g_twins` y avisa si no cuadran. `close.sh` cierra primero como quien cierra la ventana, y `trip.sh` comprueba el CSV y el resumen.
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien`, `122` líneas. A los `120` s, `6427` MB en uso y `13885` MB privados; la línea de salud da `6426` y `13884`. La cuenta por tipo cuadra |
+| `run.sh --seconds 25 --warp` | Resumen «fin de --seconds» |
+| `trip.sh`, NVIDIA | `todo bien`, `105` s, «ventana cerrada»; gráfica `2322` MB, como el registro |
+| `newgame.sh` | `todo bien`, `361` líneas; mediana `33,3` ms, el 1 % peor `103,4` ms de media |
+
+El 1 % peor deja ver tirones de unos `100` ms que la media de fps ocultaba. Hay dos patrones: uno cada 10 s, justo después de la línea de salud, y uno casi por segundo en la pelea con la bestia. Sin medir la causa: #29. Registros: `~/bb-work/respaldo/telemetry-1208`.
