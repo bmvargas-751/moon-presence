@@ -22,6 +22,8 @@ def index(root):
 def names(sh):
     """Ranuras y semánticas L<n> de nuestro DXBC -> nombres del código de From."""
     o = {f"{c}{slot}": e[2] for c, t in (("b", sh.cbuffers), ("t", sh.textures), ("u", sh.uavs)) for slot, e in t.items()}
+    for slot, e in sh.uavs.items():  # un UAV que solo se lee puede venir de la tabla de texturas (rSortCounter)
+        o.setdefault(f"t{slot}", e[2])
     if sh.stage == "PS":
         o.update({f"L{15 + a[3]}": f"{a[5].upper()}{a[2]}" for a in sh.attrs_in if a[1] == 36})
     elif sh.stage in ("VS", "DS"):

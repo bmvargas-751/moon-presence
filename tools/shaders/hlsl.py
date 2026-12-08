@@ -303,7 +303,7 @@ class Translator:
                     self.num[f["dst"] + k] = v
                 return
             if kind == "T":  # constantes en un búfer estructurado: se lee como memoria lineal
-                per = max(1, (self.sh.textures[slot][1] if slot in self.sh.textures else 4) // 4)
+                per = max(1, (self.sh.textures.get(slot) or self.sh.uavs.get(slot) or (0, 4))[1] // 4)  # paso del búfer
                 self.texs[slot] = ("buf", per * 4)
                 at = [str(off + k) if dyn is None else f"({dyn} + {k})" for k in range(n)]
                 vals = [f"t{slot}[{a} / {per}u].d[{a} % {per}u]" for a in at]
@@ -364,7 +364,7 @@ class Translator:
                 self.setv(f["vdata"] + k, self.cb(slot, f"a{self.tmp} + {k}"))
             return
         table = self.sh.textures if kind == "T" else self.sh.uavs
-        stride = table[slot][1] if slot in table else 4
+        stride = table[slot][1] if slot in table else self.sh.uavs[slot][1] if kind == "T" and slot in self.sh.uavs else 4
         if kind == "T" and slot in table and table[slot][0] == 0:  # Buffer<uint…>, como en los DXBC de DS3 PC
             if "load_format" not in op or f["offen"] or f["off"] or f["soff"] != 128 or not index:
                 raise Unsupported(f"búfer con formato: {i.op}")

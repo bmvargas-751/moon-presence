@@ -24,7 +24,7 @@ static ID3D11DeviceContext* g_ctx;
 static decltype(&D3DCompile) g_compile;
 static HRESULT(WINAPI* g_reflect)(LPCVOID, SIZE_T, REFIID, void**);
 static const u32 SIDE = 16, VERTS = 24, INST = 2, RECORDS = 256;
-static string g_why;
+static string g_why, g_note;  // g_note: lo que se compara a pesar de todo (se anota en el detalle)
 #define FAIL(...) do { char b_[300]; snprintf(b_, sizeof b_, __VA_ARGS__); g_why = b_; return false; } while (0)
 
 static bool read(const string& path, Bytes& out) {
@@ -145,8 +145,71 @@ static Bytes records(const Shader& pc, const Bind& b, u32 stride) {
         for (u32 i = 0; i < RECORDS; i++) fill(c->GetVariableByIndex(0)->GetType(), b.name + std::to_string(i), data, i * stride, false);
     return data;
 }
+// Un tbuffer de From, con las reglas de un búfer de constantes. El mismo tamaño en los dos lados, para que leer
+// fuera dé 0 en ambos; unit: el paso del búfer estructurado de PS4, que ha de caber justo.
+static Bytes tbuffer(const Shader& pc, const Bind& t, u32 unit) {
+    ID3D11ShaderReflectionConstantBuffer* c = pc.r->GetConstantBufferByName(t.d.Name);
+    D3D11_SHADER_BUFFER_DESC cd;
+    c->GetDesc(&cd);
+    u32 size = (cd.Size + 15) / 16 * 16;
+    while (size % unit) size += 16;
+    Bytes data(size);
+    noise(data, t.d.Name, false);
+    for (u32 i = 0; i < cd.Variables; i++) {
+        D3D11_SHADER_VARIABLE_DESC vd;
+        c->GetVariableByIndex(i)->GetDesc(&vd);
+        fill(c->GetVariableByIndex(i)->GetType(), vd.Name, data, vd.StartOffset, true);
+    }
+    return data;
+}
+// El tbuffer de From que guarda la variable name: en PS4 es un búfer suelto con ese nombre (VT_aForceParam).
+static const Bind* holder(const Shader& pc, const string& name) {
+    for (const Bind& b : pc.binds) {
+        if (b.d.Type != D3D_SIT_TBUFFER) continue;
+        ID3D11ShaderReflectionConstantBuffer* c = pc.r->GetConstantBufferByName(b.d.Name);
+        D3D11_SHADER_BUFFER_DESC cd;
+        if (!c || FAILED(c->GetDesc(&cd))) continue;
+        for (u32 i = 0; i < cd.Variables; i++) {
+            D3D11_SHADER_VARIABLE_DESC vd;
+            if (SUCCEEDED(c->GetVariableByIndex(i)->GetDesc(&vd)) && name == vd.Name) return &b;
+        }
+    }
+    return nullptr;
+}
+// Multimuestra: no se puede crear con datos, así que se dibuja un valor por muestra que depende del nombre y la ronda.
+static bool multisample(Keep& keep, const Bind& b, ID3D11ShaderResourceView** out) {
+    u32 n = b.d.NumSamples ? b.d.NumSamples : 4;
+    char src[900];
+    snprintf(src, sizeof src,
+             "float4 vs(uint id : SV_VertexID) : SV_Position { return float4(id == 1 ? 3 : -1, id == 2 ? 3 : -1, 0, 1); }\n"
+             "float4 ps(float4 p : SV_Position, uint s : SV_SampleIndex) : SV_Target {\n"
+             " uint h = (uint(p.x) * 73856093u) ^ (uint(p.y) * 19349663u) ^ (s * 83492791u) ^ %uu;\n"
+             " h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16;\n"
+             " return float4(h & 255u, h >> 8 & 255u, h >> 16 & 255u, h >> 24) / 255.0;\n}\n", mix(b.name, 0));
+    ID3DBlob *vc = nullptr, *pcode = nullptr, *err = nullptr;
+    if (FAILED(g_compile(src, strlen(src), "ms", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &vc, &err)) ||
+        FAILED(g_compile(src, strlen(src), "ms", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &pcode, &err))) FAIL("multimuestra: %s", err ? static_cast<char*>(err->GetBufferPointer()) : "");
+    keep(vc), keep(pcode);
+    ID3D11VertexShader* vs = nullptr;
+    ID3D11PixelShader* ps = nullptr;
+    g_dev->CreateVertexShader(vc->GetBufferPointer(), vc->GetBufferSize(), nullptr, &vs), keep(vs);
+    g_dev->CreatePixelShader(pcode->GetBufferPointer(), pcode->GetBufferSize(), nullptr, &ps), keep(ps);
+    D3D11_TEXTURE2D_DESC d{16, 16, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, {n, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    ID3D11Texture2D* t = nullptr;
+    ID3D11RenderTargetView* rtv = nullptr;
+    if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &t)) || !keep(t) || FAILED(g_dev->CreateRenderTargetView(t, nullptr, &rtv))) FAIL("textura de %u muestras", n);
+    keep(rtv);
+    D3D11_VIEWPORT vp{0, 0, 16, 16, 0, 1};
+    g_ctx->ClearState();
+    g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST), g_ctx->VSSetShader(vs, nullptr, 0), g_ctx->PSSetShader(ps, nullptr, 0);
+    g_ctx->RSSetViewports(1, &vp), g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    g_ctx->Draw(3, 0);
+    g_ctx->ClearState();
+    return SUCCEEDED(g_dev->CreateShaderResourceView(t, nullptr, out)) && keep(*out);
+}
 static bool texture(Keep& keep, const Bind& b, bool depth, ID3D11ShaderResourceView** out) {
     u32 dim = b.d.Dimension;
+    if (dim == D3D_SRV_DIMENSION_TEXTURE2DMS) return multisample(keep, b, out);
     bool ints = b.d.ReturnType == D3D_RETURN_TYPE_UINT || b.d.ReturnType == D3D_RETURN_TYPE_SINT;
     DXGI_FORMAT f = b.d.ReturnType == D3D_RETURN_TYPE_UINT ? DXGI_FORMAT_R32G32B32A32_UINT : ints ? DXGI_FORMAT_R32G32B32A32_SINT : depth ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_R32G32B32A32_FLOAT;
     u32 px = depth && !ints ? 4 : 16, layers = dim == D3D_SRV_DIMENSION_TEXTURECUBE ? 6 : dim == D3D_SRV_DIMENSION_TEXTURECUBEARRAY ? 24 : dim == D3D_SRV_DIMENSION_TEXTURE2DARRAY ? 4 : 1, mips = 5;
@@ -204,13 +267,28 @@ static bool inputs(Keep& keep, const Shader& pc, const Shader& s, std::map<strin
     for (const Bind& b : pc.binds) compares |= b.d.Type == D3D_SIT_SAMPLER && b.d.uFlags & D3D_SIF_COMPARISON_SAMPLER;
     for (const Bind& b : s.binds) {
         if (b.d.Type == D3D_SIT_SAMPLER) { for (u32 k = 0; k < b.d.BindCount; k++) o.smp[b.d.BindPoint + k] = b.d.uFlags & D3D_SIF_COMPARISON_SAMPLER ? cmp : plain; continue; }
-        bool cb = b.d.Type == D3D_SIT_CBUFFER, st = b.d.Type == D3D_SIT_STRUCTURED, tex = b.d.Type == D3D_SIT_TEXTURE;
-        if (!cb && !st && !tex) continue;
+        bool cb = b.d.Type == D3D_SIT_CBUFFER, st = b.d.Type == D3D_SIT_STRUCTURED, tex = b.d.Type == D3D_SIT_TEXTURE, tb = b.d.Type == D3D_SIT_TBUFFER;
+        if (!cb && !st && !tex && !tb) continue;
         Made& m = made[(cb ? "cb " : "t ") + b.name];
+        const Bind* ref = find(pc, b.name);
+        const Bind* host = ref || !st ? nullptr : holder(pc, b.name);
         if (!m.cb && !m.srv) {
-            const Bind* ref = find(pc, b.name);
-            if (!ref) FAIL("From no usa %s", b.name.c_str());
-            if (cb) {
+            if (!ref && !host && !cb) FAIL("From no usa %s", b.name.c_str());
+            if (!ref && !host) {  // constantes que From no usa: se dan igual, y se anota
+                Bytes data(65536);
+                noise(data, b.name, false);
+                m.cb = buffer(keep, data, D3D11_BIND_CONSTANT_BUFFER, 0, 0);
+                if (g_note.find(b.name) == string::npos) g_note += " From no usa " + b.name + ";";
+            } else if (tb || host) {  // los mismos bytes: búfer tipado para From, estructurado para PS4
+                Bytes data = tbuffer(pc, tb ? *ref : *host, st ? b.d.NumSamples : 16);
+                D3D11_SHADER_RESOURCE_VIEW_DESC v{};
+                v.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+                if (st) v.Format = DXGI_FORMAT_UNKNOWN, v.Buffer.NumElements = u32(data.size()) / b.d.NumSamples;
+                else v.Format = DXGI_FORMAT_R32G32B32A32_UINT, v.Buffer.NumElements = u32(data.size()) / 16;
+                ID3D11Buffer* r = buffer(keep, data, D3D11_BIND_SHADER_RESOURCE, st ? D3D11_RESOURCE_MISC_BUFFER_STRUCTURED : 0, st ? b.d.NumSamples : 0);
+                if (!r || FAILED(g_dev->CreateShaderResourceView(r, &v, &m.srv))) FAIL("no se crea %s", b.name.c_str());
+                keep(m.srv);
+            } else if (cb) {
                 Bytes data(65536);
                 noise(data, b.name, false);
                 ID3D11ShaderReflectionConstantBuffer* c = pc.r->GetConstantBufferByName(ref->d.Name);
@@ -233,7 +311,6 @@ static bool inputs(Keep& keep, const Shader& pc, const Shader& s, std::map<strin
         }
         if (cb) o.cb[b.d.BindPoint] = m.cb;
         else {
-            const Bind* ref = find(pc, b.name);
             if (ref && (ref->d.Type != b.d.Type || ref->d.Dimension != b.d.Dimension || (st && ref->d.NumSamples != b.d.NumSamples))) FAIL("TIPO distinto en %s: From %d/%d/%u, aquí %d/%d/%u", b.name.c_str(), ref->d.Type, ref->d.Dimension, ref->d.NumSamples, b.d.Type, b.d.Dimension, b.d.NumSamples);
             o.srv[b.d.BindPoint] = m.srv;
         }
@@ -246,12 +323,19 @@ static Bytes fetch(Keep& keep, ID3D11Resource* src, u32 bytes_per_row, u32 rows)
     D3D11_RESOURCE_DIMENSION dim;
     src->GetType(&dim);
     ID3D11Resource* st = nullptr;
+    u32 h = 0;  // en 3D, filas por capa
     if (dim == D3D11_RESOURCE_DIMENSION_BUFFER) {
         D3D11_BUFFER_DESC d;
         static_cast<ID3D11Buffer*>(src)->GetDesc(&d);
         d.Usage = D3D11_USAGE_STAGING, d.BindFlags = 0, d.MiscFlags = 0, d.CPUAccessFlags = D3D11_CPU_ACCESS_READ, bytes_per_row = d.ByteWidth, rows = 1;
         ID3D11Buffer* b = nullptr;
         g_dev->CreateBuffer(&d, nullptr, &b), st = b;
+    } else if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE3D) {
+        D3D11_TEXTURE3D_DESC d;
+        static_cast<ID3D11Texture3D*>(src)->GetDesc(&d);
+        d.Usage = D3D11_USAGE_STAGING, d.BindFlags = 0, d.MiscFlags = 0, d.CPUAccessFlags = D3D11_CPU_ACCESS_READ, rows = d.Height * d.Depth, h = d.Height;
+        ID3D11Texture3D* t = nullptr;
+        g_dev->CreateTexture3D(&d, nullptr, &t), st = t;
     } else {
         D3D11_TEXTURE2D_DESC d;
         static_cast<ID3D11Texture2D*>(src)->GetDesc(&d);
@@ -263,7 +347,10 @@ static Bytes fetch(Keep& keep, ID3D11Resource* src, u32 bytes_per_row, u32 rows)
     D3D11_MAPPED_SUBRESOURCE m;
     g_ctx->CopyResource(st, src);
     if (FAILED(g_ctx->Map(st, 0, D3D11_MAP_READ, 0, &m))) return o;
-    for (u32 r = 0; r < rows; r++) o.insert(o.end(), static_cast<unsigned char*>(m.pData) + r * m.RowPitch, static_cast<unsigned char*>(m.pData) + r * m.RowPitch + bytes_per_row);
+    for (u32 r = 0; r < rows; r++) {  // en 3D, las filas de cada capa seguidas
+        unsigned char* at = static_cast<unsigned char*>(m.pData) + (h ? r / h * m.DepthPitch + r % h * m.RowPitch : r * m.RowPitch);
+        o.insert(o.end(), at, at + bytes_per_row);
+    }
     g_ctx->Unmap(st, 0);
     return o;
 }
@@ -368,7 +455,7 @@ static bool vertex(const Shader& pc, const Shader& s, std::map<string, Made>& ma
         if (p.SystemValueType) continue;
         const Element* ref = nullptr;
         for (const Element& x : pc.in) if (x.name == s.in[i].name) ref = &x;
-        if (!ref) { if (p.ReadWriteMask) FAIL("From no lee %s", s.in[i].name.c_str()); }
+        if (!ref && p.ReadWriteMask && g_note.find(s.in[i].name) == string::npos) g_note += " From no lee " + s.in[i].name + ";";
         u32 type = ref ? ref->type : u32(p.ComponentType), mask = ref ? ref->mask : 15;
         for (u32 v = 0; v < VERTS; v++)
             for (u32 c = 0; c < 4; c++) {
@@ -451,6 +538,14 @@ static bool compute(const Shader& pc, const Shader& s, std::map<string, Made>& m
             ID3D11Texture2D* t = nullptr;
             g_dev->CreateTexture2D(&d, &init, &t), res[at] = keep(t);
             if (!t || FAILED(g_dev->CreateUnorderedAccessView(t, nullptr, &uav[at]))) FAIL("UAV %s", b.name.c_str());
+        } else if (b.d.Type == D3D_SIT_UAV_RWTYPED && b.d.Dimension == D3D_SRV_DIMENSION_TEXTURE3D && ref->d.Dimension == D3D_SRV_DIMENSION_TEXTURE3D) {
+            bool ints = ref->d.ReturnType == D3D_RETURN_TYPE_UINT || ref->d.ReturnType == D3D_RETURN_TYPE_SINT;
+            D3D11_TEXTURE3D_DESC d{64, 64, 64, 1, ints ? DXGI_FORMAT_R32G32B32A32_UINT : DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS, 0, 0};
+            Bytes zero(64 * 64 * 64 * 16);
+            D3D11_SUBRESOURCE_DATA init{zero.data(), 64 * 16, 64 * 64 * 16};
+            ID3D11Texture3D* t = nullptr;
+            g_dev->CreateTexture3D(&d, &init, &t), res[at] = keep(t);
+            if (!t || FAILED(g_dev->CreateUnorderedAccessView(t, nullptr, &uav[at]))) FAIL("UAV %s", b.name.c_str());
         } else if (ref->d.Type == D3D_SIT_UAV_RWTYPED || ref->d.Type == D3D_SIT_UAV_RWBYTEADDRESS) {
             bool raw = b.d.Type == D3D_SIT_UAV_RWBYTEADDRESS;
             if (ref->d.Dimension != D3D_SRV_DIMENSION_BUFFER && !raw) FAIL("UAV %s de dimensión %d", b.name.c_str(), ref->d.Dimension);
@@ -523,7 +618,7 @@ int main(int argc, char** argv) {
         for (string& x : f) { size_t q = line.find('\t', p); x = line.substr(p, q - p), p = q == string::npos ? line.size() : q + 1; }
         if (argc > 3 && f[0].find(argv[3]) == string::npos) continue;
         Shader ours, pc;
-        g_why.clear();
+        g_why.clear(), g_note.clear();
         string verdict, detail;
         double worst = 0;
         bool ok = read(f[2], ours.code) && read(f[3], pc.code);
@@ -572,6 +667,7 @@ int main(int argc, char** argv) {
                 detail += t, worst = std::max(worst, part);
             }
         }
+        detail = g_note + detail;
         if (!ok) verdict = "sin comparar", detail = " " + g_why, skipped++;
         else if (worst > 0.02) verdict = "distinto", bad++;
         else verdict = "igual", good++;
