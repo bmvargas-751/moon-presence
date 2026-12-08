@@ -86,6 +86,8 @@ void pad_start();
 std::string audio_report();  // audio.cpp: línea de estado
 PadState pad_now();
 void pad_rumble(u8 large, u8 small);
+void telemetry_start();                 // telemetry.cpp: out\\telemetry.csv y telemetry.txt
+void telemetry_close(const char* why);  // el resumen, por última vez
 bool window_focused();                 // cg2.cpp
 void window_type(const wchar_t* text);  // cg2.cpp: lo manda a la ventana como teclas (WM_CHAR)
 bool ime_input(UINT msg, WPARAM wp);    // ime.cpp: teclas de la ventana; true si las usa el cuadro de texto

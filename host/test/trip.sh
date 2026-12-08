@@ -21,10 +21,11 @@ go "- - 12000" "- - 5000" "w - 600" "- - 2000"
 "$here/close.sh"
 fails=$(grep -ac "$gone\|== FALLO" "$log") clinic=$(grep -ac '/map/m24_01_00_00/' "$log")
 skipped=$(grep -a 'dibujos por fotograma, ' "$log" | grep -v Scaleform | grep -vc ' 0 saltados')
-echo "caídas $fails; archivos de la clínica $clinic; $(grep -a 'salud:' "$log" | tail -1 | grep -o '[0-9.]* por segundo'); tramos con dibujos saltados $skipped"
+seconds=$(($(wc -l < "$BB_OUT/telemetry.csv") - 1)); closed=$(head -1 "$BB_OUT/telemetry.txt" | cut -d: -f2-)
+echo "caídas $fails; archivos de la clínica $clinic; $(grep -a 'salud:' "$log" | tail -1 | grep -o '[0-9.]* por segundo'); tramos con dibujos saltados $skipped; telemetría: $seconds s,$closed"
 checks() { grep -a 'CHECK: ' "$log"; }
 found=$(checks | wc -l)
 [ "$found" = 0 ] || { echo "el validador avisa de $found cosas:"; checks | head -5 | cut -c1-200; }
-[ "$fails" = 0 ] && [ "$clinic" -gt 0 ] && [ "$found" = 0 ] || exit 1
+[ "$fails" = 0 ] && [ "$clinic" -gt 0 ] && [ "$found" = 0 ] && [ "$seconds" -gt 60 ] && [ "$closed" = " ventana cerrada" ] || exit 1
 echo "todo bien"
 case " $* " in *" --check "*) [ ! -f "$crashes" ] || echo "$(date +%F) ok" >> "$crashes" ;; esac  # suelta el freno

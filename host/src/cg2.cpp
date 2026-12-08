@@ -59,6 +59,7 @@ static std::atomic<u32> g_presents;
 static std::deque<std::pair<u32, Twin*>> g_retired, g_dead;  // con g_twins_lock
 static std::deque<std::pair<u32, Twin*>> g_doomed;  // destruidos por el juego, aún en g_twins; con g_twins_lock
 static std::atomic<u32> g_live;
+static std::atomic<u32> g_kinds[9], g_made[9];  // gemelos en g_twins por tipo, y los creados desde el arranque; se cambian con g_twins_lock
 static ID3D11InfoQueue* g_info;
 static void report_layer() {  // cada clase de aviso, las tres primeras veces
     static std::map<u32, u32> seen;
@@ -79,7 +80,7 @@ static void release_retired() {                              // en cada Present
         u32 now = g_presents;
         for (; !g_doomed.empty() && now - g_doomed.front().first > 60; g_doomed.pop_front()) {
             Twin* t = g_doomed.front().second;  // si la dirección ya es de otro objeto, put() lo ha retirado (se borra a los 600)
-            if (auto it = g_twins.find(t->guest); it != g_twins.end() && it->second == t) it->second = nullptr, g_live--, g_retired.emplace_back(now, t);
+            if (auto it = g_twins.find(t->guest); it != g_twins.end() && it->second == t) it->second = nullptr, g_live--, g_kinds[u32(t->kind)]--, g_retired.emplace_back(now, t);
         }
         for (; !g_retired.empty() && now - g_retired.front().first > 8; g_retired.pop_front()) {
             Twin* t = g_retired.front().second;
@@ -126,9 +127,10 @@ Twin* put(u64 p, Kind kind, IUnknown* obj, bool visible) {
     if (!g_opt.keep_destroyed && visible && (kind == Kind::Buffer || kind == Kind::Texture || kind == Kind::View)) watch_destroy(p);
     if (!t) g_live++;
     if (t && t->kind == Kind::List && t->obj) t->obj->Release(), t->obj = nullptr;  // pesan cientos de MB y solo las usa quien las ejecuta
-    if (t) g_retired.emplace_back(g_presents, t);
+    if (t) g_kinds[u32(t->kind)]--, g_retired.emplace_back(g_presents, t);
     t = new Twin;
     t->serial = ++serial, t->kind = kind, t->obj = obj, t->guest = p, t->foreign = !visible;
+    g_kinds[u32(kind)]++, g_made[u32(kind)]++;
     return t;
 }
 static std::mutex g_once_lock;
@@ -1542,6 +1544,7 @@ HOOK(Swap_Present) {
     if (back && n % 300 == 0 && !g_opt.play) save_shot(back, ("shot" + std::to_string(n / 300)).c_str());
     if (back) back->Release();
     HRESULT hr = g_swap->Present(0, 0);
+    telemetry_frame();
     if (FAILED(hr)) complain("Present: %08lx, motivo %08lx", hr, g_dev->GetDeviceRemovedReason());
     return r;
 }
@@ -1550,7 +1553,7 @@ void window_type(const wchar_t* text) {
     for (; g_window && *text; text++) PostMessageW(g_window, WM_CHAR, *text, 1);
 }
 static LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_CLOSE) TerminateProcess(GetCurrentProcess(), 0);
+    if (msg == WM_CLOSE) telemetry_close("ventana cerrada"), TerminateProcess(GetCurrentProcess(), 0);
     if ((msg == WM_CHAR || msg == WM_KEYDOWN) && ime_input(msg, wp)) return 0;
     if (msg == WM_SETCURSOR && g_opt.play) return SetCursor(nullptr), TRUE;
     return DefWindowProcW(w, msg, wp, lp);
@@ -1667,6 +1670,23 @@ void cg2_install() {
     hooks_seal();
     logf("CoreGraphics2: %zu métodos, %zu sobre D3D11", g_methods.size(), done);
 }
+static void gpu_memory(DXGI_QUERY_VIDEO_MEMORY_INFO& local, DXGI_QUERY_VIDEO_MEMORY_INFO& shared) {  // la de este proceso
+    static IDXGIAdapter3* adapter = [] {
+        IDXGIDevice* d = nullptr;
+        IDXGIAdapter* a = nullptr;
+        IDXGIAdapter3* a3 = nullptr;
+        if (SUCCEEDED(g_dev->QueryInterface(IID_PPV_ARGS(&d))) && SUCCEEDED(d->GetAdapter(&a))) a->QueryInterface(IID_PPV_ARGS(&a3));
+        return a3;
+    }();
+    local = shared = {};
+    if (adapter) adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local), adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &shared);
+}
+void cg2_counts(Cg2Counts& c) {
+    for (u32 i = 0; i < 9; i++) c.kinds[i] = g_kinds[i], c.made[i] = g_made[i];
+    DXGI_QUERY_VIDEO_MEMORY_INFO local, shared;
+    gpu_memory(local, shared);
+    c.gpu = local.CurrentUsage, c.gpu_shared = shared.CurrentUsage;
+}
 void cg2_report(double frames) {
     if (g_bad_args) {
         std::lock_guard imm(g_imm_lock);  // antes que g_twins_lock, como al presentar
@@ -1703,16 +1723,11 @@ void cg2_report(double frames) {
     std::shared_lock lock(g_twins_lock);
     u32 kinds[9]{};
     for (auto& [p, t] : g_twins) if (t) kinds[u32(t->kind)]++;
+    for (u32 i = 1; i < 9; i++)  // la cuenta de la telemetría, comprobada
+        if (kinds[i] != g_kinds[i]) complain("D3D: los gemelos de tipo %u no cuadran: %u en g_twins, %u en la cuenta", i, kinds[i], g_kinds[i].load());
     logf("D3D: gemelos: %u búferes, %u texturas, %u vistas, %u shaders, %u formatos; %u destruidos por el juego, %zu por soltar", kinds[1], kinds[2], kinds[3], kinds[5], kinds[6], g_destroyed, g_retired.size());
-    static IDXGIAdapter3* adapter = [] {
-        IDXGIDevice* d = nullptr;
-        IDXGIAdapter* a = nullptr;
-        IDXGIAdapter3* a3 = nullptr;
-        if (SUCCEEDED(g_dev->QueryInterface(IID_PPV_ARGS(&d))) && SUCCEEDED(d->GetAdapter(&a))) a->QueryInterface(IID_PPV_ARGS(&a3));
-        return a3;
-    }();
-    DXGI_QUERY_VIDEO_MEMORY_INFO local{}, shared{};
-    if (adapter) adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local), adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &shared);
+    DXGI_QUERY_VIDEO_MEMORY_INFO local, shared;
+    gpu_memory(local, shared);
     logf("D3D: memoria de la gráfica: %llu MB de %llu; compartida, %llu MB", local.CurrentUsage >> 20, local.Budget >> 20, shared.CurrentUsage >> 20);
     logf("D3D: %.0f dibujos por fotograma, %.0f saltados; %zu gemelos; %u shaders sin traducir; dispositivo %08lx", draws / std::max(frames, 1.0),
          skipped / std::max(frames, 1.0), size_t(g_live), g_missing.load(), g_dev->GetDeviceRemovedReason());

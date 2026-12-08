@@ -1,0 +1,136 @@
+// Telemetría: cada segundo, una línea en out\telemetry.csv; el resumen, en out\telemetry.txt cada 10 s y al cerrar.
+// Va siempre, también jugando (--play): para las sesiones largas y la memoria que no vuelve (#15, #16).
+#include "cg2.h"
+
+#include <psapi.h>
+
+#include <algorithm>
+#include <cmath>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace {
+constexpr u32 kBuckets = 10000;  // tiempos de fotograma de 0,1 ms en 0,1 ms; el último junta lo que pasa de 1 s
+std::mutex g_frame_lock;         // lo de los fotogramas
+u32 g_hist[kBuckets];
+u64 g_second_us, g_second_n, g_second_max, g_frames, g_worst;
+
+struct Sample { double t, ws, priv, gpu; };
+std::mutex g_lock;  // el resto
+std::vector<Sample> g_samples;
+FILE* g_csv;
+std::atomic<bool> g_started;
+Cg2Counts g_last;
+
+double slope_per_hour(const std::vector<Sample>& s, size_t from, double Sample::*field) {  // mínimos cuadrados, MB por hora
+    double n = 0, st = 0, sy = 0, stt = 0, sty = 0;
+    for (size_t i = from; i < s.size(); i++) n++, st += s[i].t, sy += s[i].*field, stt += s[i].t * s[i].t, sty += s[i].t * s[i].*field;
+    double d = n * stt - st * st;
+    return n < 2 || d == 0 ? 0 : (n * sty - st * sy) / d * 3600;
+}
+
+void write_summary(const char* why) {  // con g_lock
+    std::vector<u32> hist(kBuckets);
+    u64 frames, worst;
+    {
+        std::lock_guard lock(g_frame_lock);
+        std::copy(g_hist, g_hist + kBuckets, hist.begin());
+        frames = g_frames, worst = g_worst;
+    }
+    u64 n = 0;
+    for (u32 h : hist) n += h;
+    auto below = [&](double share) {  // tiempo por debajo del cual queda esa parte de los fotogramas
+        u64 want = u64(std::ceil(double(n) * share)), seen = 0;
+        for (u32 i = 0; i < kBuckets; i++)
+            if ((seen += hist[i]) >= want) return (i + 1) * 0.1;
+        return kBuckets * 0.1;
+    };
+    u64 tail = std::max<u64>(n / 100, 1), took = 0;  // el 1 % peor
+    double tail_ms = 0;
+    for (u32 i = kBuckets; i-- > 0 && took < tail;) {
+        u64 k = std::min<u64>(hist[i], tail - took);
+        took += k, tail_ms += double(k) * (i + 0.5) * 0.1;
+    }
+    tail_ms /= double(std::max<u64>(took, 1));
+    double length = g_samples.empty() ? 0 : g_samples.back().t;
+    double start = length >= 600 ? 300 : length / 2;  // sin la carga del principio
+    size_t from = size_t(std::lower_bound(g_samples.begin(), g_samples.end(), start, [](const Sample& s, double t) { return s.t < t; }) - g_samples.begin());
+    FILE* f = _wfopen((g_opt.out + L"\\telemetry.txt").c_str(), L"wb");
+    if (!f) return;
+    fprintf(f, "Telemetría de la sesión: %s\n", why ? why : "en curso (se reescribe cada 10 s)");
+    fprintf(f, "Duración: %.0f s; %llu fotogramas, %.1f por segundo de media\n", length, frames, length > 0 ? double(frames) / length : 0.0);
+    if (n)
+        fprintf(f, "Fotogramas: mediana %.1f ms; el 99 %% por debajo de %.1f ms; el 1 %% peor, %.1f ms de media (%.1f fps); el peor, %.1f ms\n",
+                below(0.5), below(0.99), tail_ms, 1000 / tail_ms, worst / 1000.0);
+    if (from < g_samples.size()) {
+        const Sample &a = g_samples[from], &b = g_samples.back();
+        fprintf(f, "Memoria, del segundo %.0f al %.0f: en uso %.0f -> %.0f MB (%+.0f MB/h); privada %.0f -> %.0f MB (%+.0f MB/h); gráfica %.0f -> %.0f MB (%+.0f MB/h)\n",
+                a.t, b.t, a.ws, b.ws, slope_per_hour(g_samples, from, &Sample::ws), a.priv, b.priv, slope_per_hour(g_samples, from, &Sample::priv),
+                a.gpu, b.gpu, slope_per_hour(g_samples, from, &Sample::gpu));
+    }
+    const Cg2Counts& c = g_last;
+    fprintf(f, "Recursos vivos: %u búferes, %u texturas, %u vistas, %u estados, %u shaders, %u formatos, %u listas, %u consultas; shaders creados: %u\n",
+            c.kinds[1], c.kinds[2], c.kinds[3], c.kinds[4], c.kinds[5], c.kinds[6], c.kinds[7], c.kinds[8], c.made[5]);
+    fclose(f);
+}
+
+DWORD WINAPI telemetry_thread(void*) {
+    for (u64 second = 1;; second++) {
+        u64 now = process_time_us();
+        if (second * 1000000 > now) Sleep(DWORD((second * 1000000 - now) / 1000));
+        u64 count, sum, max;
+        {
+            std::lock_guard lock(g_frame_lock);
+            count = std::exchange(g_second_n, 0), sum = std::exchange(g_second_us, 0), max = std::exchange(g_second_max, 0);
+        }
+        PROCESS_MEMORY_COUNTERS_EX m{};
+        m.cb = sizeof m;
+        GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof m);
+        DWORD handles = 0;
+        GetProcessHandleCount(GetCurrentProcess(), &handles);
+        Cg2Counts c;
+        cg2_counts(c);
+        std::lock_guard lock(g_lock);
+        double t = double(process_time_us()) / 1e6, ws = double(m.WorkingSetSize) / 1048576, priv = double(m.PrivateUsage) / 1048576, gpu = double(c.gpu) / 1048576;
+        g_samples.push_back({t, ws, priv, gpu});
+        g_last = c;
+        fprintf(g_csv, "%llu,%llu,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu\n", second, count, count ? sum / 1000.0 / double(count) : 0.0,
+                max / 1000.0, ws, priv, gpu, double(c.gpu_shared) / 1048576, c.kinds[1], c.kinds[2], c.kinds[3], c.kinds[4], c.kinds[5], c.kinds[6],
+                c.kinds[7], c.kinds[8], c.made[5], handles);
+        fflush(g_csv);
+        if (second % 10 == 0) write_summary(nullptr);
+    }
+}
+}  // namespace
+
+void telemetry_frame() {  // en cada Present, siempre desde el mismo hilo
+    static u64 last;
+    u64 now = process_time_us();
+    std::lock_guard lock(g_frame_lock);
+    g_frames++;
+    if (last) {
+        u64 us = now - last;
+        g_hist[std::min<u64>(us / 100, kBuckets - 1)]++;
+        g_second_us += us, g_second_n++, g_second_max = std::max(g_second_max, us), g_worst = std::max(g_worst, us);
+    }
+    last = now;
+}
+
+void telemetry_start() {
+    g_csv = _wfopen((g_opt.out + L"\\telemetry.csv").c_str(), L"wb");
+    if (!g_csv) return logf("telemetría: no se puede escribir telemetry.csv");
+    fputs("t_s,frames,frame_ms_avg,frame_ms_max,ws_mb,private_mb,gpu_mb,gpu_shared_mb,buffers,textures,views,states,shaders,layouts,lists,queries,"
+          "shaders_created,handles\n", g_csv);
+    g_started = true;
+    CloseHandle(CreateThread(nullptr, 0, telemetry_thread, nullptr, 0, nullptr));
+}
+
+// Al cerrar: el resumen por última vez. Desde un fallo, el candado puede tenerlo otro hilo; se espera poco.
+void telemetry_close(const char* why) {
+    if (!g_started) return;
+    for (int i = 0; i < 20; i++) {
+        if (std::unique_lock lock(g_lock, std::try_to_lock); lock.owns_lock()) return write_summary(why);
+        Sleep(50);
+    }
+}

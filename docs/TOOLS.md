@@ -118,7 +118,7 @@ SKIP=1 STOP=contract host/test/newgame.sh   # salta la introducción con options
 python3 -I host/test/walk.py -200.6,210   # lleva al personaje a ese punto (x,z) y dice dónde está; sin puntos, solo lo dice. --live deja la cámara en out-test/camera.txt
 host/test/live.sh dream 1200        # abre en vivo la partida del Sueño; «new», sin datos de guardado
 COLS=4 host/test/step.sh "w - 800" "- cross 150" "- - 300 90 0"   # mueve, pulsa, gira; capturas en out-test/live.png
-host/test/close.sh                  # cierra la prueba
+host/test/close.sh                  # cierra la prueba como quien cierra la ventana; si no responde, a la fuerza
 host/test/install.sh                # pasa lo probado a lo que se juega, con copia de lo anterior
 ```
 
@@ -132,6 +132,8 @@ host/test/install.sh                # pasa lo probado a lo que se juega, con cop
 | `scaleform.cpp` | Título, menús e interfaz: estado que Scaleform fija en su contexto de Gnm, repetido en D3D11 |
 | `audio.cpp` | AJM (ATRAC9 con `host/third_party/atrac9`, MIT) y AudioOut (WASAPI en estéreo). `--mute`: sin altavoces; `--wav`: guarda la mezcla en `out/audio.wav` |
 | `pad.cpp` | Mando de Xbox o compatible (XInput), con vibración; solo con la ventana en primer plano |
+| `ime.cpp` | Teclado en pantalla: el cuadro para escribir el nombre, dibujado con Direct2D sobre la imagen |
+| `telemetry.cpp` | Cada segundo, una línea en `out/telemetry.csv`: fotogramas, memoria, memoria de la gráfica, recursos vivos por tipo y shaders creados. El resumen va a `out/telemetry.txt` cada 10 s y al cerrar: tiempos de fotograma, el 1 % peor y la pendiente de la memoria. También jugando; cada sesión pisa la anterior |
 | `check.cpp` | `--check`: compara lo enlazado con lo que declaran los shaders (tipos, enlaces entre etapas, vistas, vértices, destinos) |
 | `detile.cpp`, `hook.cpp` | Texturas de PS4 a lineales; ganchos sobre funciones del eboot |
 | `video.cpp` | Salida de vídeo: refresco de 59,94 Hz y cambios de búfer, sin ventana |

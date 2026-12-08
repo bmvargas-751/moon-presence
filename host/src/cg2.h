@@ -63,6 +63,10 @@ void scaleform_install();
 bool scaleform_flush();
 void scaleform_frame();
 void scaleform_report(double frames);
+// Telemetría (telemetry.cpp): lo que cuenta cg2 y el paso de cada fotograma.
+struct Cg2Counts { u32 kinds[9], made[9]; u64 gpu, gpu_shared; };  // gemelos vivos y creados por tipo (Kind); memoria de la gráfica
+void cg2_counts(Cg2Counts& c);
+void telemetry_frame();
 // El cuadro de texto del teclado en pantalla, encima de la imagen (ime.cpp).
 void ime_draw(ID3D11Texture2D* back);
 
