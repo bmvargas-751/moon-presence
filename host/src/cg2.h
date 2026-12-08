@@ -22,6 +22,8 @@ struct Twin {
     std::vector<std::string> names;
     bool ring = false;              // Buffer: dinámico, repartido en trozos (h_ring)
     u64 guest = 0;
+    u64 vtable = 0;                 // la del objeto del juego al crearlo; si cambia, el juego lo ha soltado sin pasar por la ranura 0
+    u32 born = 0;                   // ms desde el arranque, al crearlo
     bool foreign = false;           // no es del motor (YEBIS, listas)
     u64 of = 0;                     // View: recurso del juego. En YEBIS, textura del motor envuelta
     u32 wanted = 0;                 // YEBIS: formato con que la envuelve
@@ -66,6 +68,7 @@ void scaleform_report(double frames);
 // Telemetría (telemetry.cpp): lo que cuenta cg2 y el paso de cada fotograma.
 struct Cg2Counts { u32 kinds[9], made[9]; u64 gpu, gpu_shared; };  // gemelos vivos y creados por tipo (Kind); memoria de la gráfica
 void cg2_counts(Cg2Counts& c);
+void cg2_dump_twins();  // --twins: los gemelos vivos a out/twins.tsv
 void telemetry_frame();
 // El cuadro de texto del teclado en pantalla, encima de la imagen (ime.cpp).
 void ime_draw(ID3D11Texture2D* back);

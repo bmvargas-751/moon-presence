@@ -129,6 +129,7 @@ void telemetry_start() {
 // Al cerrar: el resumen por última vez. Desde un fallo, el candado puede tenerlo otro hilo; se espera poco.
 void telemetry_close(const char* why) {
     if (!g_started) return;
+    if (g_opt.twins) cg2_dump_twins();
     for (int i = 0; i < 20; i++) {
         if (std::unique_lock lock(g_lock, std::try_to_lock); lock.owns_lock()) return write_summary(why);
         Sleep(50);

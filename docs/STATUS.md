@@ -1,6 +1,6 @@
 # Estado
 
-Actualizado: 2026-12-07. Se juega del título al Sueño del Cazador, también con partida nueva y su introducción, en D3D11, a `30` fps, con sonido, mando y guardado.
+Actualizado: 2026-12-08. Se juega del título al Sueño del Cazador, también con partida nueva y su introducción, en D3D11, a `30` fps, con sonido, mando y guardado.
 
 | Fase | Estado |
 |---|---|
@@ -11,7 +11,7 @@ Actualizado: 2026-12-07. Se juega del título al Sueño del Cazador, también co
 | 4 — Sistema | Hecha: 32 min en partida, sin fallos y con la memoria estable |
 | 5 — Gráficos | **En curso** |
 | 6 — Audio, mando, guardado y vídeos | **En curso**: falta la puerta, de la clínica a Gascoigne (#13) |
-| 7 — Resistencia | Sin empezar |
+| 7 — Resistencia | **En curso** |
 | 8 — Frecuencia de imagen | Sin empezar |
 | 9 — Reescritura | Sin empezar |
 
