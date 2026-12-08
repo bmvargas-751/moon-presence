@@ -799,3 +799,23 @@ Direcciones de BB 1.09 (`941f887a…5ae7`) y DS3 PC 1.15.2.0 (`ef5e07c5…498c`)
 | `trip.sh`, NVIDIA | `todo bien`, `0` caídas, `29,9` fps |
 
 Ninguna de las dos pasa por la salida a búfer. Falta saber qué lanza esos 5 efectos para probarlo en el juego. Sin medir: podrían ser los fantasmas de otros jugadores, que solo salen en línea.
+
+### 2026-12-08 — El nombre del personaje (#10)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`) y DS3 PC 1.15.2.0 (`ef5e07c5…498c`).
+
+**Qué pide el juego.** Una clase de 6 métodos (tabla `0x8052e3ff0`; la misma en DS3 PS4, `0x8047436f8`). `0x802903f80` abre el teclado con texto inicial, título y guía; `0x802903df0` lee el estado y `0x802903e70` cierra. Con resultado `0` copia el texto; con `1` o `2`, el nombre se queda como estaba. En el contrato: hasta `16` letras, tipo `1`, idiomas `0`, opción `0x20`, sin filtro y con el título «Please Enter Name». La primera vez llega vacío; después, con el nombre que haya.
+
+**Con DS3 PC.** El teclado es el de Steam (`SoftwareKeyboard::detail::SoftwareKeyboardManagerImpl`, `0x14191fb70`) y el menú tiene su propio cuadro, `AppMenu::TextInputDialog`. Aquí también va dentro del juego.
+
+**Lo hecho.** `ime.cpp` dibuja el cuadro con Direct2D sobre la imagen, antes de presentarla. El texto inicial sale seleccionado, y si llega vacío, «Cazador». Con el teclado: Intro acepta, Esc cancela y Retroceso borra. Con el mando, ✕ acepta y ○ cancela; mientras el cuadro está abierto, el juego no ve el mando, y el botón con el que se cierra sigue oculto hasta soltarlo. Para las pruebas, `host/pad.sh` lleva un sexto campo de texto que llega a la ventana como teclas (`WM_CHAR`). `pad.txt` se lee ahora en binario: en modo texto, Windows se comía el `\r` de Intro.
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien`, `0` caídas |
+| `SKIP=1 STOP=contract newgame.sh` | `todo bien`; «Ñandú» aceptado con Intro y escrito en el contrato, con la letra del juego |
+| En vivo, en el contrato | ✕ acepta «Pad»; ○ cancela y deja «Pad». Ninguno de los dos llega al menú |
+| `trip.sh`, NVIDIA | `todo bien`, `0` caídas, `30,0` fps |
+| `newgame.sh` | `todo bien`, `361` s. «Ñandú» en la partida guardada (`userdata0000` y `userdata0010`). Un tramo por debajo de `29` fps, el del arranque (`24,2`) |
+
+Registros y capturas: `~/bb-work/respaldo/ime-1208`.

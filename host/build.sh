@@ -18,5 +18,5 @@ done
 for p in $pids; do wait "$p"; done
 # Sin ASLR de alta entropía: Windows pone sus pilas y montones por debajo de las zonas fijas del juego.
 "$tool/bin/x86_64-w64-mingw32-clang++" -municode -static -g -Wl,--disable-high-entropy-va -Wl,--disable-dynamicbase \
-    "$out"/obj/*.o -o "$out/bbnative.exe" -lsynchronization -lwinmm -ld3d11 -ldxgi -ldxguid -luser32 -lole32 -lmfplat -lmfreadwrite -lmfuuid
+    "$out"/obj/*.o -o "$out/bbnative.exe" -lsynchronization -lwinmm -ld3d11 -ld2d1 -ldwrite -ldxgi -ldxguid -luser32 -lole32 -lmfplat -lmfreadwrite -lmfuuid
 echo "$out/bbnative.exe"

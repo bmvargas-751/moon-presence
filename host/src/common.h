@@ -86,7 +86,10 @@ void pad_start();
 std::string audio_report();  // audio.cpp: línea de estado
 PadState pad_now();
 void pad_rumble(u8 large, u8 small);
-bool window_focused();  // cg2.cpp
+bool window_focused();                 // cg2.cpp
+void window_type(const wchar_t* text);  // cg2.cpp: lo manda a la ventana como teclas (WM_CHAR)
+bool ime_input(UINT msg, WPARAM wp);    // ime.cpp: teclas de la ventana; true si las usa el cuadro de texto
+bool ime_pad(u32& buttons);             // ime.cpp: true si el cuadro de texto está abierto; quita lo que el juego no debe ver
 
 // ---- Módulos cargados (loader.cpp).
 struct Module {
