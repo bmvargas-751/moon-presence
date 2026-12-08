@@ -5,10 +5,12 @@
 #include <psapi.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <map>
 #include <mutex>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -80,6 +82,66 @@ void write_summary(const char* why) {  // con g_lock
     fclose(f);
 }
 
+// --census: de qué está hecha la memoria del host. Los bloques ocupados de cada montón de Windows y las zonas de memoria
+// comprometida fuera de la zona del juego, por tamaño (potencias de 2). Para comparar dos momentos de la misma sesión.
+// Los bloques de 64 B a 16 KB se agrupan también por su primer puntero, si cae en un módulo: la tabla virtual de un objeto
+// de C++ dice de quién es. Bloquea cada montón mientras lo recorre: el juego se para un momento.
+void write_census(u64 second) {
+    std::map<std::tuple<std::string, int, u32>, std::pair<u64, u64>> rows;  // (clase, montón o tipo, tamaño) -> (cuántos, bytes)
+    auto bucket = [](u64 n) { return n ? u32(std::bit_width(n - 1)) : 0u; };
+    constexpr size_t kFirst = 1 << 22;  // primeros punteros y tamaños; fuera de los montones, que se están recorriendo
+    auto* first = static_cast<u64*>(VirtualAlloc(nullptr, kFirst * 16, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    size_t firsts = 0;
+    std::vector<HANDLE> heap(GetProcessHeaps(0, nullptr) + 16);
+    heap.resize(GetProcessHeaps(DWORD(heap.size()), heap.data()));
+    for (size_t i = 0; i < heap.size(); i++) {
+        u64 count[65]{}, bytes[65]{};  // sin pedir memoria mientras se recorre: el montón podría ser este
+        if (!HeapLock(heap[i])) continue;
+        PROCESS_HEAP_ENTRY e{};
+        while (HeapWalk(heap[i], &e))
+            if (e.wFlags & PROCESS_HEAP_ENTRY_BUSY) {
+                count[bucket(e.cbData)]++, bytes[bucket(e.cbData)] += e.cbData;
+                if (first && firsts < kFirst && e.cbData >= 64 && e.cbData <= 16384)
+                    first[2 * firsts] = *static_cast<u64*>(e.lpData), first[2 * firsts + 1] = e.cbData, firsts++;
+            }
+        HeapUnlock(heap[i]);
+        for (u32 k = 0; k < 65; k++)
+            if (count[k]) rows[{"heap", int(i), k}] = {count[k], bytes[k]};
+    }
+    std::map<u64, std::pair<u64, u64>> by_first;
+    for (size_t i = 0; i < firsts; i++) {
+        auto& r = by_first[first[2 * i]];
+        r.first++, r.second += first[2 * i + 1];
+    }
+    if (first) VirtualFree(first, 0, MEM_RELEASE);
+    std::vector<std::pair<u64, u64>> images;  // los módulos de Windows cargados: inicio y fin
+    HMODULE mods[1024];
+    DWORD need = 0;
+    EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &need);
+    for (DWORD i = 0; i < std::min<DWORD>(need / sizeof(HMODULE), 1024); i++)
+        if (MODULEINFO mi; GetModuleInformation(GetCurrentProcess(), mods[i], &mi, sizeof mi)) images.emplace_back(u64(mi.lpBaseOfDll), u64(mi.lpBaseOfDll) + mi.SizeOfImage);
+    for (auto& [q, v] : by_first) {
+        bool in_module = module_at(q) || std::any_of(images.begin(), images.end(), [&](auto& im) { return q >= im.first && q < im.second; });
+        auto& r = rows[{in_module ? describe(q) : "otro", -1, 0}];
+        r.first += v.first, r.second += v.second;
+    }
+    MEMORY_BASIC_INFORMATION m;
+    for (u64 a = 0x10000; VirtualQuery(reinterpret_cast<void*>(a), &m, sizeof m); a = u64(m.BaseAddress) + m.RegionSize) {
+        u64 base = u64(m.BaseAddress);
+        if (base >= 0x1000000000 && base < 0x2000000000) continue;  // la del juego (memory.cpp)
+        if (m.State == MEM_COMMIT) {
+            auto& r = rows[{m.Type == MEM_PRIVATE ? "private" : m.Type == MEM_MAPPED ? "mapped" : "image", int(m.Protect), bucket(m.RegionSize)}];
+            r.first++, r.second += m.RegionSize;
+        }
+        if (base + m.RegionSize < base) break;
+    }
+    FILE* f = _wfopen((g_opt.out + L"\\census-" + std::to_wstring(second) + L".tsv").c_str(), L"wb");
+    if (!f) return;
+    fputs("class\tof\tlog2\tcount\tbytes\n", f);
+    for (auto& [k, v] : rows) fprintf(f, "%s\t%d\t%u\t%llu\t%llu\n", std::get<0>(k).c_str(), std::get<1>(k), std::get<2>(k), v.first, v.second);
+    fclose(f);
+}
+
 DWORD WINAPI telemetry_thread(void*) {
     for (u64 second = 1;; second++) {
         u64 now = process_time_us();
@@ -96,15 +158,21 @@ DWORD WINAPI telemetry_thread(void*) {
         GetProcessHandleCount(GetCurrentProcess(), &handles);
         Cg2Counts c;
         cg2_counts(c);
+        double guest = double(memory_guest_bytes()) / 1048576, heaps = 0;  // la del juego; la de los montones de Windows (CRT, D3D11, controlador)
+        std::vector<HANDLE> heap(GetProcessHeaps(0, nullptr) + 16);
+        heap.resize(GetProcessHeaps(DWORD(heap.size()), heap.data()));
+        for (HANDLE h : heap)
+            if (HEAP_SUMMARY hs{sizeof hs, 0, 0, 0, 0}; HeapSummary(h, 0, &hs)) heaps += double(hs.cbCommitted) / 1048576;
         std::lock_guard lock(g_lock);
         double t = double(process_time_us()) / 1e6, ws = double(m.WorkingSetSize) / 1048576, priv = double(m.PrivateUsage) / 1048576, gpu = double(c.gpu) / 1048576;
         g_samples.push_back({t, ws, priv, gpu});
         g_last = c;
-        fprintf(g_csv, "%llu,%llu,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%llu\n", second, count, count ? sum / 1000.0 / double(count) : 0.0,
+        fprintf(g_csv, "%llu,%llu,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%llu,%.0f,%.0f\n", second, count, count ? sum / 1000.0 / double(count) : 0.0,
                 max / 1000.0, ws, priv, gpu, double(c.gpu_shared) / 1048576, c.kinds[1], c.kinds[2], c.kinds[3], c.kinds[4], c.kinds[5], c.kinds[6],
-                c.kinds[7], c.kinds[8], c.made[5], handles, late);
+                c.kinds[7], c.kinds[8], c.made[5], handles, late, guest, heaps);
         fflush(g_csv);
         if (second % 10 == 0) write_summary(nullptr);
+        if (g_opt.census && second % 60 == 0) write_census(second);
     }
 }
 // --hitches: mientras un fotograma va tarde (más de 40 ms desde el último Present), dónde está el hilo que presenta,
@@ -161,7 +229,7 @@ void telemetry_start() {
     g_csv = _wfopen((g_opt.out + L"\\telemetry.csv").c_str(), L"wb");
     if (!g_csv) return logf("telemetría: no se puede escribir telemetry.csv");
     fputs("t_s,frames,frame_ms_avg,frame_ms_max,ws_mb,private_mb,gpu_mb,gpu_shared_mb,buffers,textures,views,states,shaders,layouts,lists,queries,"
-          "shaders_created,handles,frames_over_40ms\n", g_csv);
+          "shaders_created,handles,frames_over_40ms,guest_mb,heaps_mb\n", g_csv);
     g_started = true;
     CloseHandle(CreateThread(nullptr, 0, telemetry_thread, nullptr, 0, nullptr));
     if (g_opt.hitches) CloseHandle(CreateThread(nullptr, 0, hitch_thread, nullptr, 0, nullptr));
