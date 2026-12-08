@@ -895,3 +895,37 @@ Los tirones que quedan están en las cargas (viaje, muerte o partida) y en los s
 | `deaths.sh 2 --hitches` | `0` caídas; `walk.py` llega con las capturas asíncronas |
 
 Registros: `~/bb-work/respaldo/hitches-1208`.
+
+### 2026-12-08 — De dónde salen los MB de las primeras muertes (#32), sin cerrar
+
+Todo en la NVIDIA. Columnas nuevas en la telemetría:
+
+- `guest_mb`: memoria directa y flexible que el juego tiene mapeada.
+- `heaps_mb`: lo comprometido en los montones de Windows del proceso (CRT, D3D11 y controlador).
+
+`IDLE=s` en `deaths.sh` añade un tramo quieto al final, con una línea por minuto. `--census` escribe cada `60` s la memoria del host por tamaños.
+
+**Lo medido**
+
+| Prueba | Memoria privada | Montones | Juego |
+|---|---|---|---|
+| `deaths.sh 20`, de la muerte 2 a la 20 | `9886` → `9998` MB (`+6,2` por muerte) | `2136` → `2195` | `4911` siempre |
+| 2 muertes y quieto (asentada) | `9465` | `1997` | `4911` |
+| 10 muertes y quieto (asentada) | `9537` | `2036` | `4911` |
+
+- **Del juego, nada.** La memoria que mapea no cambia. Todo lo que sube es del host.
+- **No crece con el tiempo, sino con las cargas.** Quieto en la clínica, a los pocos minutos bajan `~350` MB privados, `~130` de los montones y `~680` de la gráfica, y luego la memoria se queda plana. Lo que se mide `10` s tras cada recarga lleva todavía restos de la carga.
+- **Asentada, 10 muertes dejan `+72` MB privados y `+39` MB en los montones más que 2.** En la última tanda es un escalón entre la muerte 2 y la 4, plano hasta la 10. En la de 20 muertes subía despacio todo el rato. Hay mucho ruido entre tandas.
+
+**Descartado**
+
+| Sospecha | Medida |
+|---|---|
+| Recursos de D3D11 | cuentas y memoria de la gráfica estables |
+| Formatos de D3D11 del host (`layout_for`) | `161` en total, unos `3` por muerte |
+| Objetos de `d3d11.dll` en los montones (tabla `d3d11.dll+0x1d2c48`) | estables en unos `45.600` |
+| Audio | `32` decodificadores siempre |
+| Archivos abiertos | se cierran todos |
+| Avisos del registro | ninguno se repite con texto nuevo |
+
+**Lo que sí crece:** en los montones, bloques de unos `800` bytes sin tabla virtual (`+5.300`, `+4,3` MB en 2 muertes) y bloques grandes de `512` KB a `1` MB. Fuera de los montones crecen zonas privadas de `128` KB a `1` MB, de dueño desconocido. Falta saber quién reserva esa memoria. Registros: `~/bb-work/respaldo/memory-1208`.

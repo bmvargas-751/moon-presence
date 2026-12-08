@@ -65,6 +65,7 @@ struct Options {
     bool no_draw = false;      // prepara cada dibujo, pero no lo manda
     bool counts = false;       // depuración: valor de cada contador de partículas en cada paso, a out/counts.txt
     bool twins = false;        // depuración: al cerrar, los gemelos vivos a out/twins.tsv
+    bool census = false;       // depuración: cada 60 s, la memoria del host por tamaños a out/census-N.tsv
     bool hitches = false;      // depuración: en cada fotograma de más de 60 ms, dónde estaba el hilo que presenta
     bool gpu_marks = false;    // depuración: una señal de la GPU tras cada dibujo; si se cae, dice por dónde iba
     bool debug_layer = false;  // capa de depuración de D3D11, si está instalada
@@ -146,6 +147,7 @@ void equeue_post(Equeue* eq, const KernelEvent& ev);
 // pueda recibir (hilos, pilas, objetos del sistema, código puente) tiene que estar por debajo de 1 TB.
 void low_init();                       // reservas de las dos zonas, antes que nada
 void memory_init();
+u64 memory_guest_bytes();  // memoria directa y flexible que el juego tiene mapeada (y Windows, comprometida)
 void* low_alloc(size_t size);          // bloques pequeños, a cero, alineados a 64
 void low_free(void* p, size_t size);
 void* low_pages(size_t size);          // páginas propias, reservadas y en uso

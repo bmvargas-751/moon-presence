@@ -250,3 +250,10 @@ void memory_each_cpu_region(void (*fn)(u64, u64, void*), void* ctx) {
     for (auto& [start, r] : g_regions)
         if (r.kind != Kind::Reserved && (r.prot & 0x33) == 3) fn(start, r.end, ctx);
 }
+u64 memory_guest_bytes() {
+    Lock lock;
+    u64 n = 0;
+    for (auto& [start, r] : g_regions)
+        if (r.kind != Kind::Reserved) n += r.end - start;
+    return n;
+}
