@@ -19,7 +19,7 @@ struct Info {
     std::vector<Element> in, out, patch;
     D3D11_SHADER_DESC d{};
 };
-static std::shared_mutex g_lock;
+static SharedLock g_lock;
 static std::unordered_map<void*, Info> g_infos;
 
 void check_shader(IUnknown* s, const std::vector<u8>* code) {

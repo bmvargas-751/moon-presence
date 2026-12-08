@@ -153,11 +153,15 @@ void Player::decode() {
     while (!quit) {
         cv.wait(lock, [&] { return quit || (started && !stopped); });
         if (quit) break;
+        // Media Foundation crea aquí los decodificadores: tarda decenas de ms. Sin el candado, que el juego lo pide en cada
+        // fotograma (GetVideoDataEx, CurrentTime) y lo esperaba al empezar el vídeo (#36). El lector solo lo usa este hilo.
         if (selection_dirty) {
             selection_dirty = false;
-            for (DWORD k = 0; k < streams.size(); k++) {
-                DWORD i = streams[k].mf;
-                Stream& st = streams[k];
+            std::vector<Stream> chosen = streams;
+            lock.unlock();
+            u64 t_start = process_time_us();
+            for (Stream& st : chosen) {
+                DWORD i = st.mf;
                 r->SetStreamSelection(i, st.enabled);
                 if (!st.enabled || st.type > 1) continue;
                 IMFMediaType* t = nullptr;
@@ -174,6 +178,10 @@ void Player::decode() {
                     t->Release();
                 }
             }
+            logf("vídeo: pistas elegidas en %.1f ms, sin el candado", (process_time_us() - t_start) / 1000.0);
+            lock.lock();
+            for (size_t k = 0; k < streams.size() && k < chosen.size(); k++) streams[k].channels = chosen[k].channels;
+            continue;  // mientras, el juego ha podido parar o cambiar de pistas
         }
         // Manda el vídeo: el sonido va intercalado en el archivo y llega a la par. Así siempre queda una casilla libre
         if (any(0) ? video.size() >= kSlots - 1 : audio_ms_queued >= 500) {

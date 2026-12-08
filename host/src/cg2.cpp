@@ -24,6 +24,7 @@
 #include <set>
 #include <string_view>
 #include <shared_mutex>
+#include <unordered_set>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -36,9 +37,10 @@ ID3D11Device* g_dev;
 ID3D11DeviceContext* g_imm;
 static IDXGISwapChain1* g_swap;
 static HWND g_window;
-static std::shared_mutex g_twins_lock;
+static SharedLock g_twins_lock;
 static std::unordered_map<u64, Twin*> g_twins;
 static std::unordered_map<u64, u64> g_by_base;  // dirección de los datos de una textura -> recurso del juego
+static std::unordered_set<Twin*> g_engine_textures;  // las texturas del motor que hay en g_twins, para texture_at
 
 Twin* twin(u64 p) {
     if (!p) return nullptr;
@@ -47,14 +49,26 @@ Twin* twin(u64 p) {
     return it == g_twins.end() ? nullptr : it->second;
 }
 static std::atomic<u32> g_generation;  // sube cuando una dirección pasa a ser otro objeto: los contextos lo vuelven a poner todo
-Twin* texture_at(u64 base, u32 width, u32 height) {  // el motor asigna la memoria después de crear la textura: se mira en el objeto
+// El motor asigna la memoria después de crear la textura: se mira en el objeto. Se busca solo entre sus texturas y con el
+// candado compartido: con todos los gemelos (92.000 en el título, 1.800 texturas) y en exclusiva, un menú nuevo paraba a todos los hilos (#36).
+Twin* texture_at(u64 base, u32 width, u32 height) {
     auto here = [&](Twin* t) { return t->kind == Kind::Texture && t->obj && !t->of && *reinterpret_cast<u64*>(t->guest + 0x20) == base && t->tex.Width == width && t->tex.Height == height; };
-    std::unique_lock lock(g_twins_lock);
-    u64& known = g_by_base[base];
-    if (auto it = g_twins.find(known); it != g_twins.end() && it->second && here(it->second)) return it->second;
-    for (auto& [p, t] : g_twins)
-        if (t && !t->foreign && here(t)) return known = p, t;
-    return nullptr;
+    Twin* found = nullptr;
+    {
+        std::shared_lock lock(g_twins_lock);
+        if (auto k = g_by_base.find(base); k != g_by_base.end())
+            if (auto it = g_twins.find(k->second); it != g_twins.end() && it->second && here(it->second)) return it->second;
+        for (Twin* t : g_engine_textures)
+            if (here(t)) {
+                found = t;
+                break;
+            }
+    }
+    if (found) {
+        std::unique_lock lock(g_twins_lock);
+        g_by_base[base] = found->guest;
+    }
+    return found;
 }
 // El juego reutiliza la dirección: el anterior ya no existe, pero otro hilo puede estar poniéndolo aún. Se suelta más tarde.
 static std::atomic<u32> g_presents;
@@ -85,7 +99,8 @@ static void release_retired() {
         u32 now = g_presents, n = 0;
         for (; !g_doomed.empty() && now - g_doomed.front().first > 60; g_doomed.pop_front()) {
             Twin* t = g_doomed.front().second;  // si la dirección ya es de otro objeto, put() lo ha retirado (se borra a los 600)
-            if (auto it = g_twins.find(t->guest); it != g_twins.end() && it->second == t) it->second = nullptr, g_live--, g_kinds[u32(t->kind)]--, g_retired.emplace_back(now, t);
+            if (auto it = g_twins.find(t->guest); it != g_twins.end() && it->second == t)
+                it->second = nullptr, g_live--, g_kinds[u32(t->kind)]--, g_engine_textures.erase(t), g_retired.emplace_back(now, t);
         }
         for (; !g_retired.empty() && now - g_retired.front().first > 8 && n++ < 1000; g_retired.pop_front()) {
             Twin* t = g_retired.front().second;
@@ -160,22 +175,30 @@ static void watch_release(u64 p) {  // con g_twins_lock
     VirtualProtect(slot, 8, PAGE_READWRITE, &old);
     it->second = std::exchange(*slot, h_release);
 }
+// El gemelo se crea antes de tomar el candado y la lista vieja se suelta después: con él puesto en exclusiva, todos los
+// hilos que dibujan esperan en twin(). Cada FinishCommandList pasa por aquí (#36).
 Twin* put(u64 p, Kind kind, IUnknown* obj, bool visible) {
-    static u64 serial;
-    std::unique_lock lock(g_twins_lock);
-    auto [it, fresh] = g_twins.try_emplace(p);
-    Twin*& t = it->second;
-    if (!fresh && visible) g_generation++;
-    if (!g_opt.keep_destroyed && (kind == Kind::Buffer || kind == Kind::Texture || kind == Kind::View)) visible ? watch_destroy(p) : watch_release(p);
-    if (!t) g_live++;
-    if (t && t->kind == Kind::List && t->obj) t->obj->Release(), t->obj = nullptr;  // pesan cientos de MB y solo las usa quien las ejecuta
-    if (t) g_kinds[u32(t->kind)]--, g_retired.emplace_back(g_presents, t);
-    t = new Twin;
-    t->serial = ++serial, t->kind = kind, t->obj = obj, t->guest = p, t->foreign = !visible;
-    if (p) t->vtable = *reinterpret_cast<u64*>(p);
-    t->born = u32(process_time_us() / 1000);
-    g_kinds[u32(kind)]++, g_made[u32(kind)]++;
-    return t;
+    static std::atomic<u64> serial;
+    Twin* n = new Twin;
+    n->serial = ++serial, n->kind = kind, n->obj = obj, n->guest = p, n->foreign = !visible;
+    if (p) n->vtable = *reinterpret_cast<u64*>(p);
+    n->born = u32(process_time_us() / 1000);
+    IUnknown* old_list = nullptr;  // pesan cientos de MB y solo las usa quien las ejecuta
+    {
+        std::unique_lock lock(g_twins_lock);
+        auto [it, fresh] = g_twins.try_emplace(p);
+        Twin*& t = it->second;
+        if (!fresh && visible) g_generation++;
+        if (!g_opt.keep_destroyed && (kind == Kind::Buffer || kind == Kind::Texture || kind == Kind::View)) visible ? watch_destroy(p) : watch_release(p);
+        if (!t) g_live++;
+        if (t && t->kind == Kind::List) old_list = std::exchange(t->obj, nullptr);
+        if (t) g_kinds[u32(t->kind)]--, g_engine_textures.erase(t), g_retired.emplace_back(g_presents, t);
+        t = n;
+        if (kind == Kind::Texture && visible) g_engine_textures.insert(n);
+        g_kinds[u32(kind)]++, g_made[u32(kind)]++;
+    }
+    if (old_list) old_list->Release();
+    return n;
 }
 static std::mutex g_once_lock;
 static HookStat g_original_stat{"·método original de CG2"};  // --hitches: lo que tarda el juego dentro de un gancho (escribe PM4, #26)
@@ -469,7 +492,7 @@ VIEW(UnorderedAccessView, D3D11_UNORDERED_ACCESS_VIEW_DESC, ID3D11UnorderedAcces
 // Estados. El motor los construye también en memoria suya, sin pasar por el dispositivo, y los objetos de PS4
 // guardan dentro la descripción original: se leen al usarlos y se identifican por contenido.
 template <class T, size_t Size, class Make> static T* state(u64 p, Make make) {
-    static std::shared_mutex lock;
+    static SharedLock lock;
     static std::unordered_map<std::string, T*> cache;
     if (p + 1 <= 1) return nullptr;
     std::string key(PTR(const char, p), Size);
@@ -717,7 +740,7 @@ struct Ctx {
     UINT so_offsets[4]{};      // salida a búfer: los desplazamientos de la última llamada del juego, si aún no se han puesto
     bool so_fresh = false;
 };
-static std::shared_mutex g_ctx_lock;
+static SharedLock g_ctx_lock;
 static std::map<u64, Ctx*> g_ctxs;
 static Ctx* find_ctx(u64 p) {
     thread_local u64 last;
@@ -763,7 +786,7 @@ static Ctx* ctx(u64 p) {  // con un Use vivo
     return c;
 }
 ID3D11InputLayout* layout_for(Twin* l, Twin* v) {
-    static std::shared_mutex lock;
+    static SharedLock lock;
     static std::map<std::pair<u64, const void*>, ID3D11InputLayout*> cache;
     if (!l || !v || !v->code || l->kind != Kind::Layout) return nullptr;
     auto key = std::make_pair(l->serial, static_cast<const void*>(v->code));

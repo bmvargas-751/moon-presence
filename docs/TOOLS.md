@@ -96,7 +96,8 @@ host/run.sh --hitches …             # en cada fotograma de más de 60 ms, una 
                                     # dentro de los ganchos del host (los que más) y una captura out/slow-T.bmp con su brillo medio; cada 10 s, el host
                                     # por fotograma; y una miniatura por segundo en out/timeline
 host/run.sh --census …              # cada 60 s, la memoria del host por tamaños (montones, zonas y primer puntero de cada bloque) a out/census-N.tsv
-host/run.sh --profile …             # cada 10 ms, dónde está cada hilo del juego que no espera, a out/profile.tsv (cada 30 s y al cerrar)
+host/run.sh --profile …             # cada 10 ms, dónde está cada hilo del juego que no espera, a out/profile.tsv (cada 30 s y al cerrar),
+                                    # con su pila deshecha: las cuatro primeras funciones del host y la primera del juego
 python3 -I tools/host/selftest.py   # prueba
 ```
 
@@ -125,7 +126,7 @@ SKIP=1 STOP=contract host/test/newgame.sh   # salta la introducción con options
 host/test/deaths.sh [N] [opciones]  # memoria: viaja a la clínica y deja que la bestia lo mate N veces (1 min cada una); tabla en out-test/deaths.csv
 IDLE=420 host/test/deaths.sh 10     # y después 7 min quieto en la lámpara, una línea por minuto: la memoria ya asentada
 python3 -I host/test/profile.py [--threads GXWorker,main]  # tras --profile: muestras por función del juego (con la lista de Ghidra) y
-                                    # por módulo. Fuera del juego, la función que llama es aproximada: el primer valor de la pila que parece código
+                                    # por módulo; --host, por función del host (con sus nombres); --in ntdll.dll, solo las de ese módulo
 python3 -I host/test/timeline.py [--around]  # tras una prueba con --hitches: hojas de 120 s con una miniatura por segundo, tirones
                                     # y cargas marcados (out-test/timeline-N.png); --around, una fila por tirón (tirones.png)
 python3 -I host/test/walk.py -200.6,210   # lleva al personaje a ese punto (x,z) y dice dónde está; sin puntos, solo lo dice. --live deja la cámara en out-test/camera.txt

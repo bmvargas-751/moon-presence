@@ -1011,3 +1011,45 @@ Lo de los candados va al #36. Las muestras de `main` son en su mayoría el limit
 | `trip.sh --profile` | `todo bien`; `30,0` por segundo, el 99 % por debajo de `39,2` ms |
 
 Perfil: `~/bb-work/respaldo/profile26-1208`.
+
+### 2026-12-08 — Los candados de los hilos que dibujan (#36)
+
+El perfil ahora deshace la pila con la información de desenrollado de Windows (`RtlVirtualUnwind`): cada muestra de `ntdll`, D3D11 o el controlador se apunta a la función del host que la pidió (`profile.py --host --in ntdll.dll`). El `29` % de `ntdll` del #26 era el candado de los gemelos: `twin()` y su búsqueda se llevaban el `79` % de esas muestras. El `std::shared_mutex` de libc++ es un mutex con dos variables de condición: cada lectura lo toma en exclusiva un momento.
+
+| Cambio | Por qué |
+|---|---|
+| Los cinco `std::shared_mutex` del host, a `SharedLock` (sobre `SRWLOCK`) | Leer ya no estorba a los demás lectores |
+| `put()` crea el gemelo y suelta la lista vieja de D3D11 fuera del candado exclusivo | Cada `FinishCommandList` pasa por ahí |
+| `texture_at()` busca solo entre las texturas del motor, con el candado compartido | Recorría en exclusiva los `92.000` gemelos, no las `1.800` texturas: `63` ms en el menú del título |
+| El vídeo elige sus pistas sin el candado del reproductor | Media Foundation tarda `69`–`83` ms en crear los decodificadores; el juego esperaba ese candado en `movie_draw` (`50`–`60` ms) |
+
+Hilos que dibujan, en `trip.sh --profile` (`106` s):
+
+| Estado | Muestras ocupadas | En `ntdll` |
+|---|---|---|
+| Antes | `2.435` | `32,6` % |
+| Con `SharedLock` | `1.985` | `18,7` % |
+| Con los tres cambios de `cg2.cpp` | `1.727` | `16,6` % |
+
+Host por fotograma en la clínica, jugando: `1,7`–`1,8` ms de `main` y `8,9`–`9,7` de los demás antes; `1,3`–`1,4` y `7,2`–`7,6` después.
+
+Tres `newgame.sh --hitches` seguidas con todo: ningún fotograma de más de `60` ms jugando ni en menús. Antes de los dos últimos cambios, también tres: el menú del título (`63` ms, una vez) y el arranque del vídeo (`63`–`75` ms, en las tres). Los fotogramas sueltos del #34 (el cuadro del nombre, la transfusión y la puerta de la clínica) no salen en ninguna de las seis. El 99 % de los fotogramas, por debajo de `36,4`–`36,7` ms.
+
+Quedan de más de `60` ms los fundidos (#38) y las fichas de carga:
+
+| Segundo | Qué hay | ms |
+|---|---|---|
+| `18` | El logo apagándose; `main`, `11`–`13` ms en `CreateTexture2D` | `60`–`65` |
+| `46` | El menú de opciones apagándose: el juego abre el vídeo. Abrir el archivo (`MFCreateSourceReaderFromURL`) cuesta `18,3` ms en `sceAvPlayerAddSource`; arrancar Media Foundation, `0,6` | `63`–`65` |
+| `87` | El fundido de entrada del creador: `33` ms en `ExecuteCommandLists` | `123`–`141` |
+| `135`, `210`, `301` | Negro y «YOU DIED» apagándose | `62`–`104` |
+
+DS3 PC (`ef5e07c5…498c`): `CGDeviceContext::UpdateSubresource` (`0x141920300`) llama a D3D11 con el recurso que guarda en el propio objeto, sin buscarlo ni tomar candados. En BB (`941f887a…5ae7`) es `0x802168a20`; el host tiene que buscar su gemelo en cada llamada.
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien` |
+| `trip.sh` | `todo bien`; `30,0` por segundo |
+| `newgame.sh --hitches` ×3 | `todo bien` las tres |
+
+Registros y hojas: `~/bb-work/respaldo/hitches36-1208`.

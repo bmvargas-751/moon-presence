@@ -2,11 +2,14 @@
 """El perfil de --profile (out/profile.tsv) por función del juego: lo que hace el juego y lo que pide al host, a D3D11 o al
 controlador. Las funciones del eboot salen de la lista de inicios de Ghidra (~/bb-work/bb/SPRJ.flat.elf.starts.txt).
 
-Uso: python3 -I host/test/profile.py [carpeta de salida] [--threads GXWorker,main] [--top 40]
+Uso: python3 -I host/test/profile.py [carpeta de salida] [--threads GXWorker,main] [--top 40] [--host] [--in ntdll.dll]
+  --host: por función del host (las dos primeras de la pila, con su nombre); --in: solo las muestras de ese módulo
 """
 import bisect
 import collections
+import glob
 import os
+import subprocess
 import sys
 
 BASE = 0x800000000  # el eboot de Ghidra empieza ahí; «eboot+0x…» es el desplazamiento
@@ -37,6 +40,8 @@ def main():
         i = bisect.bisect_right(starts, a) - 1
         return starts[i] if i >= 0 else a
 
+    if "--host" in sys.argv:
+        return by_host(out, wanted, top, option("--in", ""))
     by_fn = collections.Counter()
     split = collections.defaultdict(collections.Counter)  # por función: el juego, el host, D3D11, el controlador…
     by_thread = collections.Counter()
@@ -44,7 +49,7 @@ def main():
     with open(os.path.join(out, "profile.tsv"), encoding="utf-8") as f:
         next(f)
         for line in f:
-            thread, where, caller, n = line.rstrip("\n").split("\t")
+            thread, where, _, caller, n = line.rstrip("\n").split("\t")
             if wanted and not any(thread.startswith(w) for w in wanted):
                 continue
             n = int(n)
@@ -64,6 +69,53 @@ def main():
     for key, n in by_fn.most_common(top):
         parts = ", ".join(f"{m} {100 * k / n:.0f} %" for m, k in split[key].most_common(4))
         print(f"{key:>14}  {100 * n / total:5.1f}  {parts}")
+
+
+def symbols(addresses):  # «bbtest.exe+0x…» -> nombre: con la información de depuración (y las incrustadas) o, si no hay, la tabla de símbolos
+    tools = glob.glob(os.path.expanduser("~/tools/llvm-mingw-*/bin"))
+    tool = (lambda name: os.path.join(tools[0], name) if tools else name)
+    exe = os.path.expanduser("~/bb-work/host/bbtest.exe")
+    addresses = sorted(addresses)
+    text = subprocess.run([tool("llvm-symbolizer"), "--obj=" + exe, "--functions=short", "--inlining"] +
+                          [hex(0x140000000 + int(a.split("+")[1], 16)) for a in addresses], capture_output=True, text=True).stdout
+    table = []
+    for line in subprocess.run([tool("llvm-nm"), "--demangle", "-n", exe], capture_output=True, text=True).stdout.splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) == 3 and parts[1] in "tT":
+            table.append((int(parts[0], 16), parts[2]))
+    starts = [x for x, _ in table]
+    names = {}
+    for a, block in zip(addresses, text.strip().split("\n\n")):
+        chain = [x for x in block.split("\n")[0::2] if x != "??"]
+        if not chain:
+            i = bisect.bisect_right(starts, 0x140000000 + int(a.split("+")[1], 16)) - 1
+            chain = [table[i][1].split("(")[0]] if i >= 0 else [a]
+        names[a] = " < ".join(chain[:3])
+    return names
+
+
+def by_host(out, wanted, top, module):
+    rows = []
+    with open(os.path.join(out, "profile.tsv"), encoding="utf-8") as f:
+        next(f)
+        for line in f:
+            thread, where, host, caller, n = line.rstrip("\n").split("\t")
+            if wanted and not any(thread.startswith(w) for w in wanted):
+                continue
+            if module and not where.startswith(module):
+                continue
+            rows.append((host.split(" < ") if host != "-" else [], caller, int(n)))
+    total = sum(n for *_, n in rows)
+    if not total:
+        sys.exit("sin muestras")
+    names = symbols({h for hs, _, _ in rows for h in hs if h.startswith("bbtest.exe+")})
+    count = collections.Counter()
+    for hs, _, n in rows:  # las dos primeras que no son de la biblioteca de C++ (std::mutex…)
+        own = [names.get(h, h) for h in hs if not names.get(h, h).startswith("std::")][:2]
+        count[" | ".join(own) or "(sin host)"] += n
+    print(f"{total} muestras" + (f" en {module}" if module else ""))
+    for key, n in count.most_common(top):
+        print(f"{100 * n / total:5.1f}  {key[:220]}")
 
 
 main()
