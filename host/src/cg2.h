@@ -70,7 +70,9 @@ struct Cg2Counts { u32 kinds[9], made[9]; u64 gpu, gpu_shared; };  // gemelos vi
 void cg2_counts(Cg2Counts& c);
 void cg2_dump_twins();  // --twins: los gemelos vivos a out/twins.tsv
 void telemetry_frame();
+extern std::atomic<u64> g_all_draws;  // dibujos mandados desde el arranque
 void telemetry_present_begin();  // al entrar en el Present, para --hitches
+u64 telemetry_last_frame();      // cuándo acabó el Present anterior (µs del proceso)
 // El cuadro de texto del teclado en pantalla, encima de la imagen (ime.cpp).
 void ime_draw(ID3D11Texture2D* back);
 
@@ -78,5 +80,33 @@ typedef GUEST u64 (*Fn)(u64, u64, u64, u64, u64, u64, u64, u64, u64, u64);
 #define ARGS u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9
 #define PASS a0, a1, a2, a3, a4, a5, a6, a7, a8, a9
 #define UNUSED (void)a0, (void)a1, (void)a2, (void)a3, (void)a4, (void)a5, (void)a6, (void)a7, (void)a8, (void)a9
-#define HOOK(name) static Fn o_##name; static GUEST u64 h_##name(ARGS)
+// --hitches: lo que pasa dentro de los ganchos (crear recursos, destejer, mandar dibujos…), en ciclos del procesador,
+// del hilo «main» del juego y de los demás. Solo cuenta el gancho más externo.
+extern std::atomic<u64> g_host_ticks[2];
+struct HookStat {  // uno por gancho, en una lista
+    const char* name;
+    std::atomic<u64> ticks[2];  // «main», los demás
+    HookStat* next;
+    explicit HookStat(const char* n);
+};
+extern std::atomic<HookStat*> g_hook_stats;
+struct HostTime {
+    HookStat& stat;
+    u64 t0 = 0;
+    explicit HostTime(HookStat& s);
+    ~HostTime();
+};
+struct SectionTime {  // un trozo dentro de un gancho, con su nombre (empieza por «·»); se suma aparte
+    HookStat& stat;
+    u64 t0 = 0;
+    explicit SectionTime(HookStat& s);
+    ~SectionTime();
+};
+#define SECTION(var, text) static HookStat var##_stat{text}; SectionTime var(var##_stat)
+#define HOOK(name) \
+    static Fn o_##name; \
+    static u64 hk_##name(ARGS); \
+    static HookStat st_##name{#name}; \
+    static GUEST u64 h_##name(ARGS) { HostTime ht(st_##name); return hk_##name(PASS); } \
+    static u64 hk_##name(ARGS)
 #define PTR(T, x) reinterpret_cast<T*>(x)

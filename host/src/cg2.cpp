@@ -75,23 +75,31 @@ static void report_layer() {  // cada clase de aviso, las tres primeras veces
     }
     g_info->ClearStoredMessages();
 }
-static void release_retired() {                              // en cada Present
+// En cada Present, con un tope por vez: tras una carga el juego destruye miles de objetos a la vez y, 600 fotogramas
+// después, borrarlos todos de golpe se llevaba 40 ms de un fotograma ya jugando (#34). Se borran fuera del candado.
+static void release_retired() {
     std::vector<IUnknown*> gone;
+    std::vector<Twin*> freed;
     {
         std::unique_lock lock(g_twins_lock);
-        u32 now = g_presents;
+        u32 now = g_presents, n = 0;
         for (; !g_doomed.empty() && now - g_doomed.front().first > 60; g_doomed.pop_front()) {
             Twin* t = g_doomed.front().second;  // si la dirección ya es de otro objeto, put() lo ha retirado (se borra a los 600)
             if (auto it = g_twins.find(t->guest); it != g_twins.end() && it->second == t) it->second = nullptr, g_live--, g_kinds[u32(t->kind)]--, g_retired.emplace_back(now, t);
         }
-        for (; !g_retired.empty() && now - g_retired.front().first > 8; g_retired.pop_front()) {
+        for (; !g_retired.empty() && now - g_retired.front().first > 8 && n++ < 1000; g_retired.pop_front()) {
             Twin* t = g_retired.front().second;
             if (t->obj) gone.push_back(t->obj);
             t->obj = nullptr, t->kind = Kind::None, g_dead.emplace_back(now, t);
         }
-        for (; !g_dead.empty() && now - g_dead.front().first > 600; g_dead.pop_front()) delete g_dead.front().second;
+        for (; !g_dead.empty() && now - g_dead.front().first > 600 && freed.size() < 1000; g_dead.pop_front()) freed.push_back(g_dead.front().second);
     }
-    for (IUnknown* o : gone) o->Release();
+    {
+        SECTION(time, "·soltar los retirados");
+        for (IUnknown* o : gone) o->Release();
+    }
+    SECTION(time, "·borrar los gemelos");
+    for (Twin* t : freed) delete t;
 }
 // El juego destruye sus objetos por la ranura 0 de la vtable: se engancha la de cada clase la primera vez que aparece.
 // En g_twins queda la dirección sin gemelo, para saber que se ha reutilizado.
@@ -170,6 +178,7 @@ Twin* put(u64 p, Kind kind, IUnknown* obj, bool visible) {
     return t;
 }
 static std::mutex g_once_lock;
+static HookStat g_original_stat{"·método original de CG2"};  // --hitches: lo que tarda el juego dentro de un gancho (escribe PM4, #26)
 static std::map<std::string, u32> g_once;
 static std::map<std::string, ID3D11Buffer*> g_ps_constants;  // --dump-at, con g_once_lock
 void complain(const char* fmt, ...) {
@@ -281,10 +290,23 @@ static D3D11_BUFFER_DESC buffer_desc(const u32* d) {
     if (b.BindFlags & 4) b.ByteWidth = (b.ByteWidth + 15) & ~15u, b.BindFlags = 4;
     return b;
 }
-ID3D11Buffer* buffer(Twin* t) {  // se crea al usarlo por primera vez: hay decenas de miles de constantes
+// Se crea al usarlo por primera vez: hay decenas de miles de constantes. Un candado por búfer (repartidos en 64): con
+// uno solo para todos, tras una carga los hilos que dibujan esperaban en fila a que otro creara el suyo, más de 100 ms
+// entre todos en un fotograma (#34). El dispositivo de D3D11 crea desde varios hilos a la vez.
+// Crear las mallas al crearlas el juego, como DS3 PC (CGDevice::CreateBuffer, 0x1419254f0), quita los tirones del primer
+// dibujo tras una carga, pero caen aún en la pantalla de carga y cuesta unos 700 MB de la gráfica y otros tantos del
+// proceso: mallas que el juego carga y no llega a dibujar (medido en #34).
+static std::mutex g_buffer_locks[64];
+ID3D11Buffer* buffer(Twin* t) {
     if (!t || t->kind != Kind::Buffer) return nullptr;
     if (t->obj) return static_cast<ID3D11Buffer*>(t->obj);
-    std::lock_guard lock(g_once_lock);
+    static HookStat constants{"·búfer al usarlo: constantes"}, others{"·búfer al usarlo: otros"};
+    SectionTime fresh(t->buf.BindFlags & D3D11_BIND_CONSTANT_BUFFER ? constants : others);
+    std::unique_lock lock(g_buffer_locks[(u64(t) >> 4) * 0x9E3779B97F4A7C15ull >> 58], std::defer_lock);
+    {
+        SECTION(wait, "·búfer al usarlo: espera");
+        lock.lock();
+    }
     if (t->obj) return static_cast<ID3D11Buffer*>(t->obj);
     D3D11_SUBRESOURCE_DATA init{t->initial.data(), 0, 0};
     ID3D11Buffer* b = nullptr;
@@ -340,7 +362,7 @@ static void zero_new() {
     g_zero_views.clear(), g_zero_textures.clear();
 }
 HOOK(Dev_CreateTexture2D) {
-    u64 r = o_Dev_CreateTexture2D(PASS);
+    u64 r = (SectionTime(g_original_stat), o_Dev_CreateTexture2D(PASS));
     if (r) return r;
     u64 guest = *PTR(u64, a1);
     D3D11_TEXTURE2D_DESC d = *PTR(D3D11_TEXTURE2D_DESC, a2);
@@ -354,6 +376,7 @@ HOOK(Dev_CreateTexture2D) {
     const u8* extra = PTR(const u8, a6);
     if (data && extra && extra[1]) {
         u32 mode = *PTR(u32, guest + 0x40), total = *PTR(u32, guest + 0x2C);
+        SECTION(time, "·destejer");
         if (!detile(d, mode, total, static_cast<const u8*>(data->pSysMem), linear, subs))
             complain("textura en mosaico: modo %u, formato %u, %ux%u, %u mips, %u capas, %u bytes", mode, d.Format, d.Width, d.Height, mips, d.ArraySize, total), subs.clear();
     } else if (data) {
@@ -375,7 +398,11 @@ HOOK(Dev_CreateTexture2D) {
         }
     }
     ID3D11Texture2D* tex = nullptr;
-    HRESULT hr = g_dev->CreateTexture2D(&d, subs.empty() ? nullptr : subs.data(), &tex);
+    HRESULT hr;
+    {
+        SECTION(time, "·CreateTexture2D de D3D11");
+        hr = g_dev->CreateTexture2D(&d, subs.empty() ? nullptr : subs.data(), &tex);
+    }
     if (FAILED(hr)) complain("CreateTexture2D %ux%u formato %u bind %x: %08lx", d.Width, d.Height, d.Format, d.BindFlags, hr);
     if (tex && subs.empty() && !(d.BindFlags & D3D11_BIND_DEPTH_STENCIL) && d.SampleDesc.Count == 1) zero_later(tex, d);
     put(guest, Kind::Texture, tex)->tex = d;
@@ -746,6 +773,7 @@ ID3D11InputLayout* layout_for(Twin* l, Twin* v) {
         if (it != cache.end()) return it->second;
     }
     ID3D11InputLayout* o = nullptr;
+    SECTION(fresh, "·formato nuevo");
     HRESULT hr = g_dev->CreateInputLayout(l->elems.data(), UINT(l->elems.size()), v->code->data(), v->code->size(), &o);
     if (FAILED(hr)) {
         std::string s;
@@ -786,6 +814,7 @@ static void update(Ctx* c, Twin* t, u32 sub, const D3D11_BOX* box, const void* s
     ID3D11Resource* res = t->kind == Kind::Buffer ? static_cast<ID3D11Resource*>(buffer(t)) : static_cast<ID3D11Resource*>(t->obj);
     if (!res) return;
     if (t->kind == Kind::Buffer && t->buf.BindFlags & 4 && box && (box->left || box->right < t->buf.ByteWidth - 15)) return complain("constantes: escritura parcial %u..%u de %u", box->left, box->right, t->buf.ByteWidth);
+    SECTION(time, "·UpdateSubresource de D3D11");
     c->d3d->UpdateSubresource(res, sub, t->kind == Kind::Buffer && t->buf.BindFlags & 4 ? nullptr : box, src, row, slice);
     if (g_opt.live && t->kind == Kind::Buffer && t->buf.BindFlags & 4 && t->buf.ByteWidth == 864) read_camera(static_cast<const float*>(src));
 }
@@ -863,6 +892,7 @@ static bool begin(Ctx* c, bool compute) {  // ¿hay que ponerlo todo?
     return all;
 }
 static bool ready(Ctx* c, u64 st) {  // antes de dibujar
+    SECTION(time, "·preparar el dibujo");
     const GuestState& w = *PTR(const GuestState, st);
     GuestState& n = c->now;
     bool all = begin(c, false), targets = all || memcmp(n.rtvs, w.rtvs, sizeof n.rtvs + 8);
@@ -916,6 +946,7 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
     if (all || memcmp(n.scissors, w.scissors, sizeof n.scissors)) c->d3d->RSSetScissorRects(16, w.scissors), memcpy(n.scissors, w.scissors, sizeof n.scissors);
     if (all || n.blend != w.blend || memcmp(n.factor, w.factor, 16)) c->d3d->OMSetBlendState(blend_state(w.blend), w.factor, ~0u), n.blend = w.blend, memcpy(n.factor, w.factor, 16);
     if (all || n.depth != w.depth || n.ref != w.ref) c->d3d->OMSetDepthStencilState(depth_state(w.depth), w.ref), n.depth = w.depth, n.ref = w.ref;
+    if (ok) g_all_draws.fetch_add(1, std::memory_order_relaxed);
     return ok ? (c->draws++, c->sent++, true) : (c->skipped++, c->lost++, false);
 }
 template <class T> static T* view(u64 p) { return object<T>(p, Kind::View); }
@@ -992,8 +1023,9 @@ static DWORD WINAPI mark_thread(void*) {  // sigue a la GPU sin pararla; al caer
     }
 }
 #define TRACE_DRAW(name) if (g_tracing) trace_draw(a0, a1, name, u32(a2), u32(a3), u32(a4))
-#define CALL(name) u64 r = o_##name(PASS); Use use(a0); Ctx* c = ctx(a0); (void)c
+#define CALL(name) u64 r = (SectionTime(g_original_stat), o_##name(PASS)); Use use(a0); Ctx* c = ctx(a0); (void)c
 
+std::atomic<u64> g_all_draws;  // dibujos mandados desde el arranque (la telemetría los cuenta por fotograma)
 static bool go(Ctx* c, u32 count, u32 instances, bool indexed) {  // último paso antes de mandar un dibujo
     if (g_opt.check) check_draw(c->d3d, count, instances, indexed);
     return !g_opt.no_draw;
@@ -1454,7 +1486,24 @@ static void save_shot(ID3D11Texture2D* src, const char* name) {  // depuración:
 struct Shot { ID3D11Texture2D* st; std::string name, camera; };
 static std::deque<Shot> g_unread;              // copiadas y sin leer, en orden; con g_imm_lock
 static std::vector<ID3D11Texture2D*> g_spare;  // texturas de lectura para reutilizar; con g_imm_lock
-struct OutFile { std::wstring path; std::vector<u8> data; };
+struct OutFile { std::wstring path; std::vector<u8> data; u32 shrink = 1; };
+static std::vector<u8> shrunk(const std::vector<u8>& bmp, u32 k) {  // un BMP de 32 bits de arriba abajo, k veces más pequeño (media de k×k)
+    const auto* i = reinterpret_cast<const BITMAPINFOHEADER*>(bmp.data() + 14);
+    u32 w = u32(i->biWidth) / k, h = u32(-i->biHeight) / k, src_w = u32(i->biWidth);
+    std::vector<u8> out(54 + size_t(w) * h * 4);
+    BITMAPFILEHEADER f{0x4D42, DWORD(out.size()), 0, 0, 54};
+    BITMAPINFOHEADER o{40, LONG(w), -LONG(h), 1, 32, 0, 0, 0, 0, 0, 0};
+    memcpy(out.data(), &f, 14), memcpy(out.data() + 14, &o, 40);
+    for (u32 y = 0; y < h; y++)
+        for (u32 x = 0; x < w; x++)
+            for (u32 c = 0; c < 4; c++) {
+                u32 sum = 0;
+                for (u32 dy = 0; dy < k; dy++)
+                    for (u32 dx = 0; dx < k; dx++) sum += bmp[54 + (size_t(y * k + dy) * src_w + x * k + dx) * 4 + c];
+                out[54 + (size_t(y) * w + x) * 4 + c] = u8(sum / (k * k));
+            }
+    return out;
+}
 static std::mutex g_files_lock;
 static std::condition_variable g_files_cv;
 static std::deque<OutFile> g_files;  // por escribir, en orden; con g_files_lock
@@ -1467,6 +1516,7 @@ static DWORD WINAPI file_writer(void*) {
             f = std::move(g_files.front());
             g_files.pop_front();
         }
+        if (f.shrink > 1) f.data = shrunk(f.data, f.shrink);
         std::wstring tmp = f.path + L".tmp";
         FILE* o = _wfopen(tmp.c_str(), L"wb");
         if (!o) continue;
@@ -1474,11 +1524,11 @@ static DWORD WINAPI file_writer(void*) {
         if (fclose(o) == 0 && ok) MoveFileExW(tmp.c_str(), f.path.c_str(), MOVEFILE_REPLACE_EXISTING);
     }
 }
-static void write_later(std::wstring path, std::vector<u8> data) {
+static void write_later(std::wstring path, std::vector<u8> data, u32 shrink = 1) {
     static bool started = (CloseHandle(CreateThread(nullptr, 0, file_writer, nullptr, 0, nullptr)), true);
     (void)started;
     std::lock_guard lock(g_files_lock);
-    g_files.push_back({std::move(path), std::move(data)});
+    g_files.push_back({std::move(path), std::move(data), shrink});
     g_files_cv.notify_one();
 }
 static void shot_later(ID3D11Texture2D* src, std::string name, bool camera) {  // con g_imm_lock
@@ -1506,8 +1556,14 @@ static void read_shots() {  // con g_imm_lock, en cada Present: las copias que l
             k.st->GetDesc(&d);
             std::vector<u8> bmp = bitmap(m, d.Width, d.Height);
             g_imm->Unmap(k.st, 0);
+            if (k.name.starts_with("slow")) {  // --hitches: negro o casi, pantalla de carga o fundido
+                u64 sum = 0, n = 0;
+                for (size_t i = 54; i + 3 < bmp.size(); i += 4 * 61) sum += bmp[i] + bmp[i + 1] + bmp[i + 2], n += 3;
+                logf("tirón %s: brillo medio %llu de 255", k.name.c_str() + 5, n ? sum / n : 0);
+            }
             if (!k.camera.empty()) write_later(out_path("camera.txt"), std::vector<u8>(k.camera.begin(), k.camera.end()));  // antes que la imagen
-            write_later(out_path(k.name + ".bmp"), std::move(bmp));
+            if (k.name.starts_with("timeline")) write_later(out_path(k.name + ".bmp"), std::move(bmp), 8);  // --hitches: la tira, a 240x135
+            else write_later(out_path(k.name + ".bmp"), std::move(bmp));
         } else {
             complain("captura: Map %08lx", hr);
         }
@@ -1652,6 +1708,18 @@ HOOK(Swap_Present) {
     read_shots();
     if (back && g_live_shot.exchange(false)) shot_later(back, "live", true);
     if (back && n % 300 == 0 && !g_opt.play) shot_later(back, "shot" + std::to_string(n / 300), false);
+    static u64 g_next_strip;
+    if (back && g_opt.hitches && process_time_us() >= g_next_strip) {  // una por segundo, en out/timeline: host/test/timeline.py
+        static bool made = CreateDirectoryW(out_path("timeline").c_str(), nullptr) || true;
+        (void)made;
+        g_next_strip = process_time_us() / 1000000 * 1000000 + 1000000;
+        shot_later(back, "timeline\\" + std::to_string(g_next_strip / 1000000 - 1), false);
+    }
+    if (back && g_opt.hitches && process_time_us() - telemetry_last_frame() > 60000) {
+        char name[32];
+        snprintf(name, sizeof name, "slow-%.1f", double(process_time_us()) / 1e6);
+        shot_later(back, name, false);
+    }
     if (back) back->Release();
     HRESULT hr = g_swap->Present(0, 0);
     telemetry_frame();

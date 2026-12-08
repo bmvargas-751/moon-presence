@@ -92,7 +92,9 @@ host/run.sh --check --warp --no-draw …   # valida cada dibujo como la capa de 
 host/run.sh --keep-destroyed …      # no suelta lo que el juego destruye ni lo que suelta YEBIS (prueba)
 host/run.sh --monitor 2 …           # la ventana, en el segundo monitor (1 es el principal; los demás, de izquierda a derecha). Las pruebas en vivo abren en el 2
 host/run.sh --twins …               # al cerrar, los gemelos vivos a out/twins.tsv: cuándo nació cada uno, tipo, clase del juego (vtable) y descripción
-host/run.sh --hitches …             # en cada fotograma de más de 60 ms, una línea «tirón:» en el registro con dónde estaba el hilo que presenta
+host/run.sh --hitches …             # en cada fotograma de más de 60 ms, una línea «tirón:» en el registro: dónde estaban los hilos, dibujos, tiempo
+                                    # dentro de los ganchos del host (los que más) y una captura out/slow-T.bmp con su brillo medio; cada 10 s, el host
+                                    # por fotograma; y una miniatura por segundo en out/timeline
 host/run.sh --census …              # cada 60 s, la memoria del host por tamaños (montones, zonas y primer puntero de cada bloque) a out/census-N.tsv
 python3 -I tools/host/selftest.py   # prueba
 ```
@@ -121,6 +123,8 @@ host/test/newgame.sh                # prueba larga: partida nueva, del título a
 SKIP=1 STOP=contract host/test/newgame.sh   # salta la introducción con options y para en el creador (1 min)
 host/test/deaths.sh [N] [opciones]  # memoria: viaja a la clínica y deja que la bestia lo mate N veces (1 min cada una); tabla en out-test/deaths.csv
 IDLE=420 host/test/deaths.sh 10     # y después 7 min quieto en la lámpara, una línea por minuto: la memoria ya asentada
+python3 -I host/test/timeline.py [--around]  # tras una prueba con --hitches: hojas de 120 s con una miniatura por segundo, tirones
+                                    # y cargas marcados (out-test/timeline-N.png); --around, una fila por tirón (tirones.png)
 python3 -I host/test/walk.py -200.6,210   # lleva al personaje a ese punto (x,z) y dice dónde está; sin puntos, solo lo dice. --live deja la cámara en out-test/camera.txt
 host/test/live.sh dream 1200        # abre en vivo la partida del Sueño; «new», sin datos de guardado
 COLS=4 host/test/step.sh "w - 800" "- cross 150" "- - 300 90 0"   # mueve, pulsa, gira; capturas en out-test/live.png
@@ -139,7 +143,7 @@ host/test/install.sh                # pasa lo probado a lo que se juega, con cop
 | `audio.cpp` | AJM (ATRAC9 con `host/third_party/atrac9`, MIT) y AudioOut (WASAPI en estéreo). `--mute`: sin altavoces; `--wav`: guarda la mezcla en `out/audio.wav` |
 | `pad.cpp` | Mando de Xbox o compatible (XInput), con vibración; solo con la ventana en primer plano |
 | `ime.cpp` | Teclado en pantalla: el cuadro para escribir el nombre, dibujado con Direct2D sobre la imagen |
-| `telemetry.cpp` | Cada segundo, una línea en `out/telemetry.csv`: fotogramas (y cuántos pasan de 40 ms), memoria (también la mapeada por el juego y la de los montones de Windows), memoria de la gráfica, recursos vivos por tipo y shaders creados. El resumen va a `out/telemetry.txt` cada 10 s y al cerrar: tiempos de fotograma, el 1 % peor y la pendiente de la memoria. También jugando; cada sesión pisa la anterior |
+| `telemetry.cpp` | Cada segundo, una línea en `out/telemetry.csv`: fotogramas (y cuántos pasan de 40 ms), memoria (también la mapeada por el juego y, con `--census`, la de los montones de Windows), memoria de la gráfica, recursos vivos por tipo y shaders creados. El resumen va a `out/telemetry.txt` cada 10 s y al cerrar: tiempos de fotograma, el 1 % peor y la pendiente de la memoria. También jugando; cada sesión pisa la anterior |
 | `check.cpp` | `--check`: compara lo enlazado con lo que declaran los shaders (tipos, enlaces entre etapas, vistas, vértices, destinos) |
 | `detile.cpp`, `hook.cpp` | Texturas de PS4 a lineales; ganchos sobre funciones del eboot |
 | `video.cpp` | Salida de vídeo: refresco de 59,94 Hz y cambios de búfer, sin ventana |

@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
+#include <vector>
 #include <string_view>
 
 using u8 = uint8_t;
@@ -123,7 +125,8 @@ int thread_id(const Thread* t);
 int* thread_errno();
 void run_main_thread();
 void dump_threads();
-std::string where_is(DWORD win_id);  // dónde está ahora un hilo: su instrucción y las vueltas al juego de su pila
+std::string where_is(DWORD win_id, bool* waiting = nullptr);  // dónde está ahora un hilo: su instrucción y las vueltas al juego de su pila; y si espera
+std::vector<std::pair<DWORD, std::string>> game_threads();     // los hilos del juego vivos: identificador de Windows y nombre
 void notify_sequence(Thread* t, u32 import);  // traza por hilo (--trace seq)
 void write_sequences();
 

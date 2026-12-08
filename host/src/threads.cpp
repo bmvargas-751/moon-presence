@@ -212,22 +212,45 @@ void dump_threads() {
     }
 }
 
-std::string where_is(DWORD win_id) {
+std::vector<std::pair<DWORD, std::string>> game_threads() {
+    AcquireSRWLockShared(&g_threads_lock);
+    std::vector<std::pair<DWORD, std::string>> out;
+    for (Thread* t : g_threads)
+        if (t->handle && !t->done) out.emplace_back(t->win_id, t->name);
+    ReleaseSRWLockShared(&g_threads_lock);
+    return out;
+}
+static bool in_wait(u64 rip) {  // en una llamada de Windows que solo espera
+    static const std::vector<u64> stubs = [] {
+        std::vector<u64> v;
+        for (const char* n : {"NtWaitForAlertByThreadId", "NtWaitForSingleObject", "NtWaitForMultipleObjects", "NtDelayExecution", "NtRemoveIoCompletion",
+                              "NtRemoveIoCompletionEx", "NtWaitForWorkViaWorkerFactory", "NtSignalAndWaitForSingleObject"})
+            if (auto p = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), n)) v.push_back(u64(p));
+        for (const char* n : {"NtUserMsgWaitForMultipleObjectsEx", "NtUserGetMessage", "NtUserWaitMessage"})
+            if (auto p = GetProcAddress(GetModuleHandleW(L"win32u.dll"), n)) v.push_back(u64(p));
+        return v;
+    }();
+    for (u64 s : stubs)
+        if (rip - s < 0x20) return true;
+    return false;
+}
+std::string where_is(DWORD win_id, bool* waiting) {
     HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, win_id);
     if (!h) return "?";
     std::string line = "?";
     if (SuspendThread(h) != DWORD(-1)) {
         alignas(16) CONTEXT c = {};
         c.ContextFlags = CONTEXT_CONTROL;
-        u64 stack[512];
+        static thread_local u64 stack[8192];  // 64 KB: entre el juego y Windows quedan los marcos del host
         SIZE_T got = 0;
         bool ok = GetThreadContext(h, &c);
         for (size_t n = sizeof stack; ok && n >= 64 && !got; n /= 2) ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(c.Rsp), stack, n, &got);
         ResumeThread(h);
         if (ok) {
+            if (waiting) *waiting = in_wait(c.Rip);
             line = describe(c.Rip);
-            for (u64 i = 0, shown = 0; i < got / 8 && shown < 5; i++)
-                if (module_at(stack[i])) line += " < " + describe(stack[i]), shown++;
+            for (u64 i = 0, shown = 0; i < got / 8 && shown < 8; i++)  // solo lo que cae en el código de un módulo del juego
+                if (Module* m = module_at(stack[i]); m && stack[i] - u64(m->base) >= 0x4000 && stack[i] - u64(m->base) - m->segs[0].vaddr < m->segs[0].memsz) line += " < " + describe(stack[i]), shown++;
         }
     }
     CloseHandle(h);
