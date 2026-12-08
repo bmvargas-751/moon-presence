@@ -1668,22 +1668,39 @@ static LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_SETCURSOR && g_opt.play) return SetCursor(nullptr), TRUE;
     return DefWindowProcW(w, msg, wp, lp);
 }
+static RECT monitor_area(int n, bool work) {  // --monitor: 1, el principal; 2…, los demás de izquierda a derecha. Si no existe, el principal
+    struct Screen { RECT full, work; bool primary; };
+    std::vector<Screen> all;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR h, HDC, LPRECT, LPARAM p) -> BOOL {
+        MONITORINFO mi{sizeof mi, {}, {}, 0};
+        if (GetMonitorInfoW(h, &mi)) reinterpret_cast<std::vector<Screen>*>(p)->push_back({mi.rcMonitor, mi.rcWork, (mi.dwFlags & MONITORINFOF_PRIMARY) != 0});
+        return TRUE;
+    }, LPARAM(&all));
+    if (all.empty()) return {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    std::stable_sort(all.begin(), all.end(), [](const Screen& a, const Screen& b) { return a.primary != b.primary ? a.primary : a.full.left < b.full.left; });
+    const Screen& s = n >= 1 && size_t(n) <= all.size() ? all[size_t(n) - 1] : all[0];
+    return work ? s.work : s.full;
+}
 static DWORD WINAPI window_thread(void* done) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASSW wc{};
     wc.lpfnWndProc = window_proc, wc.hInstance = GetModuleHandleW(nullptr), wc.lpszClassName = L"bbnative", wc.hCursor = g_opt.play ? nullptr : LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     RegisterClassW(&wc);
-    if (g_opt.play) {  // sin bordes, 16:9 centrado en la pantalla principal
-        int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN), w = std::min(sw, sh * 16 / 9), h = std::min(sh, sw * 9 / 16);
-        g_window = CreateWindowW(L"bbnative", L"Bloodborne", WS_POPUP, (sw - w) / 2, (sh - h) / 2, w, h, nullptr, nullptr, wc.hInstance, nullptr);
+    if (g_opt.play) {  // sin bordes, 16:9 centrado en la pantalla (--monitor)
+        RECT m = monitor_area(g_opt.monitor, false);
+        int sw = m.right - m.left, sh = m.bottom - m.top, w = std::min(sw, sh * 16 / 9), h = std::min(sh, sw * 9 / 16);
+        g_window = CreateWindowW(L"bbnative", L"Bloodborne", WS_POPUP, m.left + (sw - w) / 2, m.top + (sh - h) / 2, w, h, nullptr, nullptr, wc.hInstance, nullptr);
         ShowWindow(g_window, SW_SHOW), SetForegroundWindow(g_window), ShowCursor(FALSE);
         SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED);  // con mando, Windows cree que no hay nadie
     } else {
-        RECT rc{0, 0, 1280, 720};
+        RECT rc{0, 0, 1280, 720}, m = monitor_area(g_opt.monitor, true);  // centrada en el área de trabajo de esa pantalla
         AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-        g_window = CreateWindowW(L"bbnative", L"Bloodborne", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top, nullptr, nullptr, wc.hInstance, nullptr);
+        int w = rc.right - rc.left, h = rc.bottom - rc.top;
+        g_window = CreateWindowW(L"bbnative", L"Bloodborne", WS_OVERLAPPEDWINDOW, m.left + std::max(0, int(m.right - m.left - w) / 2), m.top + std::max(0, int(m.bottom - m.top - h) / 2),
+                                 w, h, nullptr, nullptr, wc.hInstance, nullptr);
         ShowWindow(g_window, SW_SHOWNOACTIVATE);
     }
+    if (RECT r; GetWindowRect(g_window, &r)) logf("ventana: %ld,%ld a %ld,%ld (pantalla %d)", r.left, r.top, r.right, r.bottom, g_opt.monitor);
     SetEvent(done);
     for (MSG m; GetMessageW(&m, nullptr, 0, 0) > 0;) TranslateMessage(&m), DispatchMessageW(&m);
     return 0;

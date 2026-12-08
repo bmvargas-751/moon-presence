@@ -75,6 +75,7 @@ struct Options {
     bool wav = false;       // guarda lo que suena en out\audio.wav
     bool selftest = false;  // prueba libkernel y termina
     int seconds = 0;        // termina con un volcado de hilos tras N segundos
+    int monitor = 1;        // dónde se abre la ventana: 1, el principal; 2…, los demás de izquierda a derecha
 };
 extern Options g_opt;
 extern std::atomic<bool> g_live_dump, g_live_shot;  // system.cpp: pide guardar la pantalla

@@ -130,6 +130,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (a == L"--dump-at" && i + 1 < argc) g_opt.dump_at = _wtof(argv[++i]);
         else if (a == L"--live") g_opt.live = true;
         else if (a == L"--play") g_opt.play = true;
+        else if (a == L"--monitor") g_opt.monitor = _wtoi(v.c_str()), i++;
         else if (a == L"--mute") g_opt.mute = true;
         else if (a == L"--keep-destroyed") g_opt.keep_destroyed = true;
         else if (a == L"--wav") g_opt.wav = true;

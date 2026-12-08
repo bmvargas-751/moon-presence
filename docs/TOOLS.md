@@ -90,6 +90,7 @@ host/run.sh --gpu-marks …           # si la GPU se cae, dice por qué dibujo i
 host/run.sh --counts …              # valor de cada contador de partículas en cada paso, a out/counts.txt
 host/run.sh --check --warp --no-draw …   # valida cada dibujo como la capa de depuración, por software y a 30 fps. Con --live, «host/pad.sh - look 9000» dibuja solo para esa captura
 host/run.sh --keep-destroyed …      # no suelta lo que el juego destruye ni lo que suelta YEBIS (prueba)
+host/run.sh --monitor 2 …           # la ventana, en el segundo monitor (1 es el principal; los demás, de izquierda a derecha). Las pruebas en vivo abren en el 2
 host/run.sh --twins …               # al cerrar, los gemelos vivos a out/twins.tsv: cuándo nació cada uno, tipo, clase del juego (vtable) y descripción
 host/run.sh --hitches …             # en cada fotograma de más de 60 ms, una línea «tirón:» en el registro con dónde estaba el hilo que presenta
 host/run.sh --census …              # cada 60 s, la memoria del host por tamaños (montones, zonas y primer puntero de cada bloque) a out/census-N.tsv
