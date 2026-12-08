@@ -136,7 +136,7 @@ host/test/install.sh                # pasa lo probado a lo que se juega, con cop
 | `detile.cpp`, `hook.cpp` | Texturas de PS4 a lineales; ganchos sobre funciones del eboot |
 | `video.cpp` | Salida de vídeo: refresco de 59,94 Hz y cambios de búfer, sin ventana |
 | `movie.cpp` | Vídeos del juego: `libSceAvPlayer` sobre Media Foundation (H.264 a NV12, AAC 5.1 a estéreo). El fotograma se sube a las texturas del reproductor en `cg2.cpp` |
-| `gpu.cpp` | **Andamio**: da por terminado cada envío a la GPU sin dibujar. Lo quita la fase 5 |
+| `gnm.cpp` | `libSceGnmDriver` sin GPU de PS4: los envíos no hacen nada, el cambio de búfer va al momento y las marcas que lee la CPU se escriben al grabarse |
 | `savedata.cpp` | Partidas en `~/bb-work/host/user/savedata` |
 | `steps.cpp` | Visor: en qué paso (`Clase::STEP_X`) está cada proceso del motor |
 | `tests.cpp` | `--selftest` |

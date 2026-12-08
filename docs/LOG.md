@@ -715,3 +715,18 @@ Direcciones de BB 1.09 (`941f887a…5ae7`). Opción nueva, `--gpu-sources`: cuen
 | Avisos | `0`: `sceGnmAddEqEvent` no se llama | — |
 
 Los `560` `DMA_DATA` por fotograma de `0x26bc320` van a un registro (`0x3022c`) y ya se saltaban. El patio (#5), medido con una copia de la partida del usuario: `0` grupos con consulta, `0` predicaciones. Registros: `~/bb-work/respaldo/gpu-inventory-1208`.
+
+### 2026-12-08 — Sin `gpu.cpp` (#6)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`). Decidido con el usuario: en lugar de dejar de llamar a los métodos originales, se hacen en el host las tres cosas que el juego usaba de `gpu.cpp` (inventario de arriba). Dejar de generar PM4 pasa al #26.
+
+**Lo hecho.** `gnm.cpp` sustituye a `gpu.cpp`. Los envíos no hacen nada. El cambio de búfer se hace al momento, como en `sceVideoOutSubmitFlip`. Las marcas se escriben al grabarse, desde las 6 funciones de Gnm que las ponen en la lista: fin de tubería `0x10778f0` y `0x10779c0`, `RELEASE_MEM` `0x108b000` y `0x108b0f0`, fin de shaders `0x1078320` y cambio de búfer con marca `0x1078500`. Las colas de cómputo solo apuntan hasta dónde se ha leído. `GetData` contesta «visible» cuando D3D11 no puede, en lugar de leer la cuenta que escribía `gpu.cpp`.
+
+| Prueba | Con `gpu.cpp` | Sin `gpu.cpp` |
+|---|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien` | `todo bien` |
+| Memoria en uso, misma prueba, cada 10 s | `2.102` → `6.406` MB | `2.126` → `6.433` MB: la cola de liberación suelta igual |
+| `trip.sh` en la NVIDIA, clínica | `1.399` dibujos por fotograma | `1.400`; visibilidad `28,8` respuestas, `25,5` tapadas, `0` tardías |
+| `newgame.sh` | `361` s, hasta `1.659` dibujos | `361` s, hasta `1.651`; `0` caídas, `0` saltados, sin capturas negras; introducción hasta `40.727` ms |
+
+Los tramos por debajo de `29` fps de la partida nueva son los de siempre: al arrancar (`24,4`) y en la introducción (`28,9`). Registros y capturas: `~/bb-work/respaldo/no-gpu-1208`.

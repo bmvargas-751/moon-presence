@@ -94,7 +94,6 @@ static void health() {
     logf("salud: %llu s, %llu fotogramas (%.1f por segundo), en uso %llu MB, reservada %llu MB, %lu identificadores", now / 1000000,
          flips, (flips - last_flips) * 1e6 / double(now - last_time), u64(m.WorkingSetSize) >> 20, u64(m.PrivateUsage) >> 20, handles);
     cg2_report(double(flips - last_flips));
-    gpu_sources_report(double(flips - last_flips));
     logf("%s", audio_report().c_str());
     last_time = now;
     last_flips = flips;
@@ -105,7 +104,6 @@ static DWORD WINAPI watchdog(void*) {
         Sleep(std::min(left, 10) * 1000);
         health();
     }
-    gpu_report();
     dump_steps();
     logf("== %d s cumplidos: volcado de hilos", g_opt.seconds);
     dump_threads();
@@ -133,7 +131,6 @@ int wmain(int argc, wchar_t** argv) {
         else if (a == L"--keep-destroyed") g_opt.keep_destroyed = true;
         else if (a == L"--wav") g_opt.wav = true;
         else if (a == L"--gpu-marks") g_opt.gpu_marks = true;
-        else if (a == L"--gpu-sources") g_opt.gpu_sources = true;
         else if (a == L"--check") g_opt.check = true;
         else if (a == L"--warp") g_opt.warp = true;
         else if (a == L"--no-draw") g_opt.no_draw = true;

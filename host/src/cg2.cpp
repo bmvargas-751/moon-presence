@@ -1253,9 +1253,11 @@ HOOK(Ctx_ExecuteCommandList) { CALL(Ctx_ExecuteCommandList); flush_maps(c), exec
 // ---- Consultas de visibilidad (BB 1.09, 941f887a…). El motor dibuja la caja de cada grupo de objetos dentro de una
 // (0x802285e10) y, con 10 píxeles o menos, no dibuja el grupo (0x802287920). Como en DS3 PC (CGDeviceContext::GetData,
 // 0x141921a10), van a D3D11: GetData da 0 con la cuenta, o 10 si aún no está, y el motor pregunta otra vez al fotograma
-// siguiente sin cambiar lo que ya decidió. Las demás clases siguen con la cuenta de gpu.cpp, que dice «visible».
+// siguiente sin cambiar lo que ya decidió. Si D3D11 no puede contestar, la respuesta es «visible», como daba la cuenta
+// que escribía gpu.cpp. Las demás clases se quedan con lo que lean las originales.
 static constexpr u32 kOcclusion = 1;  // clase de consulta de CG2; no coincide con D3D11_QUERY a partir de la 5
-static constexpr u32 kPatience = 8;   // fotogramas: después, la de gpu.cpp
+static constexpr u32 kPatience = 8;   // fotogramas: después, «visible»
+static constexpr u64 kVisible = 1 << 20;  // píxeles
 static std::atomic<u32> g_answered, g_hidden, g_late;
 static Twin* occlusion(u64 p) {
     Twin* t = twin(p);
@@ -1287,7 +1289,12 @@ HOOK(Ctx_End) {
 HOOK(Ctx_GetData) {  // estado, consulta, salida, tamaño, vaciar
     u64 r = o_Ctx_GetData(PASS);
     Twin* t = occlusion(a2);
-    if (!t || !t->ended || t->doubt) return r;
+    if (!t) return r;
+    auto visible = [&] {
+        if (a3 && u32(a4) >= sizeof(u64)) *PTR(u64, a3) = kVisible;
+        return u64(0);
+    };
+    if (!t->ended || t->doubt) return visible();
     u64 n = 0;
     HRESULT hr;
     {
@@ -1302,7 +1309,7 @@ HOOK(Ctx_GetData) {  // estado, consulta, salida, tamaño, vaciar
     if (FAILED(hr)) complain("GetData de visibilidad: %08lx", hr);
     if (g_presents + 1 - t->ended < kPatience) return 10;
     g_late++;
-    return r;
+    return visible();
 }
 // ---- Gnm directo (#5, BB 1.09, 941f887a…): las 9 funciones de GX y del juego que escriben órdenes de Gnm sin pasar
 // por un método de CG2, y la predicación de Gnm. Solo se cuentan: lo que dibujan ya lo cubre otro gancho.
@@ -1621,7 +1628,7 @@ void cg2_install() {
     o_gnm_dispatch = reinterpret_cast<Fn>(hook_function(0x1074C50, reinterpret_cast<void*>(h_gnm_dispatch)));
     o_movie_draw = reinterpret_cast<Fn>(hook_function(0x28FE7C0, reinterpret_cast<void*>(h_movie_draw)));
     direct_install();  // detrás de los demás: cuenta y sigue con el gancho que haya
-    gpu_sources_install();
+    gnm_install();
     hooks_seal();
     logf("CoreGraphics2: %zu métodos, %zu sobre D3D11", g_methods.size(), done);
 }

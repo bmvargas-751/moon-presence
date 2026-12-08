@@ -64,7 +64,6 @@ struct Options {
     bool warp = false;         // D3D11 por software: no toca la gráfica
     bool no_draw = false;      // prepara cada dibujo, pero no lo manda
     bool counts = false;       // depuración: valor de cada contador de partículas en cada paso, a out/counts.txt
-    bool gpu_sources = false;  // depuración: quién escribe los paquetes que atiende gpu.cpp, a out/gpu-sources.txt
     bool gpu_marks = false;    // depuración: una señal de la GPU tras cada dibujo; si se cae, dice por dónde iba
     bool debug_layer = false;  // capa de depuración de D3D11, si está instalada
     bool play = false;      // para jugar: pantalla completa, en primer plano y sin capturas periódicas
