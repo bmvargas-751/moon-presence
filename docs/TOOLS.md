@@ -89,7 +89,8 @@ host/pad.sh - dump 1500             # con --live: vuelca el fotograma siguiente
 host/run.sh --gpu-marks …           # si la GPU se cae, dice por qué dibujo iba; --debug-layer, la capa de D3D11
 host/run.sh --counts …              # valor de cada contador de partículas en cada paso, a out/counts.txt
 host/run.sh --check --warp --no-draw …   # valida cada dibujo como la capa de depuración, por software y a 30 fps. Con --live, «host/pad.sh - look 9000» dibuja solo para esa captura
-host/run.sh --keep-destroyed …      # no suelta lo que el juego destruye (prueba)
+host/run.sh --keep-destroyed …      # no suelta lo que el juego destruye ni lo que suelta YEBIS (prueba)
+host/run.sh --twins …               # al cerrar, los gemelos vivos a out/twins.tsv: cuándo nació cada uno, tipo, clase del juego (vtable) y descripción
 python3 -I tools/host/selftest.py   # prueba
 ```
 
@@ -115,6 +116,7 @@ host/test/build.sh                  # compila en bbtest.exe
 host/test/trip.sh [opciones]        # prueba corta: carga, Sueño y viaje a la clínica (100 s); acaba en «todo bien»
 host/test/newgame.sh                # prueba larga: partida nueva, del título al Sueño, con la introducción, sin manos (6 min); capturas en out-test/newgame/sheet.png
 SKIP=1 STOP=contract host/test/newgame.sh   # salta la introducción con options y para en el creador (1 min)
+host/test/deaths.sh [N] [opciones]  # memoria: viaja a la clínica y deja que la bestia lo mate N veces (1 min cada una); tabla en out-test/deaths.csv
 python3 -I host/test/walk.py -200.6,210   # lleva al personaje a ese punto (x,z) y dice dónde está; sin puntos, solo lo dice. --live deja la cámara en out-test/camera.txt
 host/test/live.sh dream 1200        # abre en vivo la partida del Sueño; «new», sin datos de guardado
 COLS=4 host/test/step.sh "w - 800" "- cross 150" "- - 300 90 0"   # mueve, pulsa, gira; capturas en out-test/live.png

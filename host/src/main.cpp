@@ -138,6 +138,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (a == L"--warp") g_opt.warp = true;
         else if (a == L"--no-draw") g_opt.no_draw = true;
         else if (a == L"--counts") g_opt.counts = true;
+        else if (a == L"--twins") g_opt.twins = true;
         else if (a == L"--debug-layer") g_opt.debug_layer = true;
         else if (a == L"--input") g_opt.input = narrow(v), i++;
         else if (a == L"--seconds") g_opt.seconds = _wtoi(v.c_str()), i++;

@@ -832,3 +832,33 @@ Registros y capturas: `~/bb-work/respaldo/ime-1208`.
 | `newgame.sh` | `todo bien`, `361` líneas; mediana `33,3` ms, el 1 % peor `103,4` ms de media |
 
 El 1 % peor deja ver tirones de unos `100` ms que la media de fps ocultaba. Hay dos patrones: uno cada 10 s, justo después de la línea de salud, y uno casi por segundo en la pelea con la bestia. Sin medir la causa: #29. Registros: `~/bb-work/respaldo/telemetry-1208`.
+
+### 2026-12-08 — La memoria que subía con cada muerte: lo que suelta YEBIS (#15)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`).
+
+**Cómo se mide.** `host/test/deaths.sh N` viaja del Sueño a la clínica y deja que la bestia mate al personaje N veces. Tras cada recarga espera 10 s quieto en la lámpara y guarda una línea de la telemetría. Cada carga del mundo se reconoce porque se crea el hilo `«CSChrThread0»`. `--twins` vuelca al cerrar los gemelos vivos, con cuándo nació cada uno y su tabla virtual.
+
+**Qué no volvía a su número.** Con WARP, por muerte: `+803` MB privados, `+2302` búferes, `+1003` texturas y `+1181` vistas. El juego destruía unos `2.900` objetos por muerte y el gancho de la ranura 0 los veía todos. Los que sobraban seguían vivos en el juego, con su tabla virtual intacta, y casi todos eran de YEBIS. YEBIS los crea con su propia capa D3D11, como gemelos «no visibles», y esos no se vigilaban.
+
+**Cómo los suelta YEBIS.** Sus recursos son como COM: ranura 0 `QueryInterface`, 1 `AddRef` y 2 `Release` (búferes `0x802a52480`, texturas `0x802a4ada0`, vistas `0x802a489a0`). `Release` resta la cuenta y, si llega a 0 y el objeto no lleva la marca de `+0xC`, lo borra: por la ranura 12, o la 11 en las vistas. Si la GPU aún lo usa, espera. DS3 PS4 lleva el mismo `Release` (`0x8007af690`). DS3 PC no tiene esa capa: YEBIS llama al `Release` de D3D11 y es D3D11 quien lo suelta.
+
+**Arreglo.** `cg2.cpp` engancha la ranura 2 de cada clase de YEBIS la primera vez que aparece. Si la cuenta llega a 0 y no hay marca, el gemelo se retira como los que destruye el motor: a los 60 fotogramas, y el objeto de D3D11 a los 8 siguientes. YEBIS suelta unos `300` objetos por segundo, y antes no se retiraba ninguno. Las envolturas de texturas del motor hacen `AddRef` sobre el objeto del motor, así que al retirarlas se suelta solo su referencia.
+
+| 10 muertes, de la 2 a la 10 | WARP | NVIDIA |
+|---|---|---|
+| Memoria privada | `12703` → `12812` MB | `9530` → `9625` MB |
+| Memoria de la gráfica | — | `1576` → `1455` MB |
+| Búferes, texturas, vistas | `0`, `+3`, `-2` por muerte | `0`, `-5`, `-4` por muerte |
+| Identificadores | `507` → `508` | `859` → `860` |
+
+Con WARP, la memoria privada oscila entre `12,5` y `14,5` GB dentro de cada vida. En la NVIDIA sube `95` MB de la muerte 2 a la 4 y luego se queda: `9629` en la 4 y `9625` en la 10. Las vidas terminadas ya no dejan búferes, texturas ni vistas; solo unos `60` formatos por vida, que se guardan como descripción y pesan poco. Los formatos no tienen tabla virtual (su primer campo apunta fuera del binario), así que no se sabe si el juego los destruye.
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien` |
+| `deaths.sh 10`, WARP y NVIDIA | `0` caídas, `0` objetos desconocidos |
+| `trip.sh`, NVIDIA | `todo bien`, `29,9` fps |
+| `newgame.sh` | `todo bien`; la hoja, igual que antes |
+
+**El «Listo cuando» no se cumple al pie de la letra:** tras 10 muertes la memoria privada queda `95` MB (un 1 %) por encima de la segunda. Registros: `~/bb-work/respaldo/deaths-1208`.

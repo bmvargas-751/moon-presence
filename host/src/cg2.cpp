@@ -24,6 +24,7 @@
 #include <string_view>
 #include <shared_mutex>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -118,18 +119,52 @@ static void watch_destroy(u64 p) {
     VirtualProtect(slot, 8, PAGE_READWRITE, &old);
     it->second = std::exchange(*slot, h_destroy);
 }
+// YEBIS suelta sus recursos con Release, en la ranura 2 como en COM. BB 1.09 (941f887a…5ae7): 0x802a52480 (búferes),
+// 0x802a4ada0 (texturas) y 0x802a489a0 (vistas); el mismo código en DS3 PS4 (0x8007af690). Si la cuenta llega a 0 y el
+// objeto no lleva la marca de +0xC, el juego lo borra (ranura 12, u 11 en las vistas) o espera a que la GPU acabe con él.
+// Entonces el gemelo se retira como los que destruye el motor. Antes no se retiraba nunca: unos 4.300 gemelos por muerte.
+typedef GUEST u32 (*Release)(u64);
+static std::map<u64, Release> g_release;  // por vtable; con g_twins_lock
+static u32 g_released;  // con g_twins_lock
+static GUEST u32 h_release(u64 p) {
+    Release original;
+    {
+        std::unique_lock lock(g_twins_lock);
+        original = g_release[*reinterpret_cast<u64*>(p)];
+    }
+    bool owned = *reinterpret_cast<u32*>(p + 0xC) == 0;  // antes de llamar: si se borra, ya no se puede leer
+    u32 before = original(p);
+    if (before == 1 && owned) {
+        std::unique_lock lock(g_twins_lock);
+        if (auto it = g_twins.find(p); it != g_twins.end() && it->second) g_released++, g_doomed.emplace_back(g_presents, it->second);
+    }
+    return before;
+}
+static void watch_release(u64 p) {  // con g_twins_lock
+    static Module* m = module_by_id(1);
+    u64 vtable = p ? *reinterpret_cast<u64*>(p) : 0;
+    if (vtable - u64(m->base) >= m->size || reinterpret_cast<u64*>(vtable)[2] - u64(m->base) >= m->segs[0].memsz) return;  // sin objeto o sin Release
+    auto [it, fresh] = g_release.try_emplace(vtable);
+    if (!fresh) return;
+    DWORD old;
+    Release* slot = reinterpret_cast<Release*>(vtable) + 2;
+    VirtualProtect(slot, 8, PAGE_READWRITE, &old);
+    it->second = std::exchange(*slot, h_release);
+}
 Twin* put(u64 p, Kind kind, IUnknown* obj, bool visible) {
     static u64 serial;
     std::unique_lock lock(g_twins_lock);
     auto [it, fresh] = g_twins.try_emplace(p);
     Twin*& t = it->second;
     if (!fresh && visible) g_generation++;
-    if (!g_opt.keep_destroyed && visible && (kind == Kind::Buffer || kind == Kind::Texture || kind == Kind::View)) watch_destroy(p);
+    if (!g_opt.keep_destroyed && (kind == Kind::Buffer || kind == Kind::Texture || kind == Kind::View)) visible ? watch_destroy(p) : watch_release(p);
     if (!t) g_live++;
     if (t && t->kind == Kind::List && t->obj) t->obj->Release(), t->obj = nullptr;  // pesan cientos de MB y solo las usa quien las ejecuta
     if (t) g_kinds[u32(t->kind)]--, g_retired.emplace_back(g_presents, t);
     t = new Twin;
     t->serial = ++serial, t->kind = kind, t->obj = obj, t->guest = p, t->foreign = !visible;
+    if (p) t->vtable = *reinterpret_cast<u64*>(p);
+    t->born = u32(process_time_us() / 1000);
     g_kinds[u32(kind)]++, g_made[u32(kind)]++;
     return t;
 }
@@ -1687,6 +1722,21 @@ void cg2_counts(Cg2Counts& c) {
     gpu_memory(local, shared);
     c.gpu = local.CurrentUsage, c.gpu_shared = shared.CurrentUsage;
 }
+void cg2_dump_twins() {  // una línea por gemelo vivo: cuándo nació, tipo, clase del juego (vtable) y descripción
+    FILE* f = _wfopen((g_opt.out + L"\\twins.tsv").c_str(), L"wb");
+    if (!f) return;
+    fputs("serial\tborn_ms\tkind\tguest\tvtable\tsame\tsize\tformat\tbind\tusage\tof\n", f);
+    std::shared_lock lock(g_twins_lock);
+    for (auto& [p, t] : g_twins) {
+        if (!t) continue;
+        bool same = t->vtable && *reinterpret_cast<u64*>(p) == t->vtable;
+        u64 size = t->kind == Kind::Buffer ? t->buf.ByteWidth : t->kind == Kind::Texture ? u64(t->tex.Width) << 32 | t->tex.Height : 0;
+        u32 format = t->kind == Kind::Texture ? t->tex.Format : 0, bind = t->kind == Kind::Buffer ? t->buf.BindFlags : t->kind == Kind::Texture ? t->tex.BindFlags : 0;
+        u32 usage = t->kind == Kind::Buffer ? t->buf.Usage : t->kind == Kind::Texture ? t->tex.Usage : 0;
+        fprintf(f, "%llu\t%u\t%u\t%llx\t%llx\t%d\t%llx\t%u\t%x\t%u\t%llx\n", t->serial, t->born, u32(t->kind), p, t->vtable, same, size, format, bind, usage, t->of);
+    }
+    fclose(f);
+}
 void cg2_report(double frames) {
     if (g_bad_args) {
         std::lock_guard imm(g_imm_lock);  // antes que g_twins_lock, como al presentar
@@ -1720,12 +1770,33 @@ void cg2_report(double frames) {
         std::shared_lock lock(g_ctx_lock);
         for (auto& [p, c] : g_ctxs) draws += c->draws, skipped += c->skipped, c->draws = c->skipped = 0;
     }
-    std::shared_lock lock(g_twins_lock);
-    u32 kinds[9]{};
-    for (auto& [p, t] : g_twins) if (t) kinds[u32(t->kind)]++;
-    for (u32 i = 1; i < 9; i++)  // la cuenta de la telemetría, comprobada
-        if (kinds[i] != g_kinds[i]) complain("D3D: los gemelos de tipo %u no cuadran: %u en g_twins, %u en la cuenta", i, kinds[i], g_kinds[i].load());
-    logf("D3D: gemelos: %u búferes, %u texturas, %u vistas, %u shaders, %u formatos; %u destruidos por el juego, %zu por soltar", kinds[1], kinds[2], kinds[3], kinds[5], kinds[6], g_destroyed, g_retired.size());
+    u32 kinds[9]{}, gone[9]{}, destroyed, released, zones = 0;
+    size_t retired;
+    std::vector<std::tuple<u64, u64, u8>> objs;  // dirección, vtable y tipo: se miran en el juego sin el candado
+    {
+        std::shared_lock lock(g_twins_lock);
+        objs.reserve(g_twins.size());
+        for (auto& [p, t] : g_twins)
+            if (t && (kinds[u32(t->kind)]++, t->vtable)) objs.emplace_back(p, t->vtable, u8(t->kind));
+        for (u32 i = 1; i < 9; i++)  // la cuenta de la telemetría, comprobada
+            if (kinds[i] != g_kinds[i]) complain("D3D: los gemelos de tipo %u no cuadran: %u en g_twins, %u en la cuenta", i, kinds[i], g_kinds[i].load());
+        destroyed = g_destroyed, released = g_released, retired = g_retired.size();
+    }
+    std::sort(objs.begin(), objs.end());  // en orden, cada zona de memoria se consulta una vez
+    u64 from = 0, to = 0;
+    bool ok = false;
+    for (auto [p, vtable, kind] : objs) {
+        if (p < from || p + 8 > to) {
+            MEMORY_BASIC_INFORMATION m{};
+            if (VirtualQuery(reinterpret_cast<void*>(p), &m, sizeof m)) from = u64(m.BaseAddress), to = from + m.RegionSize, zones++;
+            else from = p, to = p + 8;
+            ok = m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+        }
+        gone[kind] += !ok || *reinterpret_cast<u64*>(p) != vtable;
+    }
+    logf("D3D: gemelos sin su objeto en el juego: %u búferes, %u texturas, %u vistas, %u formatos (%u zonas)", gone[1], gone[2], gone[3], gone[6], zones);
+    logf("D3D: gemelos: %u búferes, %u texturas, %u vistas, %u shaders, %u formatos; %u destruidos por el juego, %u soltados por YEBIS, %zu por soltar", kinds[1], kinds[2],
+         kinds[3], kinds[5], kinds[6], destroyed, released, retired);
     DXGI_QUERY_VIDEO_MEMORY_INFO local, shared;
     gpu_memory(local, shared);
     logf("D3D: memoria de la gráfica: %llu MB de %llu; compartida, %llu MB", local.CurrentUsage >> 20, local.Budget >> 20, shared.CurrentUsage >> 20);
