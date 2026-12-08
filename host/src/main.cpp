@@ -104,7 +104,6 @@ static DWORD WINAPI watchdog(void*) {
         Sleep(std::min(left, 10) * 1000);
         health();
     }
-    gpu_report();
     dump_steps();
     logf("== %d s cumplidos: volcado de hilos", g_opt.seconds);
     dump_threads();

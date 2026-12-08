@@ -699,3 +699,103 @@ Con DS3: solo `0x21d2dd0` y `0x21d5f80` tienen pareja en DS3 PS4 (`0x802150c90`,
 | Aviso de HAL de los menús | ninguno |
 
 No hay nada que sustituir. El patio no se ha medido (hay que pasar la bestia), pero está en el mismo mapa que la clínica, `m24_01`. La predicación queda en el #24, para cuando aparezca. Los dos envíos de contexto, anotados en el #6. Registros: `~/bb-work/respaldo/gnm-direct-1208`.
+
+### 2026-12-08 — Qué usa todavía el juego de `gpu.cpp` (#6, inventario)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`). Opción nueva, `--gpu-sources`: cuenta lo que `gpu.cpp` hace de verdad y desde dónde se llama a cada función de Gnm que escribe esos paquetes (`out/gpu-sources.txt`). Medido en `trip.sh --warp --no-draw`, `todo bien`; cifras por fotograma en la clínica.
+
+| Hecho por `gpu.cpp` | Por fotograma | Quién lo lee |
+|---|---|---|
+| Marcas de fin | `300`–`575` | Leído: la CPU, en `Map` (`0x2169c30` espera en un bucle), en la cola de liberación de CG2 (`0x26aa5a0` y 3 más, ~`96`), en las vallas de Scaleform (`0x3a17e0`) y de YEBIS, y en `GetData`. ~`154` son de `0x26b09e0`, que la GPU espera ella misma |
+| Esperas | `160`; `0` sin cumplir al llegar | Nadie |
+| Escrituras | `43`, de la capa D3D11 de YEBIS | Sin lector conocido |
+| Cuentas de píxeles | `4`–`34` | `GetData`, como reserva del #4 |
+| Copias y rellenos | `10`–`25`, de los dispatch y `CopyStructureCount` | Sin lector conocido |
+| Cambio de búfer | `1` | `video_flip` |
+| Avisos | `0`: `sceGnmAddEqEvent` no se llama | — |
+
+Los `560` `DMA_DATA` por fotograma de `0x26bc320` van a un registro (`0x3022c`) y ya se saltaban. El patio (#5), medido con una copia de la partida del usuario: `0` grupos con consulta, `0` predicaciones. Registros: `~/bb-work/respaldo/gpu-inventory-1208`.
+
+### 2026-12-08 — Sin `gpu.cpp` (#6)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`). Decidido con el usuario: en lugar de dejar de llamar a los métodos originales, se hacen en el host las tres cosas que el juego usaba de `gpu.cpp` (inventario de arriba). Dejar de generar PM4 pasa al #26.
+
+**Lo hecho.** `gnm.cpp` sustituye a `gpu.cpp`. Los envíos no hacen nada. El cambio de búfer se hace al momento, como en `sceVideoOutSubmitFlip`. Las marcas se escriben al grabarse, desde las 6 funciones de Gnm que las ponen en la lista: fin de tubería `0x10778f0` y `0x10779c0`, `RELEASE_MEM` `0x108b000` y `0x108b0f0`, fin de shaders `0x1078320` y cambio de búfer con marca `0x1078500`. Las colas de cómputo solo apuntan hasta dónde se ha leído. `GetData` contesta «visible» cuando D3D11 no puede, en lugar de leer la cuenta que escribía `gpu.cpp`.
+
+| Prueba | Con `gpu.cpp` | Sin `gpu.cpp` |
+|---|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien` | `todo bien` |
+| Memoria en uso, misma prueba, cada 10 s | `2.102` → `6.406` MB | `2.126` → `6.433` MB: la cola de liberación suelta igual |
+| `trip.sh` en la NVIDIA, clínica | `1.399` dibujos por fotograma | `1.400`; visibilidad `28,8` respuestas, `25,5` tapadas, `0` tardías |
+| `newgame.sh` | `361` s, hasta `1.659` dibujos | `361` s, hasta `1.651`; `0` caídas, `0` saltados, sin capturas negras; introducción hasta `40.727` ms |
+
+Los tramos por debajo de `29` fps de la partida nueva son los de siempre: al arrancar (`24,4`) y en la introducción (`28,9`). Registros y capturas: `~/bb-work/respaldo/no-gpu-1208`.
+
+### 2026-12-08 — Examen con DS3: el agua y la copia de sombras (#7)
+
+Método: cuando el GCN de PS4 y el DXBC de From parecen hacer lo mismo, se mide por dentro. Se parchea el DXBC de From para que una salida dé un valor intermedio (con su suma de comprobación recalculada) y se compara con el mismo valor de nuestro HLSL. Para separar partes, una copia de `bbdiff` rellena con un valor fijo las texturas que se le digan, en los dos lados.
+
+| Shader | Qué pasaba | Arreglo |
+|---|---|---|
+| 18 de agua: `water`, `waterinteraction`, `waterbumptri…` en `fwd` y `gbuf` | Con `g_WaterInteractTexture` plana salían iguales. Medido: las dos derivadas normalizadas de la interacción daban el signo contrario. El compilador de PS4 niega la posición con `v_mov_b32` en VOP3 con `neg`, y `hlsl.py` lo copiaba sin el signo | `mov_b32` en VOP3 con `neg` o `abs`: cambiar el bit de signo, como hace el hardware |
+| `fxaa3hq` | El mismo fallo. El diario del 2026-12-07 lo achacaba a los umbrales de From | El mismo |
+| `gxflver_water_velo_[a]` | Si mueren todos los píxeles, el GCN exporta con `exec = 0`, que en PS4 los descarta; nosotros escribíamos `0`. La máscara de píxeles vivos solo se reconocía antes de la palabra 12, y aquí se guarda en la 12 | También cuenta el `mov_b64 sX, exec` que va justo antes de `wqm_b64 exec, exec` |
+| `GXRend_CopyShadowMapDepth` | Nuestra traducción es igual que el DXBC de From pasado a mano, y esa versión también da distinto. Medido: el `1` de From sale de su última instrucción (`mov oDepth, 1`, tras `discard_nz`), que según D3D esos píxeles ya no ejecutan porque salieron antes con `retc_nz`. Al parchearla a `0.25`, cambian los `180` píxeles distintos; al parchear la primera, ninguno | Ninguno: es WARP ejecutando el DXBC de From. BB no tiene este shader |
+
+Examen completo: `2.013` iguales, `36` distintos y `186` sin comparar (antes `1.993`, `56` y `186`). Ningún par empeora. BB, traducido de nuevo: sus `4.695` shaders (escena y eboot) salen idénticos, así que en el juego no cambia nada y no hace falta rehacer los paquetes.
+
+### 2026-12-08 — Examen con DS3: los 186 pares que faltaban (#8)
+
+`bbdiff` compara ya todas las etapas. Lo nuevo:
+
+| Qué | Cómo se compara |
+|---|---|
+| `tbuffer` (las 48 hierbas) | Los mismos bytes en los dos lados: búfer estructurado en el nuestro, tipado `R32G32B32A32_UINT` en el de From, con el mismo tamaño para que leer fuera dé `0` en ambos |
+| Multimuestra (3 PS) | Textura de 4 muestras rellenada por un PS con `SV_SampleIndex` |
+| UAV 3D (6 CS) | Textura 64×64×64 a cero; se lee por cortes |
+| Recursos o entradas que From no usa | Ruido y una nota, en vez de quedar sin comparar |
+| GS (4) | Un VS hecho a medida da a cada vértice lo suyo por nombre; el GS escribe a un búfer de salida y se comparan los vértices y el número de primitivas. Las entradas enteras llevan dos medios flotantes desde la ronda 1: con enteros pequeños `gs_vfx_wanderingvision` no emitía nada en ninguno de los dos lados |
+| DS (122) | Un VS y un HS hechos a medida, con factores de teselación `2`, `3` y `4` según la ronda y 4 parches; el DS escribe a un búfer de salida |
+
+Cómo escribe el HS de PS4 lo que lee el DS, medido en los 122 pares: los puntos de control van seguidos, sin huecos, en el orden de `attrs_out` y con `a[0] + 1` componentes cada uno; cada constante de parche ocupa una ranura de 16 bytes, la `a[3]` (los factores de teselación, las `0..3`). Coincide en orden y componentes con las firmas de From en los 122, con `cp_stride` en 99 y con lo que lee el DS en los 23 cuyo HS solo deja pasar los puntos (`cp_stride = 0`). Los 24 `_dpta_` usan el HS de `_dpt_`. `pairs.py` lo pasa a `bbdiff` palabra a palabra.
+
+Arreglos en `hlsl.py`:
+
+| Shader | Qué pasaba | Arreglo |
+|---|---|---|
+| `gs_vfx_wanderingvision` (también en BB) | `v_cvt_f32_f16` en VOP3 con `omod = 3` (×0,5): se perdía el modificador y la partícula salía el doble de ancha | Las conversiones a coma flotante respetan `omod`, `clamp` y, si la entrada es de 16 bits, `neg` y `abs` |
+| `gxoceanwave` (también en BB, `Sea\GXOceanWave.ppo`) | `v_cvt_f32_i32` con `omod` (×2), el mismo fallo | El mismo |
+| 3 `gxffxtessellatesoftbumptexture` | Exportan 13 parámetros; los dos últimos van a las semánticas `26` y `27`, y fuera del VS se tiraban desde la `26` | Se tiran desde la `49`. En BB no hay semánticas entre `26` y `48`, y ningún PS lee de la `26` en adelante |
+| `rSortCounter` | Paso `4` en vez de `12` | El paso de un búfer de la tabla de texturas sale también de la lista de UAV |
+
+Queda distinto, con nota: `gxffxtessellatelinecoloronly` usa isolíneas, que fija el HS (`param` = VGT_TF_PARAM, bits 0-1 a `0`), y nuestro DS se declara cuadrado. BB no tiene ningún HS de isolíneas (11 cuadrados y 28 triángulos), así que no se arregla. `gxflver_common_aof_cloth_skin` también queda distinto: From cambió el shader para PC (un hueso por `NORMAL.w`; en PS4, 4 huesos o una matriz fija).
+
+Examen completo: `2.198` iguales, `37` distintos y `0` sin comparar (antes `2.013`, `36` y `186`). Los dos distintos nuevos son los de arriba. BB, traducido de nuevo: cambian 2 de sus `4.695` shaders, `GS_VFX_WanderingVision.gpo` y `Sea\GXOceanWave.ppo`; compilan y van en el `shaders.pak` instalado.
+
+### 2026-12-08 — Salida a búfer: quién la usa y los ganchos (#22, sin cerrar)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`) y DS3 PC 1.15.2.0 (`ef5e07c5…498c`).
+
+**Ningún mapa usa los materiales `_SO`.** Medido en los datos del juego:
+
+| Shader | Quién lo pide |
+|---|---|
+| `GXFlver_SOPos*` | Solo `Ghost_test_SOPos.mtd` y `Ghost_test_SOPos_Cloth.mtd`, de las 304 MTD. Las usan `c9000` y `c9900` (cuerpos con forma de jugador) y `o000650` (el objeto de los mensajes), entre los 14.583 modelos de mapas, personajes, objetos y equipo. Ningún MSB los coloca |
+| `GXFlver_*_DeepSnow_SO*` | `0x802212c50` activa la técnica si el nombre de una MTD lleva `_DeepSnow` (o `_Bloody`). Ninguna lo lleva: las de nieve se llaman `*_snow`. Las `_Bloody` (264 objetos y 13 piezas de mapa) pintan con técnicas `_Pnt`, sin salida a búfer |
+
+**Quién crea y dibuja.** `0x800e536d0` crea el GS por material y `0x800e53e00` dibuja; es el único que llama a `Ctx_SOSetTargets`, y siempre desenlaza al acabar. Los llaman dos sitios:
+- un nodo de efecto de tipo `10001` (`0x2711`), registrado en `0x800ef8cf0` al arrancar los efectos (creación `0x800f0abc0`, dibujo `0x800f0d450`), en la zona de `GXFfx`, junto a `SampleWanderingVision*`. El tipo aparece en el mismo sitio de 5 efectos comunes: `f000020002`, `f000020050`, `f000020051`, `f000020052` y `f000020102`;
+- el receptor de calcomanías (`gxDecalReceiver`): `0x8022640f0` crea y `0x802260670` dibuja.
+
+`Ctx_DrawAuto` solo se llama al reproducir una lista de órdenes (`0x8026ab7a0`).
+
+**Con DS3.** En PC, `CGDeviceContext::SOSetTargets` (`0x141920c30`) pasa búferes y desplazamientos tal cual a D3D11; la pareja del dibujo (`0x140236980`) cuelga de `GXSR::GXDecalReceiver`, y `DrawAuto` (`0x141921550`) también se llama solo desde la reproducción (`0x1419293c0`). En DS3 PS4, `GXFlver_SOPos` lo piden `C[Ghost].mtd` y `S[Ghost].mtd`, que no lleva ningún modelo: el motor las pone en marcha.
+
+**Lo hecho.** `cg2.cpp` engancha `Ctx_SOSetTargets` (guarda los desplazamientos del juego) y `Ctx_DrawAuto`. `ready()` aplica los búferes de salida del estado (`+0x220`) antes que los de vértices; tras perder el estado, sigue escribiendo donde iba (`-1`). La primera vez que el juego use cada una, lo dice el registro.
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien`, `0` avisos del validador |
+| `trip.sh`, NVIDIA | `todo bien`, `0` caídas, `29,9` fps |
+
+Ninguna de las dos pasa por la salida a búfer. Falta saber qué lanza esos 5 efectos para probarlo en el juego. Sin medir: podrían ser los fantasmas de otros jugadores, que solo salen en línea.

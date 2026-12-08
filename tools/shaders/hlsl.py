@@ -303,7 +303,7 @@ class Translator:
                     self.num[f["dst"] + k] = v
                 return
             if kind == "T":  # constantes en un búfer estructurado: se lee como memoria lineal
-                per = max(1, (self.sh.textures[slot][1] if slot in self.sh.textures else 4) // 4)
+                per = max(1, (self.sh.textures.get(slot) or self.sh.uavs.get(slot) or (0, 4))[1] // 4)  # paso del búfer
                 self.texs[slot] = ("buf", per * 4)
                 at = [str(off + k) if dyn is None else f"({dyn} + {k})" for k in range(n)]
                 vals = [f"t{slot}[{a} / {per}u].d[{a} % {per}u]" for a in at]
@@ -364,7 +364,7 @@ class Translator:
                 self.setv(f["vdata"] + k, self.cb(slot, f"a{self.tmp} + {k}"))
             return
         table = self.sh.textures if kind == "T" else self.sh.uavs
-        stride = table[slot][1] if slot in table else 4
+        stride = table[slot][1] if slot in table else self.sh.uavs[slot][1] if kind == "T" and slot in self.sh.uavs else 4
         if kind == "T" and slot in table and table[slot][0] == 0:  # Buffer<uint…>, como en los DXBC de DS3 PC
             if "load_format" not in op or f["offen"] or f["off"] or f["soff"] != 128 or not index:
                 raise Unsupported(f"búfer con formato: {i.op}")
@@ -639,7 +639,17 @@ class Translator:
             self.vertex[256 + f["dst"]] = v
             return None
         if op in self.UINT:
-            return self.setv(f["dst"], self.UINT[op].format(*self.srcs(i, "u"), "0u", "0u"))
+            e = self.UINT[op].format(*self.srcs(i, "u"), "0u", "0u")
+            half = op == "cvt_f32_f16" and (f.get("neg", 0) & 1 or f.get("abs", 0) & 1)
+            if op.startswith("cvt_f32_") and (f.get("omod") or f.get("clamp") or half):
+                # Da coma flotante: los modificadores cuentan (el GS de partículas de DS3 divide así entre 2)
+                x = f"asfloat({e})"
+                if half and f.get("abs", 0) & 1:
+                    x = f"abs({x})"
+                if half and f.get("neg", 0) & 1:
+                    x = f"(-{x})"
+                return self.setf(i, x)
+            return self.setv(f["dst"], e)
         d = self.f(256 + f["dst"])
         if op in ("mac_f32", "mac_legacy_f32"):
             a = self.srcs(i, "f")
@@ -647,6 +657,14 @@ class Translator:
         if op in ("madmk_f32", "madak_f32"):
             a, k = self.srcs(i, "f"), self.f(255, f["k"])
             return self.setf(i, f"{a[0]} * {k} + {a[1]}" if op == "madmk_f32" else f"{a[0]} * {a[1]} + {k}")
+        if op == "mov_b32" and i.enc == "VOP3" and (f.get("neg", 0) & 1 or f.get("abs", 0) & 1 or f.get("omod") or f.get("clamp")):
+            # Con modificadores, el bit de signo cambia como en las de coma flotante (el agua de DS3 niega así la posición)
+            e = self.u(f["src"][0], f.get("lit"))
+            if f.get("abs", 0) & 1:
+                e = f"({e} & 0x7fffffffu)"
+            if f.get("neg", 0) & 1:
+                e = f"({e} ^ 0x80000000u)"
+            return self.setf(i, f"asfloat({e})") if f.get("omod") or f.get("clamp") else self.setv(f["dst"], e)
         if op in ("mov_b32", "readfirstlane_b32"):
             s = f["src"][0]
             e, lit = self.u(s, f.get("lit")), f.get("lit") if s == 255 else s - 128 if 128 <= s <= 192 else None
@@ -837,8 +855,10 @@ class Translator:
                 hi = self.reg(src[0] + 1)
                 self.sets(d, self.reg(src[0]))
                 return self.sets(d + 1, hi)
-            if self.stage == "PS" and src[0] == EXEC and self.live is None and i.pc < 12:
-                self.live = d  # píxeles vivos, antes de completar el quad
+            k = self.index[i.pc] + 1
+            wqm = k < len(self.insts) and self.insts[k].op == "wqm_b64" and self.insts[k].f["dst"] == EXEC
+            if self.stage == "PS" and src[0] == EXEC and self.live is None and (i.pc < 12 or wqm):
+                self.live = d  # píxeles vivos, antes de completar el quad (el agua de DS3 lo guarda en la palabra 12)
             return self.mask(d, ALL if t else ex(src[0]), t)
         if op.endswith("saveexec_b64"):
             t0, t1 = self.exec_true, self.is_true(src[0])
@@ -1374,8 +1394,9 @@ class Translator:
         for e in self.sh.exports:
             sems[e & 0xFF] = e >> 8 & 31
         o = ["  precise float4 pos : SV_Position;"]
-        links = self.links([s for s in sems if s < 26 or self.stage == "VS"])
-        sems = {s: p for s, p in sems.items() if s in links}  # de 26 en adelante van las distancias de recorte: ningún píxel las lee
+        # De 49 en adelante, fuera del VS: ningún píxel de BB las lee (DS3 sí lee la 26 y la 27)
+        links = self.links([s for s in sems if s < 49 or self.stage == "VS"])
+        sems = {s: p for s, p in sems.items() if s in links}
         o += [f"  float4 p{sems[s]} : L{s};" if s in sems and list(sems.values()).count(sems[s]) == 1 else f"  float4 x{s} : L{s};"
               for s in links]
         have = {sems[s] for s in sems if list(sems.values()).count(sems[s]) == 1}

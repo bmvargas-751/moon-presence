@@ -649,6 +649,8 @@ struct Ctx {
     u64 sent = 0, lost = 0;    // lo mismo, sin volver a 0: lo miran las consultas de visibilidad
     std::vector<Mark> marks;   // depuración (--gpu-marks)
     u32 named[6]{};            // por etapa: ranuras vacías con el muestreador del motor puesto (named_samplers)
+    UINT so_offsets[4]{};      // salida a búfer: los desplazamientos de la última llamada del juego, si aún no se han puesto
+    bool so_fresh = false;
 };
 static std::shared_mutex g_ctx_lock;
 static std::map<u64, Ctx*> g_ctxs;
@@ -849,6 +851,14 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
     Twin* hs = w.hs.shader ? twin(w.hs.shader) : nullptr;  // con teselación, parches de los puntos que pide el HS
     u32 topology = hs ? u32(D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST) - 1 + hs->patch : w.topology;
     if (all || n.topology != topology) c->d3d->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY(topology)), n.topology = topology;
+    // Salida a búfer, antes que los vértices: el búfer que se acaba de escribir suele ser el de vértices del dibujo siguiente.
+    // Con lo que pidió el juego; si no, tras perder el estado, seguir donde iba (-1).
+    if (all || c->so_fresh || memcmp(n.so, w.so, sizeof n.so)) {
+        ID3D11Buffer* b[4];
+        UINT append[4] = {~0u, ~0u, ~0u, ~0u};
+        for (u32 i = 0; i < 4; i++) b[i] = bound_buffer(w.so[i]);
+        c->d3d->SOSetTargets(4, b, c->so_fresh ? c->so_offsets : append), memcpy(n.so, w.so, sizeof n.so), c->so_fresh = false;
+    }
     if (all || n.ib != w.ib || n.ib_format != w.ib_format || n.ib_offset != w.ib_offset) {
         ID3D11Buffer* b = bound_buffer(w.ib);
         c->d3d->IASetIndexBuffer(b, b ? DXGI_FORMAT(w.ib_format) : DXGI_FORMAT_UNKNOWN, w.ib_offset);
@@ -954,6 +964,26 @@ static bool go(Ctx* c, u32 count, u32 instances, bool indexed) {  // último pas
 HOOK(Ctx_Draw) { CALL(Ctx_Draw); TRACE_DRAW("Draw"); if (ready(c, a1) && go(c, u32(a2), 1, false)) c->d3d->Draw(u32(a2), u32(a3)), mark(c, "Draw", *PTR(const GuestState, a1), u32(a2), 1); return r; }
 HOOK(Ctx_DrawIndexed) { CALL(Ctx_DrawIndexed); TRACE_DRAW("DrawIndexed"); if (ready(c, a1) && go(c, u32(a2), 1, true)) c->d3d->DrawIndexed(u32(a2), u32(a3), i32(a4)), mark(c, "DrawIndexed", *PTR(const GuestState, a1), u32(a2), 1); return r; }
 HOOK(Ctx_DrawInstanced) { CALL(Ctx_DrawInstanced); TRACE_DRAW("DrawInstanced"); if (ready(c, a1) && go(c, u32(a2), u32(a3), false)) c->d3d->DrawInstanced(u32(a2), u32(a3), u32(a4), u32(a5)), mark(c, "DrawInstanced", *PTR(const GuestState, a1), u32(a2), u32(a3)); return r; }
+// Salida a búfer (#22). BB guarda aquí los desplazamientos en el contexto (+0x2920) y el que llama deja el búfer en el estado
+// (+0x220); DS3 PC pasa los dos tal cual a SOSetTargets de D3D11 (0x141920c30). Se ponen en el próximo dibujo, con el estado.
+HOOK(Ctx_SOSetTargets) {
+    CALL(Ctx_SOSetTargets);
+    const u32* offsets = PTR(const u32, a4);
+    for (u32 i = 0; i < 4; i++) c->so_offsets[i] = offsets && i < u32(a2) ? offsets[i] : 0;
+    c->so_fresh = true;
+    static std::once_flag once;
+    std::call_once(once, [&] { logf("GPU: el juego usa la salida a búfer (SOSetTargets, %u búferes)", u32(a2)); });
+    return r;
+}
+// Dibuja lo escrito en un búfer de salida (lo reproduce una lista de órdenes, 0x8026ab7a0; en DS3 PC, 0x1419293c0).
+HOOK(Ctx_DrawAuto) {
+    CALL(Ctx_DrawAuto);
+    TRACE_DRAW("DrawAuto");
+    static std::once_flag once;
+    std::call_once(once, [] { logf("GPU: el juego dibuja lo escrito en un búfer de salida (DrawAuto)"); });
+    if (ready(c, a1) && go(c, 0, 1, false)) c->d3d->DrawAuto(), mark(c, "DrawAuto", *PTR(const GuestState, a1), 0, 1);
+    return r;
+}
 HOOK(Ctx_DrawIndexedInstanced) { CALL(Ctx_DrawIndexedInstanced); TRACE_DRAW("DrawIndexedInstanced"); if (ready(c, a1) && go(c, u32(a2), u32(a3), true)) c->d3d->DrawIndexedInstanced(u32(a2), u32(a3), u32(a4), i32(a5), 0), mark(c, "DrawIndexedInstanced", *PTR(const GuestState, a1), u32(a2), u32(a3)); return r; }
 // Depuración (--counts): cada contador, en el orden en que se graban las órdenes. Se copia en la GPU y se lee en el informe.
 constexpr u32 kCounts = 32768;
@@ -1253,9 +1283,11 @@ HOOK(Ctx_ExecuteCommandList) { CALL(Ctx_ExecuteCommandList); flush_maps(c), exec
 // ---- Consultas de visibilidad (BB 1.09, 941f887a…). El motor dibuja la caja de cada grupo de objetos dentro de una
 // (0x802285e10) y, con 10 píxeles o menos, no dibuja el grupo (0x802287920). Como en DS3 PC (CGDeviceContext::GetData,
 // 0x141921a10), van a D3D11: GetData da 0 con la cuenta, o 10 si aún no está, y el motor pregunta otra vez al fotograma
-// siguiente sin cambiar lo que ya decidió. Las demás clases siguen con la cuenta de gpu.cpp, que dice «visible».
+// siguiente sin cambiar lo que ya decidió. Si D3D11 no puede contestar, la respuesta es «visible», como daba la cuenta
+// que escribía gpu.cpp. Las demás clases se quedan con lo que lean las originales.
 static constexpr u32 kOcclusion = 1;  // clase de consulta de CG2; no coincide con D3D11_QUERY a partir de la 5
-static constexpr u32 kPatience = 8;   // fotogramas: después, la de gpu.cpp
+static constexpr u32 kPatience = 8;   // fotogramas: después, «visible»
+static constexpr u64 kVisible = 1 << 20;  // píxeles
 static std::atomic<u32> g_answered, g_hidden, g_late;
 static Twin* occlusion(u64 p) {
     Twin* t = twin(p);
@@ -1287,7 +1319,12 @@ HOOK(Ctx_End) {
 HOOK(Ctx_GetData) {  // estado, consulta, salida, tamaño, vaciar
     u64 r = o_Ctx_GetData(PASS);
     Twin* t = occlusion(a2);
-    if (!t || !t->ended || t->doubt) return r;
+    if (!t) return r;
+    auto visible = [&] {
+        if (a3 && u32(a4) >= sizeof(u64)) *PTR(u64, a3) = kVisible;
+        return u64(0);
+    };
+    if (!t->ended || t->doubt) return visible();
     u64 n = 0;
     HRESULT hr;
     {
@@ -1302,7 +1339,7 @@ HOOK(Ctx_GetData) {  // estado, consulta, salida, tamaño, vaciar
     if (FAILED(hr)) complain("GetData de visibilidad: %08lx", hr);
     if (g_presents + 1 - t->ended < kPatience) return 10;
     g_late++;
-    return r;
+    return visible();
 }
 // ---- Gnm directo (#5, BB 1.09, 941f887a…): las 9 funciones de GX y del juego que escriben órdenes de Gnm sin pasar
 // por un método de CG2, y la predicación de Gnm. Solo se cuentan: lo que dibujan ya lo cubre otro gancho.
@@ -1571,7 +1608,7 @@ static const struct { const char* id; void* fn; void** orig; } g_hooks[] = {
     H(Dev_CreateDepthStencilView), H(Dev_CreateUnorderedAccessView), 
     H(Dev_CreateVertexShader), H(Dev_CreatePixelShader), H(Dev_CreateComputeShader),
     H(Dev_CreateHullShader), H(Dev_CreateDomainShader), H(Dev_CreateGeometryShader), H(Dev_CreateGeometryShaderWithStreamOutput), H(Dev_CreateInputLayout), H(Dev_CreateInputLayout2),
-    H(Ctx_Draw), H(Ctx_DrawIndexed), H(Ctx_DrawInstanced), H(Ctx_DrawIndexedInstanced), H(Ctx_DrawInstancedIndirect), H(Ctx_DrawIndexedInstancedIndirect),
+    H(Ctx_SOSetTargets), H(Ctx_DrawAuto), H(Ctx_Draw), H(Ctx_DrawIndexed), H(Ctx_DrawInstanced), H(Ctx_DrawIndexedInstanced), H(Ctx_DrawInstancedIndirect), H(Ctx_DrawIndexedInstancedIndirect),
     H(Ctx_ClearState), H(Ctx_CopyStructureCount), H(Ctx_CopyResource), H(Ctx_CopySubresourceRegion),
     H(Ctx_UpdateSubresource), H(Ctx_ResolveSubresource), H(Ctx_Map), H(Ctx_FinishCommandList), H(Ctx_ExecuteCommandList),
     H(Ctx_ExecuteCommandLists), H(Swap_Present), H(Dev_CreateQuery), H(Ctx_Begin), H(Ctx_End), H(Ctx_GetData),
@@ -1621,6 +1658,7 @@ void cg2_install() {
     o_gnm_dispatch = reinterpret_cast<Fn>(hook_function(0x1074C50, reinterpret_cast<void*>(h_gnm_dispatch)));
     o_movie_draw = reinterpret_cast<Fn>(hook_function(0x28FE7C0, reinterpret_cast<void*>(h_movie_draw)));
     direct_install();  // detrás de los demás: cuenta y sigue con el gancho que haya
+    gnm_install();
     hooks_seal();
     logf("CoreGraphics2: %zu métodos, %zu sobre D3D11", g_methods.size(), done);
 }
