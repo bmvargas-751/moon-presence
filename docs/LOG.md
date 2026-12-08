@@ -771,3 +771,31 @@ Arreglos en `hlsl.py`:
 Queda distinto, con nota: `gxffxtessellatelinecoloronly` usa isolíneas, que fija el HS (`param` = VGT_TF_PARAM, bits 0-1 a `0`), y nuestro DS se declara cuadrado. BB no tiene ningún HS de isolíneas (11 cuadrados y 28 triángulos), así que no se arregla. `gxflver_common_aof_cloth_skin` también queda distinto: From cambió el shader para PC (un hueso por `NORMAL.w`; en PS4, 4 huesos o una matriz fija).
 
 Examen completo: `2.198` iguales, `37` distintos y `0` sin comparar (antes `2.013`, `36` y `186`). Los dos distintos nuevos son los de arriba. BB, traducido de nuevo: cambian 2 de sus `4.695` shaders, `GS_VFX_WanderingVision.gpo` y `Sea\GXOceanWave.ppo`; compilan y van en el `shaders.pak` instalado.
+
+### 2026-12-08 — Salida a búfer: quién la usa y los ganchos (#22, sin cerrar)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`) y DS3 PC 1.15.2.0 (`ef5e07c5…498c`).
+
+**Ningún mapa usa los materiales `_SO`.** Medido en los datos del juego:
+
+| Shader | Quién lo pide |
+|---|---|
+| `GXFlver_SOPos*` | Solo `Ghost_test_SOPos.mtd` y `Ghost_test_SOPos_Cloth.mtd`, de las 304 MTD. Las usan `c9000` y `c9900` (cuerpos con forma de jugador) y `o000650` (el objeto de los mensajes), entre los 14.583 modelos de mapas, personajes, objetos y equipo. Ningún MSB los coloca |
+| `GXFlver_*_DeepSnow_SO*` | `0x802212c50` activa la técnica si el nombre de una MTD lleva `_DeepSnow` (o `_Bloody`). Ninguna lo lleva: las de nieve se llaman `*_snow`. Las `_Bloody` (264 objetos y 13 piezas de mapa) pintan con técnicas `_Pnt`, sin salida a búfer |
+
+**Quién crea y dibuja.** `0x800e536d0` crea el GS por material y `0x800e53e00` dibuja; es el único que llama a `Ctx_SOSetTargets`, y siempre desenlaza al acabar. Los llaman dos sitios:
+- un nodo de efecto de tipo `10001` (`0x2711`), registrado en `0x800ef8cf0` al arrancar los efectos (creación `0x800f0abc0`, dibujo `0x800f0d450`), en la zona de `GXFfx`, junto a `SampleWanderingVision*`. El tipo aparece en el mismo sitio de 5 efectos comunes: `f000020002`, `f000020050`, `f000020051`, `f000020052` y `f000020102`;
+- el receptor de calcomanías (`gxDecalReceiver`): `0x8022640f0` crea y `0x802260670` dibuja.
+
+`Ctx_DrawAuto` solo se llama al reproducir una lista de órdenes (`0x8026ab7a0`).
+
+**Con DS3.** En PC, `CGDeviceContext::SOSetTargets` (`0x141920c30`) pasa búferes y desplazamientos tal cual a D3D11; la pareja del dibujo (`0x140236980`) cuelga de `GXSR::GXDecalReceiver`, y `DrawAuto` (`0x141921550`) también se llama solo desde la reproducción (`0x1419293c0`). En DS3 PS4, `GXFlver_SOPos` lo piden `C[Ghost].mtd` y `S[Ghost].mtd`, que no lleva ningún modelo: el motor las pone en marcha.
+
+**Lo hecho.** `cg2.cpp` engancha `Ctx_SOSetTargets` (guarda los desplazamientos del juego) y `Ctx_DrawAuto`. `ready()` aplica los búferes de salida del estado (`+0x220`) antes que los de vértices; tras perder el estado, sigue escribiendo donde iba (`-1`). La primera vez que el juego use cada una, lo dice el registro.
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien`, `0` avisos del validador |
+| `trip.sh`, NVIDIA | `todo bien`, `0` caídas, `29,9` fps |
+
+Ninguna de las dos pasa por la salida a búfer. Falta saber qué lanza esos 5 efectos para probarlo en el juego. Sin medir: podrían ser los fantasmas de otros jugadores, que solo salen en línea.
