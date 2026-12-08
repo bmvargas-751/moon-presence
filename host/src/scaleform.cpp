@@ -405,6 +405,12 @@ static GUEST void spy_init(u64, u64* regs) {
     if (g_hal && g_hal != regs[0]) complain("Scaleform: segundo HAL");
     g_hal = regs[0];
 }
+// Los menús (0x1f60860 al crear, 0x1f62640 en cada fotograma) dibujan con el HAL de su + 0x940 y el contexto de Gnm
+// de su + 0xc08: deben ser los que se siguen aquí.
+static GUEST void spy_menus(u64, u64* regs) {
+    u64 hal = *PTR(u64, regs[0] + 0x940);
+    if (hal && (hal != g_hal || *PTR(u64, hal + 0x2CA30) != regs[0] + 0xC08)) complain("Scaleform: los menús dibujan con otro HAL o contexto");
+}
 
 bool scaleform_flush() {
     std::lock_guard lock(g_imm_lock);
@@ -430,4 +436,5 @@ void scaleform_install() {
     X(0x33E640, draw), X(0x33E670, draw_one), X(0x33E6B0, draw_many);
 #undef X
     hook_spy(0x33CEE0, spy_init, 0);
+    hook_spy(0x1F62640, spy_menus, 0);
 }

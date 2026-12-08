@@ -1304,6 +1304,43 @@ HOOK(Ctx_GetData) {  // estado, consulta, salida, tamaño, vaciar
     g_late++;
     return r;
 }
+// ---- Gnm directo (#5, BB 1.09, 941f887a…): las 9 funciones de GX y del juego que escriben órdenes de Gnm sin pasar
+// por un método de CG2, y la predicación de Gnm. Solo se cuentan: lo que dibujan ya lo cubre otro gancho.
+static const struct { u64 rva; const char* name; } kDirect[] = {
+    {0x1F60860, "menu_init"}, {0x1F5C1B0, "menu_frame"}, {0x1F62640, "menu_begin"}, {0x1F644E0, "menu_end"},  // HAL de Scaleform
+    {0x21A2270, "dispatch"}, {0x21A2320, "dispatch_indirect"},                                               // CG2 por dentro
+    {0x21D2DD0, "yebis_setup"}, {0x21D5F80, "yebis_filter"},                                                 // YEBIS
+    {0x2250690, "mesh"}, {0x1077570, "gnm_predicate_on"}, {0x1077600, "gnm_predicate_off"},                 // predicación
+};
+static std::atomic<u32>* g_direct[std::size(kDirect)];
+static u32 g_direct_last[std::size(kDirect)];
+// 0x2250690 dibuja un grupo de mallas; con una consulta, en modo 3 la rodea con Begin/End y en modo 4 enciende la
+// predicación con su resultado (SetPredication incrustado; en DS3 PC, CGDeviceContext::SetPredication 0x141921a70).
+static std::atomic<u32> g_mesh_modes[3];  // otro, 3, 4
+static GUEST void spy_mesh(u64, u64* regs) {
+    const u64* p = PTR(const u64, regs[2]);
+    i32 mode;
+    u64 q;
+    if (p[1]) mode = *PTR(const i32, p[1]), q = *PTR(const u64, p[1] + 0x1A0);
+    else if ((mode = *PTR(const signed char, p[0] + 0x1A)) == 10) return;
+    else q = *PTR(const u64, *PTR(const u64, p[0] + 0x68) + 0x78);
+    if (q) g_mesh_modes[mode == 3 ? 1 : mode == 4 ? 2 : 0]++;
+}
+static void direct_install() {
+    hook_spy(0x2250690, spy_mesh, 0);
+    for (size_t i = 0; i < std::size(kDirect); i++) g_direct[i] = hook_count(kDirect[i].rva);
+}
+static void direct_report(double frames) {
+    std::string line;
+    char buf[96];
+    for (size_t i = 0; i < std::size(kDirect); i++) {
+        u32 now = g_direct[i]->load();
+        if (now != g_direct_last[i]) snprintf(buf, sizeof buf, " %s:%.1f", kDirect[i].name, (now - g_direct_last[i]) / std::max(frames, 1.0)), line += buf;
+        g_direct_last[i] = now;
+    }
+    u32 other = g_mesh_modes[0].exchange(0), query = g_mesh_modes[1].exchange(0), predicate = g_mesh_modes[2].exchange(0);
+    logf("Gnm directo por fotograma:%s; mallas con consulta: %u en modo 3, %u en modo 4, %u en otro", line.empty() ? " nada" : line.c_str(), query, predicate, other);
+}
 HOOK(Ctx_ExecuteCommandLists) {
     CALL(Ctx_ExecuteCommandLists);
     flush_maps(c);
@@ -1583,6 +1620,7 @@ void cg2_install() {
     o_ring = reinterpret_cast<Fn>(hook_function(0x26DB1B0, reinterpret_cast<void*>(h_ring)));
     o_gnm_dispatch = reinterpret_cast<Fn>(hook_function(0x1074C50, reinterpret_cast<void*>(h_gnm_dispatch)));
     o_movie_draw = reinterpret_cast<Fn>(hook_function(0x28FE7C0, reinterpret_cast<void*>(h_movie_draw)));
+    direct_install();  // detrás de los demás: cuenta y sigue con el gancho que haya
     hooks_seal();
     logf("CoreGraphics2: %zu métodos, %zu sobre D3D11", g_methods.size(), done);
 }
@@ -1612,6 +1650,7 @@ void cg2_report(double frames) {
         m.last = now;
     }
     logf("CG2 por fotograma:%s", line.c_str());
+    direct_report(frames);
     scaleform_report(frames);
     u32 draws = 0, skipped = 0;
     {
