@@ -76,11 +76,13 @@ struct Options {
 extern Options g_opt;
 extern std::atomic<bool> g_live_dump, g_live_shot;  // system.cpp: pide guardar la pantalla
 void live_start();
+struct PadTouch { u16 x, y; u8 id; };  // un dedo en el panel táctil, de 1920x943
 struct PadState {  // pad.cpp: el mando, con los valores de la PS4
     u32 buttons = 0;
     u8 sticks[4] = {128, 128, 128, 128};  // izquierda x, y; derecha x, y
     u8 l2 = 0, r2 = 0;
-    u8 touch = 0;  // dedo en el panel: 1 a la izquierda, 2 a la derecha
+    u8 touches = 0;  // dedos en el panel, hasta 2
+    PadTouch touch[2] = {};
 };
 void pad_start();
 std::string audio_report();  // audio.cpp: línea de estado

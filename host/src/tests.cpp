@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <xinput.h>
 PadState pad_from_xinput(const XINPUT_GAMEPAD& g);  // pad.cpp
+bool pad_from_sony(const u8* r, size_t n, bool dualsense, PadState& p);  // pad.cpp
 
 #include <vector>
 
@@ -184,7 +185,23 @@ static void pad() {
     check(up.sticks[0] == 128 && up.sticks[1] <= 1 && up.sticks[2] <= 1 && up.sticks[3] == 128 && up.r2 == 255 && up.buttons == (0x4000 | 0x200), "mando: adelante, cámara a la izquierda, R2 y equis");
     g = {}, g.wButtons = XINPUT_GAMEPAD_BACK | XINPUT_GAMEPAD_RIGHT_SHOULDER;
     PadState touch = pad_from_xinput(g);
-    check(touch.buttons == 0x100000 && touch.touch == 2, "mando: Back + RB es el panel táctil derecho, sin atacar");
+    check(touch.buttons == 0x100000 && touch.touches == 1 && touch.touch[0].x == 1440, "mando: Back + RB es el panel táctil derecho, sin atacar");
+
+    u8 r[64] = {1, 128, 128, 128, 128, 0x08};  // DualShock 4 por USB, en reposo
+    r[35] = r[39] = 0x80;
+    PadState ds4;
+    check(pad_from_sony(r, 64, false, ds4) && !ds4.buttons && !ds4.touches && ds4.sticks[1] == 128, "DualShock 4: en reposo");
+    r[5] = 0x21, r[6] = 0x01, r[7] = 0x02, r[8] = 90;     // arriba y derecha, equis, L1, panel pulsado, algo de L2
+    r[35] = 5, r[36] = 0xE8, r[37] = 0x43, r[38] = 0x1F;  // un dedo en (1000, 500)
+    pad_from_sony(r, 64, false, ds4);
+    check(ds4.buttons == (0x10 | 0x20 | 0x4000 | 0x400 | 0x100000) && ds4.l2 == 90 && ds4.touches == 1 && ds4.touch[0].x == 1000 &&
+          ds4.touch[0].y == 500 && ds4.touch[0].id == 5, "DualShock 4: cruceta, botones, gatillo y un dedo");
+    u8 s[64] = {1, 0, 255, 128, 128, 200, 0, 0, 0x84, 0x20};  // DualSense por USB: abajo, triángulo, options, L2 a 200
+    s[33] = 2, s[34] = 0x7F, s[35] = 0x77, s[36] = 0x43, s[37] = 0x80;  // un dedo en (1919, 1079), de un panel de 1920x1080
+    PadState ds;
+    check(pad_from_sony(s, 64, true, ds) && ds.buttons == (0x40 | 0x1000 | 0x8) && ds.l2 == 200 && ds.sticks[0] == 0 && ds.sticks[1] == 255 &&
+          ds.touches == 1 && ds.touch[0].x == 1919 && ds.touch[0].y == 942, "DualSense: botones, palanca, gatillo y el dedo en el panel del DS4");
+    check(!pad_from_sony(s, 10, true, ds) && (s[0] = 0x31, !pad_from_sony(s, 64, true, ds)), "DualSense: otros informes, fuera");
 }
 
 int run_selftest() {

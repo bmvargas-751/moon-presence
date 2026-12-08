@@ -166,10 +166,8 @@ HLE(int, scePadReadState, (int, u8* d)) {
     if (u32(live) == 0x80808080) memcpy(d + 4, pad.sticks, 4);
     else memcpy(d + 4, &live, 4);
     d[8] = pad.l2, d[9] = pad.r2;
-    if (pad.touch) {  // un dedo, en el centro de esa mitad del panel (1920x943)
-        u16 at[2] = {u16(pad.touch == 2 ? 1440 : 480), 470};
-        d[0x34] = 1, memcpy(d + 0x3C, at, 4);
-    }
+    d[0x34] = pad.touches;  // dedos: x, y e id, 8 bytes cada uno
+    for (int i = 0; i < pad.touches; i++) memcpy(d + 0x3C + 8 * i, &pad.touch[i].x, 2), memcpy(d + 0x3E + 8 * i, &pad.touch[i].y, 2), d[0x40 + 8 * i] = pad.touch[i].id;
     float one = 1.0f;
     memcpy(d + 0x18, &one, 4);
     d[0x4C] = d[0x68] = 1;

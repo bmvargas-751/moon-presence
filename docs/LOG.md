@@ -819,3 +819,16 @@ Direcciones de BB 1.09 (`941f887a…5ae7`) y DS3 PC 1.15.2.0 (`ef5e07c5…498c`)
 | `newgame.sh` | `todo bien`, `361` s. «Ñandú» en la partida guardada (`userdata0000` y `userdata0010`). Un tramo por debajo de `29` fps, el del arranque (`24,2`) |
 
 Registros y capturas: `~/bb-work/respaldo/ime-1208`.
+
+### 2026-12-08 — DualShock 4 y DualSense por HID (#12, sin cerrar)
+
+DS3 PC 1.15.2.0 (`ef5e07c5…498c`) solo importa `XINPUT1_3.dll` y `DINPUT8.dll` (`DLUserInputManagerImpl_win32`), sin HID. Con DirectInput, un mando de Sony no vibra y su panel táctil no da posiciones. Se elige HID directo: los datos de un DualShock 4 son ya los de la PS4, y no hace falta ningún programa ni biblioteca.
+
+**Lo hecho**, en `pad.cpp`: busca cada segundo un mando de Sony por cable (`054C`: `05C4`, `09CC`, `0BA0`, `0CE6` y `0DF2`). Lee el informe `0x01` de 64 bytes: botones, palancas, gatillos y hasta 2 dedos en el panel; los del DualSense se escalan al panel del DS4 (1920x943). La vibración va por el informe de salida (`0x05` en el DS4, con la barra azul; `0x02` en el DualSense, en modo clásico). Si hay mando de Xbox y de Sony a la vez, se suman. Por Bluetooth no: lo dice el registro.
+
+| Prueba | Resultado |
+|---|---|
+| `run.sh --selftest` | `37` comprobaciones, `0` mal; 4 nuevas con informes de DS4 y DualSense hechos a mano |
+| `trip.sh --check --warp --no-draw` | `todo bien`; con solo el mando de Xbox, nada cambia |
+
+**Sin probar con un mando de verdad:** el usuario solo tiene uno de Xbox. Queda en la rama `12-sony-pads`, sin pull request.
