@@ -14,6 +14,7 @@
 #include <tuple>
 #include <vector>
 
+std::string hooks_since(std::map<HookStat*, std::pair<u64, u64>>& last, double frames, size_t n);
 namespace {
 constexpr u32 kBuckets = 10000;  // tiempos de fotograma de 0,1 ms en 0,1 ms; el último junta lo que pasa de 1 s
 std::mutex g_frame_lock;         // lo de los fotogramas
@@ -187,9 +188,10 @@ DWORD WINAPI telemetry_thread(void*) {
                 std::lock_guard frame(g_frame_lock);
                 f = g_frames;
             }
+            static std::map<HookStat*, std::pair<u64, u64>> hooks;
             if (f > last_frames)
-                logf("host por fotograma (10 s): %.1f ms de «main» y %.1f de los demás", double(m - last_main) / g_ticks_per_us / 1000 / double(f - last_frames),
-                     double(o - last_other) / g_ticks_per_us / 1000 / double(f - last_frames));
+                logf("host por fotograma (10 s): %.1f ms de «main» y %.1f de los demás; ms de main/demás:%s", double(m - last_main) / g_ticks_per_us / 1000 / double(f - last_frames),
+                     double(o - last_other) / g_ticks_per_us / 1000 / double(f - last_frames), hooks_since(hooks, double(f - last_frames), 10).c_str());
             last_main = m, last_other = o, last_frames = f;
         }
     }
@@ -290,9 +292,12 @@ SectionTime::~SectionTime() {
 void telemetry_present_begin() { g_begin = process_time_us(); }
 u64 telemetry_last_frame() { return g_end; }
 
-// --hitches: los ganchos que más tiempo de «main» y de los demás se han llevado desde la vez anterior (desde el Present).
+// --hitches: los ganchos que más tiempo de «main» y de los demás se han llevado desde el último Present.
 static std::string hooks_of_frame() {
     static std::map<HookStat*, std::pair<u64, u64>> last;
+    return hooks_since(last, 1, 7);
+}
+std::string hooks_since(std::map<HookStat*, std::pair<u64, u64>>& last, double frames, size_t n) {  // ms por fotograma
     std::vector<std::tuple<u64, u64, const char*>> top;
     for (HookStat* s = g_hook_stats.load(); s; s = s->next) {
         u64 a = s->ticks[0].load(std::memory_order_relaxed), b = s->ticks[1].load(std::memory_order_relaxed);
@@ -303,9 +308,9 @@ static std::string hooks_of_frame() {
     std::sort(top.begin(), top.end(), [](auto& a, auto& b) { return std::get<0>(a) + std::get<1>(a) > std::get<0>(b) + std::get<1>(b); });  // por el total
     std::string out;
     char b[96];
-    for (size_t i = 0; i < top.size() && i < 7; i++)
-        snprintf(b, sizeof b, "%s %s %.1f/%.1f", i ? "," : "", std::get<2>(top[i]), double(std::get<0>(top[i])) / g_ticks_per_us / 1000,
-                 double(std::get<1>(top[i])) / g_ticks_per_us / 1000), out += b;
+    for (size_t i = 0; i < top.size() && i < n; i++)
+        snprintf(b, sizeof b, "%s %s %.1f/%.1f", i ? "," : "", std::get<2>(top[i]), double(std::get<0>(top[i])) / g_ticks_per_us / 1000 / frames,
+                 double(std::get<1>(top[i])) / g_ticks_per_us / 1000 / frames), out += b;
     return out;
 }
 
@@ -325,6 +330,14 @@ void telemetry_frame() {  // en cada Present, siempre desde el mismo hilo
     last = now, g_end = now, g_presenter = GetCurrentThreadId();
 }
 
+static DWORD WINAPI profile_thread(void*) {  // --profile: cada 10 ms; el archivo, cada 30 s y al cerrar
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    for (u64 n = 1;; n++) {
+        Sleep(10);
+        profile_sweep();
+        if (n % 3000 == 0) profile_write();
+    }
+}
 void telemetry_start() {
     g_csv = _wfopen((g_opt.out + L"\\telemetry.csv").c_str(), L"wb");
     if (!g_csv) return logf("telemetría: no se puede escribir telemetry.csv");
@@ -338,11 +351,13 @@ void telemetry_start() {
         g_ticks_per_us = double(__rdtsc() - c0) / double(process_time_us() - t0);
         CloseHandle(CreateThread(nullptr, 0, hitch_thread, nullptr, 0, nullptr));
     }
+    if (g_opt.profile) CloseHandle(CreateThread(nullptr, 0, profile_thread, nullptr, 0, nullptr));
 }
 
 // Al cerrar: el resumen por última vez. Desde un fallo, el candado puede tenerlo otro hilo; se espera poco.
 void telemetry_close(const char* why) {
     if (!g_started) return;
+    if (g_opt.profile) profile_write();
     if (g_opt.twins) cg2_dump_twins();
     for (int i = 0; i < 20; i++) {
         if (std::unique_lock lock(g_lock, std::try_to_lock); lock.owns_lock()) return write_summary(why);
