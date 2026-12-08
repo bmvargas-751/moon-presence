@@ -99,7 +99,8 @@ void packet(Queue& q, u32 op, const u32* b, u32 n, int depth) {
             }
             break;
         }
-        case 0x46:  // EVENT_WRITE: cuenta de píxeles de una consulta de visibilidad; entre principio y fin crece: visible
+        case 0x46:  // EVENT_WRITE: cuenta de píxeles de una consulta de visibilidad; entre principio y fin crece: visible.
+                    // cg2.cpp la cambia por la de D3D11 si la hay
             if (n >= 3 && ((b[0] >> 8) & 0xF) == 1 && valid(address(b[1], b[2]))) {
                 static std::atomic<u64> count;
                 u64 now = (count += 100000) | 1ull << 63;

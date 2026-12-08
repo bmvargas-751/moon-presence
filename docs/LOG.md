@@ -648,3 +648,25 @@ Direcciones de BB 1.09 (`941f887a…5ae7`).
 | Color medio de las 6 viñetas de `walk.png` | entre dos pasadas del mismo ejecutable, hasta `6` puntos de 255; la nueva queda en ese margen, a `1`–`2` de una de las 12:51 |
 
 Aquí origen, destino y vista miden `1920x1080`, y cada píxel se lee en el centro de su texel. Por eso punto y lineal dan lo mismo, y la imagen no cambia. El arreglo quita el aviso y pone lo que pide el shader.
+
+### 2026-12-07 — Consultas de visibilidad con D3D11 (#4)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`).
+
+**Lo medido.**
+- **DS3 PC.** `CGDevice::CreateQuery` (`0x141926110`), `CGDeviceContext::Begin` (`0x141921960`), `End` (`0x1419219d0`) y `GetData` (`0x141921a10`) son envoltorios de D3D11. GetData pasa `DONOTFLUSH` si su último argumento es `0`, y da `0` con `S_OK` y `10` con `S_FALSE`.
+- **BB.** Las mismas cuatro (`0x21674f0`, `0x2169ec0`, `0x216a070`, `0x216a2f0`) escriben PM4 y leen la memoria de la GPU. Mismos códigos de vuelta. Clase `1` = píxeles: 8 parejas (principio, fin) de `u64`, con el bit 63 al estar escritas. La cuenta es la suma de `fin − principio`.
+- **El motor espera.** Cada consulta tiene estado (`+0x18`): `1` pedida, `3` en vuelo, `4` con resultado. Mientras está en `3` pregunta en cada fotograma sin cambiar lo que decidió (`0x800e2f190`, `0x802285e10`, `0x802288da0`). Con `10` píxeles o menos esconde el grupo y vuelve a pedir (`0x802287920`).
+
+**Lo hecho.** `cg2.cpp` crea una `D3D11_QUERY_OCCLUSION` para cada consulta de clase `1`. Hace Begin y End en el contexto del motor, y GetData en el inmediato. Si un dibujo de dentro no llega a D3D11, con `--no-draw` por ejemplo, o si la respuesta tarda más de `8` fotogramas, se queda la cuenta de `gpu.cpp`, que dice «visible». Las otras clases no cambian. En el registro, una línea nueva: `visibilidad: … respuestas por fotograma, … tapadas, … tardías`.
+
+| Prueba | Antes | Ahora |
+|---|---|---|
+| `trip.sh --check --warp --no-draw` | — | `todo bien`, `0` respuestas: todas por `gpu.cpp` |
+| `trip.sh --check --warp`, dibujando | — | `0` avisos del validador y de la capa, `0` errores de GetData. A `1` fps no llega a la clínica |
+| `trip.sh` en la NVIDIA, dibujos por fotograma en el Sueño | `754`–`795` | `723`–`778`; `9,8` respuestas, `8,2` tapadas |
+| Ídem, en la clínica | `1.475` | `1.400`; `28,6` respuestas, `25,3` tapadas |
+| Vuelta de cámara en el Sueño, 8 capturas, los dos ejecutables | `732`–`790` | `723`–`779`; pilares y verja en las 8, igual que antes |
+| `newgame.sh` | hasta `1.676` | hasta `1.654`; `361` s, `0` caídas, `0` saltados, `0` tardías, sin capturas negras |
+
+`0` caídas en todas, y `30` fps, el tope, igual que antes. La bajada es de un `3` a un `5` %: en estos sitios el motor solo pregunta por `10` a `30` grupos por fotograma. Instalado. Registros y capturas: `~/bb-work/respaldo/occlusion-1207`.
