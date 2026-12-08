@@ -4,10 +4,12 @@
 // marcas de fin, esperas, escrituras y copias de memoria. La fase 5 sustituye CoreGraphics2 y lo quita.
 // Un hilo por cola: las colas se esperan unas a otras con WAIT_REG_MEM.
 #include "common.h"
+#include "hook.h"
 #include "video.h"
 
 #include <condition_variable>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -36,6 +38,9 @@ struct Listener { Equeue* eq; u64 id; void* udata; };
 std::mutex g_listen_lock;
 std::vector<Listener> g_listeners;
 std::atomic<u32> g_seen[256];  // paquetes por código, para el informe
+enum Did { kLabel, kNopLabel, kWrite, kWait, kZpass, kCopy, kFill, kInterrupt, kDids };
+std::atomic<u32> g_did[kDids];  // lo que se hace de verdad (--gpu-sources); kWait: esperas que no se cumplían al llegar
+const char* const kDidNames[kDids] = {"marcas", "marcas de NOP", "escrituras", "esperas", "cuentas de píxeles", "copias", "rellenos", "avisos"};
 std::mutex g_queues_lock;
 std::vector<Queue*> g_queues;  // 0: gráfica; las demás, de cómputo por orden de alta
 
@@ -46,10 +51,12 @@ bool valid(u64 a) { return a >= 0x800000000 && a < 0x2000000000; }  // módulos,
 
 void interrupt() {
     std::lock_guard lock(g_listen_lock);
+    if (!g_listeners.empty()) g_did[kInterrupt]++;
     for (Listener& l : g_listeners) equeue_post(l.eq, {l.id, -14, 0x20, 0, i64(l.id), l.udata});
 }
 void write_label(u64 at, u32 sel, u32 lo, u32 hi) {
     if (!valid(at) || !sel) return;
+    g_did[kLabel]++;
     if (sel == 1) *reinterpret_cast<std::atomic<u32>*>(at) = lo;
     else *reinterpret_cast<std::atomic<u64>*>(at) = sel == 2 ? (u64(hi) << 32 | lo) : gpu_clock();
 }
@@ -71,7 +78,7 @@ void packet(Queue& q, u32 op, const u32* b, u32 n, int depth) {
     g_seen[op]++;
     switch (op) {
         case 0x10:  // NOP: el motor marca así dónde va el cambio de búfer, a veces con una marca
-            if (n >= 4 && (b[0] == 0x68750778 || b[0] == 0x68750781)) write_label(address(b[1], b[2]), 1, b[3], 0);
+            if (n >= 4 && (b[0] == 0x68750778 || b[0] == 0x68750781)) g_did[kNopLabel]++, write_label(address(b[1], b[2]), 1, b[3], 0);
             break;
         case 0x33: case 0x3F:  // INDIRECT_BUFFER
             if (n >= 3 && depth < 4) run(q, reinterpret_cast<const u32*>(address(b[0], b[1])), b[2] & 0xFFFFF, depth + 1);
@@ -80,6 +87,7 @@ void packet(Queue& q, u32 op, const u32* b, u32 n, int depth) {
             u32 dst = (b[0] >> 8) & 0xF;
             if (n < 4 || (dst != 1 && dst != 2 && dst != 5) || !valid(address(b[1], b[2]))) break;
             auto* to = reinterpret_cast<std::atomic<u32>*>(address(b[1], b[2]));
+            g_did[kWrite]++;
             for (u32 i = 3; i < n; i++) (b[0] >> 16 & 1) ? to[0] = b[i] : to[i - 3] = b[i];
             break;
         }
@@ -88,6 +96,7 @@ void packet(Queue& q, u32 op, const u32* b, u32 n, int depth) {
             auto* at = reinterpret_cast<std::atomic<u32>*>(address(b[1] & ~3u, b[2]));
             u64 start = process_time_us();
             bool told = false;
+            if (!compare(b[0] & 7, at->load() & b[4], b[3])) g_did[kWait]++;
             for (int spin = 0; !compare(b[0] & 7, at->load() & b[4], b[3]); spin++) {
                 if (spin < 1000) { YieldProcessor(); continue; }
                 Sleep(spin < 2000 ? 0 : 1);
@@ -104,6 +113,7 @@ void packet(Queue& q, u32 op, const u32* b, u32 n, int depth) {
             if (n >= 3 && ((b[0] >> 8) & 0xF) == 1 && valid(address(b[1], b[2]))) {
                 static std::atomic<u64> count;
                 u64 now = (count += 100000) | 1ull << 63;
+                g_did[kZpass]++;
                 for (int rb = 0; rb < 8; rb++) *reinterpret_cast<u64*>(address(b[1], b[2]) + 16 * rb) = now;
             }
             break;
@@ -125,6 +135,7 @@ void packet(Queue& q, u32 op, const u32* b, u32 n, int depth) {
             u32 src = (b[0] >> 29) & 3, dst = (b[0] >> 20) & 3, bytes = b[5] & 0x1FFFFF;
             if (dst == 1 || src == 1 || !valid(address(b[3], b[4]))) break;  // memoria interna o registros (0x3022c)
             auto* to = reinterpret_cast<u32*>(address(b[3], b[4]));
+            g_did[src == 2 ? kFill : kCopy]++;
             if (src == 2) for (u32 i = 0; i < bytes / 4; i++) to[i] = b[1];
             else if (valid(address(b[1], b[2]))) memmove(to, reinterpret_cast<void*>(address(b[1], b[2])), bytes);
             break;
@@ -190,6 +201,53 @@ void submit(u32 count, u32* const* dcb, const u32* sizes, Work&& w) {
 
 }  // namespace
 
+// ---- Depuración (--gpu-sources, #6): las funciones del eboot que escriben los paquetes que se atienden aquí, y desde
+// dónde se las llama (BB 1.09, 941f887a…). Cada 10 s: paquetes por fotograma en run.log y, en out/gpu-sources.txt,
+// la cuenta por función y vuelta.
+namespace {
+const struct { u64 rva; const char* name; } kSources[] = {
+    {0x10778F0, "eop"}, {0x1077B30, "wait"}, {0x1078320, "eos"}, {0x108B0F0, "release_cs"}, {0x108B430, "wait_cs"},
+    {0x1073B80, "write"}, {0x1073CE0, "write2"}, {0x1073E60, "dma"}, {0x1073F50, "dma2"}, {0x108A150, "dma_cs"}, {0x108A240, "dma_cs2"},
+    {0x1075DA0, "event"}, {0x1077850, "event2"}, {0x1077660, "event_wait"}, {0x1074B50, "event3"}, {0x108A680, "event_cs"},
+    {0x10784A0, "flip"}, {0x1078500, "flip_label"}, {0x108B330, "indirect"},
+};
+std::mutex g_sources_lock;
+std::map<std::pair<u32, u64>, u64> g_sources;  // (función, vuelta como RVA) -> llamadas
+u64 g_base;
+u32 g_seen_last[256];
+GUEST void spy_source(u64 id, u64* regs) {
+    u64 back = *reinterpret_cast<const u64*>(regs[6]) - g_base;
+    std::lock_guard lock(g_sources_lock);
+    g_sources[{u32(id), back}]++;
+}
+}  // namespace
+void gpu_sources_install() {
+    if (!g_opt.gpu_sources) return;
+    g_base = u64(module_by_id(1)->base);
+    for (u32 i = 0; i < std::size(kSources); i++) hook_spy(kSources[i].rva, spy_source, i);
+}
+void gpu_sources_report(double frames) {
+    if (!g_opt.gpu_sources) return;
+    std::string line;
+    char buf[48];
+    for (int i = 0; i < 256; i++) {
+        u32 now = g_seen[i].load();
+        if (now != g_seen_last[i]) snprintf(buf, sizeof buf, " %#x:%.1f", i, (now - g_seen_last[i]) / std::max(frames, 1.0)), line += buf;
+        g_seen_last[i] = now;
+    }
+    logf("GPU: paquetes por fotograma:%s", line.c_str());
+    line.clear();
+    for (int i = 0; i < kDids; i++) snprintf(buf, sizeof buf, "%s %s %.1f", i ? "," : "", kDidNames[i], g_did[i].exchange(0) / std::max(frames, 1.0)), line += buf;
+    logf("GPU: hecho por fotograma:%s", line.c_str());
+    FILE* f = _wfopen((g_opt.out + L"\\gpu-sources.txt").c_str(), L"wb");
+    if (!f) return;
+    {
+        std::lock_guard lock(g_sources_lock);
+        for (auto& [k, n] : g_sources) fprintf(f, "%s\t%llx\t%llu\n", kSources[k.first].name, 0x800000000ull + k.second, n);
+    }
+    fclose(f);
+}
+
 void gpu_report() {
     std::string line;
     for (int i = 0; i < 256; i++) if (g_seen[i]) line += " " + std::to_string(i) + ":" + std::to_string(g_seen[i].load());
@@ -247,6 +305,7 @@ HLE(void, sceGnmDingDong, (u32 id, u32 next)) {
 }
 
 HLE(int, sceGnmAddEqEvent, (Equeue* eq, u64 id, void* udata)) {
+    logf("GPU: aviso de fin pedido desde eboot+%#llx (id %llu)", u64(__builtin_return_address(0)) - u64(module_by_id(1)->base), id);
     std::lock_guard lock(g_listen_lock);
     g_listeners.push_back({eq, id, udata});
     return 0;

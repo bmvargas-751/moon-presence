@@ -1621,6 +1621,7 @@ void cg2_install() {
     o_gnm_dispatch = reinterpret_cast<Fn>(hook_function(0x1074C50, reinterpret_cast<void*>(h_gnm_dispatch)));
     o_movie_draw = reinterpret_cast<Fn>(hook_function(0x28FE7C0, reinterpret_cast<void*>(h_movie_draw)));
     direct_install();  // detrás de los demás: cuenta y sigue con el gancho que haya
+    gpu_sources_install();
     hooks_seal();
     logf("CoreGraphics2: %zu métodos, %zu sobre D3D11", g_methods.size(), done);
 }

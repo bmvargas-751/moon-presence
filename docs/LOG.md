@@ -699,3 +699,19 @@ Con DS3: solo `0x21d2dd0` y `0x21d5f80` tienen pareja en DS3 PS4 (`0x802150c90`,
 | Aviso de HAL de los menús | ninguno |
 
 No hay nada que sustituir. El patio no se ha medido (hay que pasar la bestia), pero está en el mismo mapa que la clínica, `m24_01`. La predicación queda en el #24, para cuando aparezca. Los dos envíos de contexto, anotados en el #6. Registros: `~/bb-work/respaldo/gnm-direct-1208`.
+
+### 2026-12-08 — Qué usa todavía el juego de `gpu.cpp` (#6, inventario)
+
+Direcciones de BB 1.09 (`941f887a…5ae7`). Opción nueva, `--gpu-sources`: cuenta lo que `gpu.cpp` hace de verdad y desde dónde se llama a cada función de Gnm que escribe esos paquetes (`out/gpu-sources.txt`). Medido en `trip.sh --warp --no-draw`, `todo bien`; cifras por fotograma en la clínica.
+
+| Hecho por `gpu.cpp` | Por fotograma | Quién lo lee |
+|---|---|---|
+| Marcas de fin | `300`–`575` | Leído: la CPU, en `Map` (`0x2169c30` espera en un bucle), en la cola de liberación de CG2 (`0x26aa5a0` y 3 más, ~`96`), en las vallas de Scaleform (`0x3a17e0`) y de YEBIS, y en `GetData`. ~`154` son de `0x26b09e0`, que la GPU espera ella misma |
+| Esperas | `160`; `0` sin cumplir al llegar | Nadie |
+| Escrituras | `43`, de la capa D3D11 de YEBIS | Sin lector conocido |
+| Cuentas de píxeles | `4`–`34` | `GetData`, como reserva del #4 |
+| Copias y rellenos | `10`–`25`, de los dispatch y `CopyStructureCount` | Sin lector conocido |
+| Cambio de búfer | `1` | `video_flip` |
+| Avisos | `0`: `sceGnmAddEqEvent` no se llama | — |
+
+Los `560` `DMA_DATA` por fotograma de `0x26bc320` van a un registro (`0x3022c`) y ya se saltaban. El patio (#5), medido con una copia de la partida del usuario: `0` grupos con consulta, `0` predicaciones. Registros: `~/bb-work/respaldo/gpu-inventory-1208`.
