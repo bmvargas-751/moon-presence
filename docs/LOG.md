@@ -730,3 +730,16 @@ Direcciones de BB 1.09 (`941f887a…5ae7`). Decidido con el usuario: en lugar de
 | `newgame.sh` | `361` s, hasta `1.659` dibujos | `361` s, hasta `1.651`; `0` caídas, `0` saltados, sin capturas negras; introducción hasta `40.727` ms |
 
 Los tramos por debajo de `29` fps de la partida nueva son los de siempre: al arrancar (`24,4`) y en la introducción (`28,9`). Registros y capturas: `~/bb-work/respaldo/no-gpu-1208`.
+
+### 2026-12-08 — Examen con DS3: el agua y la copia de sombras (#7)
+
+Método: cuando el GCN de PS4 y el DXBC de From parecen hacer lo mismo, se mide por dentro. Se parchea el DXBC de From para que una salida dé un valor intermedio (con su suma de comprobación recalculada) y se compara con el mismo valor de nuestro HLSL. Para separar partes, una copia de `bbdiff` rellena con un valor fijo las texturas que se le digan, en los dos lados.
+
+| Shader | Qué pasaba | Arreglo |
+|---|---|---|
+| 18 de agua: `water`, `waterinteraction`, `waterbumptri…` en `fwd` y `gbuf` | Con `g_WaterInteractTexture` plana salían iguales. Medido: las dos derivadas normalizadas de la interacción daban el signo contrario. El compilador de PS4 niega la posición con `v_mov_b32` en VOP3 con `neg`, y `hlsl.py` lo copiaba sin el signo | `mov_b32` en VOP3 con `neg` o `abs`: cambiar el bit de signo, como hace el hardware |
+| `fxaa3hq` | El mismo fallo. El diario del 2026-12-07 lo achacaba a los umbrales de From | El mismo |
+| `gxflver_water_velo_[a]` | Si mueren todos los píxeles, el GCN exporta con `exec = 0`, que en PS4 los descarta; nosotros escribíamos `0`. La máscara de píxeles vivos solo se reconocía antes de la palabra 12, y aquí se guarda en la 12 | También cuenta el `mov_b64 sX, exec` que va justo antes de `wqm_b64 exec, exec` |
+| `GXRend_CopyShadowMapDepth` | Nuestra traducción es igual que el DXBC de From pasado a mano, y esa versión también da distinto. Medido: el `1` de From sale de su última instrucción (`mov oDepth, 1`, tras `discard_nz`), que según D3D esos píxeles ya no ejecutan porque salieron antes con `retc_nz`. Al parchearla a `0.25`, cambian los `180` píxeles distintos; al parchear la primera, ninguno | Ninguno: es WARP ejecutando el DXBC de From. BB no tiene este shader |
+
+Examen completo: `2.013` iguales, `36` distintos y `186` sin comparar (antes `1.993`, `56` y `186`). Ningún par empeora. BB, traducido de nuevo: sus `4.695` shaders (escena y eboot) salen idénticos, así que en el juego no cambia nada y no hace falta rehacer los paquetes.

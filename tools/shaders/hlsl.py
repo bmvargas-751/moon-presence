@@ -647,6 +647,14 @@ class Translator:
         if op in ("madmk_f32", "madak_f32"):
             a, k = self.srcs(i, "f"), self.f(255, f["k"])
             return self.setf(i, f"{a[0]} * {k} + {a[1]}" if op == "madmk_f32" else f"{a[0]} * {a[1]} + {k}")
+        if op == "mov_b32" and i.enc == "VOP3" and (f.get("neg", 0) & 1 or f.get("abs", 0) & 1 or f.get("omod") or f.get("clamp")):
+            # Con modificadores, el bit de signo cambia como en las de coma flotante (el agua de DS3 niega así la posición)
+            e = self.u(f["src"][0], f.get("lit"))
+            if f.get("abs", 0) & 1:
+                e = f"({e} & 0x7fffffffu)"
+            if f.get("neg", 0) & 1:
+                e = f"({e} ^ 0x80000000u)"
+            return self.setf(i, f"asfloat({e})") if f.get("omod") or f.get("clamp") else self.setv(f["dst"], e)
         if op in ("mov_b32", "readfirstlane_b32"):
             s = f["src"][0]
             e, lit = self.u(s, f.get("lit")), f.get("lit") if s == 255 else s - 128 if 128 <= s <= 192 else None
@@ -837,8 +845,10 @@ class Translator:
                 hi = self.reg(src[0] + 1)
                 self.sets(d, self.reg(src[0]))
                 return self.sets(d + 1, hi)
-            if self.stage == "PS" and src[0] == EXEC and self.live is None and i.pc < 12:
-                self.live = d  # píxeles vivos, antes de completar el quad
+            k = self.index[i.pc] + 1
+            wqm = k < len(self.insts) and self.insts[k].op == "wqm_b64" and self.insts[k].f["dst"] == EXEC
+            if self.stage == "PS" and src[0] == EXEC and self.live is None and (i.pc < 12 or wqm):
+                self.live = d  # píxeles vivos, antes de completar el quad (el agua de DS3 lo guarda en la palabra 12)
             return self.mask(d, ALL if t else ex(src[0]), t)
         if op.endswith("saveexec_b64"):
             t0, t1 = self.exec_true, self.is_true(src[0])
