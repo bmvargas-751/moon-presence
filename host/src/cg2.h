@@ -27,6 +27,9 @@ struct Twin {
     u32 wanted = 0;                 // YEBIS: formato con que la envuelve
     u32 patch = 1;                  // Shader: puntos de entrada, si es un HS
     u16 named[16]{};                // Shader: muestreador del motor que declara From en cada ranura (named_samplers)
+    u64 sent = 0, lost = 0;         // Query: dibujos del contexto, mandados y no, en el Begin
+    u32 ended = 0;                  // Query: fotograma del último End, más uno; 0, ninguno
+    bool doubt = false;             // Query: algún dibujo de dentro no llegó a D3D11
 };
 extern ID3D11Device* g_dev;
 extern ID3D11DeviceContext* g_imm;

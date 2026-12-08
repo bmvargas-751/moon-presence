@@ -646,6 +646,7 @@ struct Ctx {
     u32 generation[2]{};
     std::vector<Piece> written; // por el juego, desde el último dibujo
     u32 draws = 0, skipped = 0;
+    u64 sent = 0, lost = 0;    // lo mismo, sin volver a 0: lo miran las consultas de visibilidad
     std::vector<Mark> marks;   // depuración (--gpu-marks)
     u32 named[6]{};            // por etapa: ranuras vacías con el muestreador del motor puesto (named_samplers)
 };
@@ -868,7 +869,7 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
     if (all || memcmp(n.scissors, w.scissors, sizeof n.scissors)) c->d3d->RSSetScissorRects(16, w.scissors), memcpy(n.scissors, w.scissors, sizeof n.scissors);
     if (all || n.blend != w.blend || memcmp(n.factor, w.factor, 16)) c->d3d->OMSetBlendState(blend_state(w.blend), w.factor, ~0u), n.blend = w.blend, memcpy(n.factor, w.factor, 16);
     if (all || n.depth != w.depth || n.ref != w.ref) c->d3d->OMSetDepthStencilState(depth_state(w.depth), w.ref), n.depth = w.depth, n.ref = w.ref;
-    return ok ? (c->draws++, true) : (c->skipped++, false);
+    return ok ? (c->draws++, c->sent++, true) : (c->skipped++, c->lost++, false);
 }
 template <class T> static T* view(u64 p) { return object<T>(p, Kind::View); }
 static void trace_draw(u64 a0, u64 st, const char* what, u64 a, u64 b, u64 c) {
@@ -1248,6 +1249,61 @@ static void execute(Ctx* c, u64 list) {
     }
 }
 HOOK(Ctx_ExecuteCommandList) { CALL(Ctx_ExecuteCommandList); flush_maps(c), execute(c, a2); return r; }
+
+// ---- Consultas de visibilidad (BB 1.09, 941f887a…). El motor dibuja la caja de cada grupo de objetos dentro de una
+// (0x802285e10) y, con 10 píxeles o menos, no dibuja el grupo (0x802287920). Como en DS3 PC (CGDeviceContext::GetData,
+// 0x141921a10), van a D3D11: GetData da 0 con la cuenta, o 10 si aún no está, y el motor pregunta otra vez al fotograma
+// siguiente sin cambiar lo que ya decidió. Las demás clases siguen con la cuenta de gpu.cpp, que dice «visible».
+static constexpr u32 kOcclusion = 1;  // clase de consulta de CG2; no coincide con D3D11_QUERY a partir de la 5
+static constexpr u32 kPatience = 8;   // fotogramas: después, la de gpu.cpp
+static std::atomic<u32> g_answered, g_hidden, g_late;
+static Twin* occlusion(u64 p) {
+    Twin* t = twin(p);
+    return t && t->kind == Kind::Query && t->obj ? t : nullptr;
+}
+HOOK(Dev_CreateQuery) {  // salida, descripción (clase, opciones)
+    u64 r = o_Dev_CreateQuery(PASS);
+    if (u32(r) || !a1 || !a2 || *PTR(u32, a2) != kOcclusion) return r;
+    D3D11_QUERY_DESC d{D3D11_QUERY_OCCLUSION, 0};
+    ID3D11Query* q = nullptr;
+    if (HRESULT hr = g_dev->CreateQuery(&d, &q); FAILED(hr)) return complain("CreateQuery de visibilidad: %08lx", hr), r;
+    put(*PTR(u64, a1), Kind::Query, q, false);
+    return r;
+}
+HOOK(Ctx_Begin) {  // estado, consulta
+    CALL(Ctx_Begin);
+    if (Twin* t = occlusion(a2)) c->d3d->Begin(static_cast<ID3D11Query*>(t->obj)), t->sent = c->sent, t->lost = c->lost;
+    return r;
+}
+HOOK(Ctx_End) {
+    CALL(Ctx_End);
+    if (Twin* t = occlusion(a2)) {
+        c->d3d->End(static_cast<ID3D11Query*>(t->obj));
+        t->doubt = g_opt.no_draw || c->lost != t->lost || c->sent == t->sent;
+        t->ended = g_presents + 1;
+    }
+    return r;
+}
+HOOK(Ctx_GetData) {  // estado, consulta, salida, tamaño, vaciar
+    u64 r = o_Ctx_GetData(PASS);
+    Twin* t = occlusion(a2);
+    if (!t || !t->ended || t->doubt) return r;
+    u64 n = 0;
+    HRESULT hr;
+    {
+        std::lock_guard lock(g_imm_lock);
+        hr = g_imm->GetData(static_cast<ID3D11Query*>(t->obj), &n, sizeof n, u8(a5) ? 0 : D3D11_ASYNC_GETDATA_DONOTFLUSH);
+    }
+    if (hr == S_OK) {
+        if (a3 && u32(a4) >= sizeof n) *PTR(u64, a3) = n;
+        g_answered++, g_hidden += n <= 10;
+        return 0;
+    }
+    if (FAILED(hr)) complain("GetData de visibilidad: %08lx", hr);
+    if (g_presents + 1 - t->ended < kPatience) return 10;
+    g_late++;
+    return r;
+}
 HOOK(Ctx_ExecuteCommandLists) {
     CALL(Ctx_ExecuteCommandLists);
     flush_maps(c);
@@ -1481,7 +1537,7 @@ static const struct { const char* id; void* fn; void** orig; } g_hooks[] = {
     H(Ctx_Draw), H(Ctx_DrawIndexed), H(Ctx_DrawInstanced), H(Ctx_DrawIndexedInstanced), H(Ctx_DrawInstancedIndirect), H(Ctx_DrawIndexedInstancedIndirect),
     H(Ctx_ClearState), H(Ctx_CopyStructureCount), H(Ctx_CopyResource), H(Ctx_CopySubresourceRegion),
     H(Ctx_UpdateSubresource), H(Ctx_ResolveSubresource), H(Ctx_Map), H(Ctx_FinishCommandList), H(Ctx_ExecuteCommandList),
-    H(Ctx_ExecuteCommandLists), H(Swap_Present),
+    H(Ctx_ExecuteCommandLists), H(Swap_Present), H(Dev_CreateQuery), H(Ctx_Begin), H(Ctx_End), H(Ctx_GetData),
 };
 
 // Vídeos (movie.cpp). El reproductor de PS4 (0x28FE7C0 en 1.09, 941f887a…; en DS3 PS4, 0x800455440) pide el fotograma y lo copia a
@@ -1578,4 +1634,6 @@ void cg2_report(double frames) {
     logf("D3D: memoria de la gráfica: %llu MB de %llu; compartida, %llu MB", local.CurrentUsage >> 20, local.Budget >> 20, shared.CurrentUsage >> 20);
     logf("D3D: %.0f dibujos por fotograma, %.0f saltados; %zu gemelos; %u shaders sin traducir; dispositivo %08lx", draws / std::max(frames, 1.0),
          skipped / std::max(frames, 1.0), size_t(g_live), g_missing.load(), g_dev->GetDeviceRemovedReason());
+    logf("D3D: visibilidad: %.1f respuestas por fotograma, %.1f tapadas, %u tardías", g_answered.exchange(0) / std::max(frames, 1.0),
+         g_hidden.exchange(0) / std::max(frames, 1.0), g_late.exchange(0));
 }
