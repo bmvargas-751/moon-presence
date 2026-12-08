@@ -3,6 +3,7 @@
 #include "cg2.h"
 
 #include <psapi.h>
+#include <intrin.h>
 
 #include <algorithm>
 #include <bit>
@@ -18,10 +19,11 @@ constexpr u32 kBuckets = 10000;  // tiempos de fotograma de 0,1 ms en 0,1 ms; el
 std::mutex g_frame_lock;         // lo de los fotogramas
 u32 g_hist[kBuckets];
 u64 g_second_us, g_second_n, g_second_max, g_second_late, g_frames, g_worst;  // late: de más de 40 ms
-struct Slow { u64 from, begin, end; };  // --hitches: fin del Present anterior, entrada en este y fin
+struct Slow { u64 from, begin, end, draws, host_main, host_other; std::string hooks; };  // --hitches: fin del Present anterior, entrada en este y fin; dibujos y ciclos dentro de los ganchos del fotograma
 std::vector<Slow> g_slow;               // con g_frame_lock
 std::atomic<u64> g_begin, g_end;        // del Present en curso y del último
 std::atomic<DWORD> g_presenter;
+double g_ticks_per_us = 1;  // ciclos del procesador por microsegundo, medidos al arrancar (--hitches)
 
 struct Sample { double t, ws, priv, gpu; };
 std::mutex g_lock;  // el resto
@@ -158,27 +160,47 @@ DWORD WINAPI telemetry_thread(void*) {
         GetProcessHandleCount(GetCurrentProcess(), &handles);
         Cg2Counts c;
         cg2_counts(c);
-        double guest = double(memory_guest_bytes()) / 1048576, heaps = 0;  // la del juego; la de los montones de Windows (CRT, D3D11, controlador)
-        std::vector<HANDLE> heap(GetProcessHeaps(0, nullptr) + 16);
-        heap.resize(GetProcessHeaps(DWORD(heap.size()), heap.data()));
-        for (HANDLE h : heap)
-            if (HEAP_SUMMARY hs{sizeof hs, 0, 0, 0, 0}; HeapSummary(h, 0, &hs)) heaps += double(hs.cbCommitted) / 1048576;
+        double guest = double(memory_guest_bytes()) / 1048576;  // la que mapea el juego
+        std::string heaps;  // la de los montones de Windows (CRT, D3D11, controlador). Solo con --census: HeapSummary recorre cada
+        if (g_opt.census) {  // montón con él bloqueado, unos 150 ms en que nadie puede pedir memoria: un tirón por segundo (#34)
+            std::vector<HANDLE> heap(GetProcessHeaps(0, nullptr) + 16);
+            heap.resize(GetProcessHeaps(DWORD(heap.size()), heap.data()));
+            double mb = 0;
+            for (HANDLE h : heap)
+                if (HEAP_SUMMARY hs{sizeof hs, 0, 0, 0, 0}; HeapSummary(h, 0, &hs)) mb += double(hs.cbCommitted) / 1048576;
+            heaps = std::to_string(llround(mb));
+        }
         std::lock_guard lock(g_lock);
         double t = double(process_time_us()) / 1e6, ws = double(m.WorkingSetSize) / 1048576, priv = double(m.PrivateUsage) / 1048576, gpu = double(c.gpu) / 1048576;
         g_samples.push_back({t, ws, priv, gpu});
         g_last = c;
-        fprintf(g_csv, "%llu,%llu,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%llu,%.0f,%.0f\n", second, count, count ? sum / 1000.0 / double(count) : 0.0,
+        fprintf(g_csv, "%llu,%llu,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%llu,%.0f,%s\n", second, count, count ? sum / 1000.0 / double(count) : 0.0,
                 max / 1000.0, ws, priv, gpu, double(c.gpu_shared) / 1048576, c.kinds[1], c.kinds[2], c.kinds[3], c.kinds[4], c.kinds[5], c.kinds[6],
-                c.kinds[7], c.kinds[8], c.made[5], handles, late, guest, heaps);
+                c.kinds[7], c.kinds[8], c.made[5], handles, late, guest, heaps.c_str());
         fflush(g_csv);
         if (second % 10 == 0) write_summary(nullptr);
         if (g_opt.census && second % 60 == 0) write_census(second);
+        if (g_opt.hitches && second % 10 == 0) {  // lo normal, para comparar con los tirones
+            static u64 last_main, last_other, last_frames;
+            u64 m = g_host_ticks[0], o = g_host_ticks[1], f;
+            {
+                std::lock_guard frame(g_frame_lock);
+                f = g_frames;
+            }
+            if (f > last_frames)
+                logf("host por fotograma (10 s): %.1f ms de «main» y %.1f de los demás", double(m - last_main) / g_ticks_per_us / 1000 / double(f - last_frames),
+                     double(o - last_other) / g_ticks_per_us / 1000 / double(f - last_frames));
+            last_main = m, last_other = o, last_frames = f;
+        }
     }
 }
 // --hitches: mientras un fotograma va tarde (más de 40 ms desde el último Present), dónde está el hilo que presenta,
 // cada 4 ms. Si el fotograma pasa de 60 ms, una línea con los tres sitios más vistos.
+// También los demás hilos del juego: los que en el tirón no están esperando, y «main» siempre, con su sitio más visto.
 DWORD WINAPI hitch_thread(void*) {
     std::vector<std::pair<u64, std::string>> samples;  // cuándo y dónde
+    struct Busy { u64 t; std::string thread, place; };
+    std::vector<Busy> busy;                            // los demás hilos, cuando no esperan
     u32 told = 0;
     for (;;) {
         Sleep(4);
@@ -198,30 +220,108 @@ DWORD WINAPI hitch_thread(void*) {
             std::sort(top.rbegin(), top.rend());
             std::string line;
             for (size_t i = 0; i < top.size() && i < 3; i++) line += " | " + std::to_string(top[i].first) + "× " + top[i].second;
+            std::map<std::string, std::map<std::string, u32>> others;
+            for (auto& b : busy)
+                if (b.t >= s.from && b.t <= s.end) others[b.thread][b.place]++;
+            std::string rest;
+            for (auto& [thread, at] : others) {
+                u32 total = 0;
+                auto most = at.begin();
+                std::map<std::string, u32> modules;  // dónde estaba la instrucción: el juego, el host, D3D11, el controlador…
+                for (auto it = at.begin(); it != at.end(); ++it) {
+                    total += it->second, most = it->second > most->second ? it : most;
+                    modules[it->first.substr(0, it->first.find_first_of("+ "))] += it->second;
+                }
+                std::string by;
+                for (auto& [m, k] : modules) by += (by.empty() ? "" : ", ") + m + " " + std::to_string(k);
+                if (total >= 3) rest += " | «" + thread + "» " + std::to_string(total) + "× (" + by + "), " + std::to_string(most->second) + "× " + most->first;
+            }
             if (told++ < 400)
-                logf("tirón: %.1f ms al %.1f s, %.1f dentro del Present; %u muestras%s", double(s.end - s.from) / 1000, double(s.end) / 1e6,
-                     double(s.end - s.begin) / 1000, n, line.c_str());
+                logf("tirón: %.1f ms al %.1f s, %.1f dentro del Present, %llu dibujos; en el host, %.1f ms de «main» y %.1f de los demás (ms de main/demás:%s); %u muestras%s; ocupados:%s",
+                     double(s.end - s.from) / 1000, double(s.end) / 1e6, double(s.end - s.begin) / 1000, s.draws, double(s.host_main) / g_ticks_per_us / 1000,
+                     double(s.host_other) / g_ticks_per_us / 1000, s.hooks.c_str(), n, line.c_str(), rest.empty() ? " ninguno" : rest.c_str());
         }
         std::erase_if(samples, [&](const auto& x) { return x.first < end; });
+        std::erase_if(busy, [&](const Busy& x) { return x.t < end; });
         u64 now = process_time_us();
-        if (end && now - end > 40000 && g_presenter) samples.emplace_back(now, where_is(g_presenter));
+        if (end && now - end > 40000 && g_presenter) {
+            samples.emplace_back(now, where_is(g_presenter));
+            for (auto& [id, name] : game_threads()) {  // «main», siempre: es a quien suele esperar el que presenta
+                bool waiting = true;
+                if (id == g_presenter) continue;
+                std::string at = where_is(id, &waiting);
+                if (!waiting || name == "main") busy.push_back({now, waiting ? name + " (espera)" : name, at});
+            }
+        }
     }
 }
 }  // namespace
 
+std::atomic<u64> g_host_ticks[2];
+std::atomic<HookStat*> g_hook_stats;
+HookStat::HookStat(const char* n) : name(n), ticks{}, next(g_hook_stats.load()) {  // los de SECTION, desde cualquier hilo
+    while (!g_hook_stats.compare_exchange_weak(next, this)) {}
+}
+static thread_local int t_depth;
+static int other_than_main() {
+    static thread_local int is_main = -1;
+    if (is_main < 0) is_main = strcmp(thread_name(current_thread()), "main") == 0;
+    return is_main ? 0 : 1;
+}
+HostTime::HostTime(HookStat& s) : stat(s) {
+    if (g_opt.hitches && t_depth++ == 0) t0 = __rdtsc();
+}
+HostTime::~HostTime() {
+    if (!g_opt.hitches) return;
+    if (--t_depth == 0) {
+        u64 d = __rdtsc() - t0;
+        int i = other_than_main();
+        g_host_ticks[i].fetch_add(d, std::memory_order_relaxed);
+        stat.ticks[i].fetch_add(d, std::memory_order_relaxed);
+    }
+}
+SectionTime::SectionTime(HookStat& s) : stat(s) {
+    if (g_opt.hitches) t0 = __rdtsc();
+}
+SectionTime::~SectionTime() {
+    if (g_opt.hitches) stat.ticks[other_than_main()].fetch_add(__rdtsc() - t0, std::memory_order_relaxed);
+}
+
 void telemetry_present_begin() { g_begin = process_time_us(); }
+u64 telemetry_last_frame() { return g_end; }
+
+// --hitches: los ganchos que más tiempo de «main» y de los demás se han llevado desde la vez anterior (desde el Present).
+static std::string hooks_of_frame() {
+    static std::map<HookStat*, std::pair<u64, u64>> last;
+    std::vector<std::tuple<u64, u64, const char*>> top;
+    for (HookStat* s = g_hook_stats.load(); s; s = s->next) {
+        u64 a = s->ticks[0].load(std::memory_order_relaxed), b = s->ticks[1].load(std::memory_order_relaxed);
+        auto& [la, lb] = last[s];
+        if (a - la + b - lb > 0) top.emplace_back(a - la, b - lb, s->name);
+        la = a, lb = b;
+    }
+    std::sort(top.begin(), top.end(), [](auto& a, auto& b) { return std::get<0>(a) + std::get<1>(a) > std::get<0>(b) + std::get<1>(b); });  // por el total
+    std::string out;
+    char b[96];
+    for (size_t i = 0; i < top.size() && i < 7; i++)
+        snprintf(b, sizeof b, "%s %s %.1f/%.1f", i ? "," : "", std::get<2>(top[i]), double(std::get<0>(top[i])) / g_ticks_per_us / 1000,
+                 double(std::get<1>(top[i])) / g_ticks_per_us / 1000), out += b;
+    return out;
+}
 
 void telemetry_frame() {  // en cada Present, siempre desde el mismo hilo
-    static u64 last;
-    u64 now = process_time_us();
+    static u64 last, last_draws, last_host[2];
+    u64 now = process_time_us(), draws = g_all_draws.load(std::memory_order_relaxed), host[2] = {g_host_ticks[0].load(), g_host_ticks[1].load()};
     std::lock_guard lock(g_frame_lock);
     g_frames++;
     if (last) {
         u64 us = now - last;
         g_hist[std::min<u64>(us / 100, kBuckets - 1)]++;
         g_second_us += us, g_second_n++, g_second_max = std::max(g_second_max, us), g_second_late += us > 40000, g_worst = std::max(g_worst, us);
-        if (g_opt.hitches && us > 60000) g_slow.push_back({last, g_begin, now});
+        if (g_opt.hitches && us > 60000) g_slow.push_back({last, g_begin, now, draws - last_draws, host[0] - last_host[0], host[1] - last_host[1], hooks_of_frame()});
     }
+    last_draws = draws, last_host[0] = host[0], last_host[1] = host[1];
+    if (g_opt.hitches) hooks_of_frame();  // el punto de partida del siguiente
     last = now, g_end = now, g_presenter = GetCurrentThreadId();
 }
 
@@ -232,7 +332,12 @@ void telemetry_start() {
           "shaders_created,handles,frames_over_40ms,guest_mb,heaps_mb\n", g_csv);
     g_started = true;
     CloseHandle(CreateThread(nullptr, 0, telemetry_thread, nullptr, 0, nullptr));
-    if (g_opt.hitches) CloseHandle(CreateThread(nullptr, 0, hitch_thread, nullptr, 0, nullptr));
+    if (g_opt.hitches) {
+        u64 t0 = process_time_us(), c0 = __rdtsc();
+        Sleep(50);
+        g_ticks_per_us = double(__rdtsc() - c0) / double(process_time_us() - t0);
+        CloseHandle(CreateThread(nullptr, 0, hitch_thread, nullptr, 0, nullptr));
+    }
 }
 
 // Al cerrar: el resumen por última vez. Desde un fallo, el candado puede tenerlo otro hilo; se espera poco.

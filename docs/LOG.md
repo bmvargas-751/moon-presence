@@ -929,3 +929,51 @@ Todo en la NVIDIA. Columnas nuevas en la telemetría:
 | Avisos del registro | ninguno se repite con texto nuevo |
 
 **Lo que sí crece:** en los montones, bloques de unos `800` bytes sin tabla virtual (`+5.300`, `+4,3` MB en 2 muertes) y bloques grandes de `512` KB a `1` MB. Fuera de los montones crecen zonas privadas de `128` KB a `1` MB, de dueño desconocido. Falta saber quién reserva esa memoria. Registros: `~/bb-work/respaldo/memory-1208`.
+
+### 2026-12-08 — Tirones al cargar y justo después (#34)
+
+Todo en la NVIDIA, BB 1.09 (`941f887a…5ae7`).
+
+**Herramientas.** Con `--hitches`, el host ahora:
+
+- mide el tiempo dentro de cada gancho y de algunos trozos: crear búferes, destejer y el método original del juego;
+- captura cada fotograma lento con su brillo medio;
+- guarda una miniatura por segundo en `out/timeline`.
+
+`host/test/timeline.py` junta las miniaturas en hojas con la hora, con los tirones y las cargas marcados. Con ellas se ve la prueba entera y se separa la ficha de carga del juego sin adivinar.
+
+**Lo que se ve en las hojas.** El juego sigue dibujando el mundo detrás de la ficha de carga: más de `1.000` dibujos en fotogramas que solo enseñan la ficha. La ficha dura `4`–`8` s tras un viaje y unos `13` s tras una muerte.
+
+Los tirones de `65`–`97` ms que salían `3`–`13` s después de cada carga caían todos en la ficha. Venían de crear las mallas al primer dibujo, con un solo candado para todos los búferes: `113` ms creando y `93` esperando entre todos los hilos en un fotograma.
+
+Crearlas al crearlas el juego, como DS3 PC (`CGDevice::CreateBuffer`, `0x1419254f0`, `ef5e07c5…498c`), los quita, pero cuesta unos `700` MB de la gráfica y otros tantos de memoria del proceso. Como no se ven, no compensa: se deshizo.
+
+**Lo arreglado**
+
+| Tirón | Causa medida | Arreglo |
+|---|---|---|
+| `74` ms jugando en el Sueño, `22` s después de entrar | `release_retired()` borraba de golpe, a los `600` fotogramas, los gemelos del mapa anterior: `40` ms dentro del `Present` | Como mucho `1.000` por fotograma, fuera del candado |
+| Los de crear búferes al primer dibujo (en la ficha) | Un solo candado para todos | Un candado por búfer, repartidos en `64`; la espera pasa de `93` a `19` ms |
+| Uno por segundo, de `130`–`167` ms (error del #32, en `main` sin instalar) | `HeapSummary` en la telemetría bloquea los montones | Solo con `--census` |
+
+**Cifras**, con el código final:
+
+| Prueba | Fotogramas de más de `60` ms pasados los `10` s | Dónde |
+|---|---|---|
+| `deaths.sh 2 --hitches` | `5` | `2` al empezar una carga y `3` sobre la ficha |
+| `newgame.sh --hitches` | `14` | `5` en la ficha o al empezar una carga, `8` en negro o en un fundido y `1` con «YOU DIED» apagándose justo antes de cargar; ninguno jugando |
+
+Quedan tres en fundidos: `87` s (negro antes del contrato, `159` ms, mientras el juego carga las piezas del personaje), `297` s y `336` s (`60,1` ms). En una partida nueva anterior salieron tres sueltos de `62`–`65` ms con muchos dibujos: el cuadro del nombre, la escena de la transfusión y una puerta de la clínica. Ninguno venía de una carga.
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien` |
+| `trip.sh`, NVIDIA | `todo bien`; `30,1` por segundo, el 99 % por debajo de `39,4` ms |
+| `newgame.sh` | `todo bien`; el 99 % por debajo de `37,0` ms |
+| `deaths.sh 2` | `0` caídas; memoria como antes (`gpu_mb` `1578`) |
+
+Un viaje con `--hitches` salió a `27,8` por segundo y no se repitió. La gráfica tenía un `30`–`40` % de uso de otro programa.
+
+`--monitor N` abre la ventana en otro monitor. Las pruebas en vivo usan el `2`.
+
+Registros y hojas: `~/bb-work/respaldo/hitches34-1208`.

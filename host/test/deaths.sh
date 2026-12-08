@@ -48,14 +48,14 @@ rows = list(csv.DictReader(open(sys.argv[1])))
 cols = ["ws_mb", "private_mb", "guest_mb", "heaps_mb", "gpu_mb", "buffers", "textures", "views", "handles"]
 print("muerte " + " ".join(f"{c:>10}" for c in cols))
 for r in rows:
-    print(f"{r['death']:>6} " + " ".join(f"{r[c]:>10}" for c in cols))
+    print(f"{r['death']:>6} " + " ".join(f"{r[c] or '-':>10}" for c in cols))
 if len(rows) > 3:
     dead = [r for r in rows if r["death"].isdigit()]
     a, b = dead[min(2, len(dead) - 1)], dead[-1]
     n = int(b["death"]) - int(a["death"])
     if n > 0:
-        print(f"de la muerte {a['death']} a la {b['death']}: " + ", ".join(f"{c} {(float(b[c]) - float(a[c])) / n:+.1f}" for c in cols) + " por muerte")
+        print(f"de la muerte {a['death']} a la {b['death']}: " + ", ".join(f"{c} {(float(b[c]) - float(a[c])) / n:+.1f}" for c in cols if a[c] and b[c]) + " por muerte")
     if rows[-1] is not b:
         q = rows[-1]
-        print(f"quieto, de la muerte {b['death']} a {q['death']}: " + ", ".join(f"{c} {float(q[c]) - float(b[c]):+.1f}" for c in cols))
+        print(f"quieto, de la muerte {b['death']} a {q['death']}: " + ", ".join(f"{c} {float(q[c]) - float(b[c]):+.1f}" for c in cols if q[c] and b[c]))
 P

@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
+#include <vector>
 #include <string_view>
 
 using u8 = uint8_t;
@@ -75,6 +77,7 @@ struct Options {
     bool wav = false;       // guarda lo que suena en out\audio.wav
     bool selftest = false;  // prueba libkernel y termina
     int seconds = 0;        // termina con un volcado de hilos tras N segundos
+    int monitor = 1;        // dónde se abre la ventana: 1, el principal; 2…, los demás de izquierda a derecha
 };
 extern Options g_opt;
 extern std::atomic<bool> g_live_dump, g_live_shot;  // system.cpp: pide guardar la pantalla
@@ -122,7 +125,8 @@ int thread_id(const Thread* t);
 int* thread_errno();
 void run_main_thread();
 void dump_threads();
-std::string where_is(DWORD win_id);  // dónde está ahora un hilo: su instrucción y las vueltas al juego de su pila
+std::string where_is(DWORD win_id, bool* waiting = nullptr);  // dónde está ahora un hilo: su instrucción y las vueltas al juego de su pila; y si espera
+std::vector<std::pair<DWORD, std::string>> game_threads();     // los hilos del juego vivos: identificador de Windows y nombre
 void notify_sequence(Thread* t, u32 import);  // traza por hilo (--trace seq)
 void write_sequences();
 
