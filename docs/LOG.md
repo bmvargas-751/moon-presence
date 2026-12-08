@@ -977,3 +977,37 @@ Un viaje con `--hitches` salió a `27,8` por segundo y no se repitió. La gráfi
 `--monitor N` abre la ventana en otro monitor. Las pruebas en vivo usan el `2`.
 
 Registros y hojas: `~/bb-work/respaldo/hitches34-1208`.
+
+### 2026-12-08 — Lo que cuesta el PM4 (#26)
+
+NVIDIA, BB 1.09 (`941f887a…5ae7`), en `trip.sh`, con dos herramientas nuevas:
+
+- `--profile`: cada `10` ms, dónde está cada hilo del juego que no espera.
+- `host/test/profile.py`: agrupa las muestras por función del juego y por módulo.
+
+`--hitches` también saca cada `10` s lo que se lleva cada gancho por fotograma.
+
+| Medida | Hilos que dibujan (`GXWorker`, `GXRenderThread`) | `main` |
+|---|---|---|
+| Muestras en funciones que escriben PM4 (columna `pm4` de `functions.tsv`) | `10` de `2.408` (`0,4` %) | `5` de `9.041` (`0,1` %) |
+| Todo el código de CoreGraphics2 para Gnm (`0x802690000`–`0x8026e0000`) | `3,8` % | `0,3` % |
+| Métodos originales enganchados («·método original de CG2»), en la clínica | `1,0`–`1,5` ms por fotograma entre todos | `0,2`–`0,3` ms |
+
+El PM4 no pesa: no merece el riesgo de dejar de llamar a los métodos originales. En los hilos que dibujan pesa otra cosa:
+
+| Dónde | Muestras |
+|---|---|
+| El juego | `30,4` % |
+| `ntdll`, casi todo candados SRW (adquirir, soltar, girar antes de dormir) | `29,1` % |
+| El host | `13,3` % |
+| `d3d11.dll` | `13,1` % |
+| El controlador | `6,9` % |
+
+Lo de los candados va al #36. Las muestras de `main` son en su mayoría el limitador de fotogramas, que gira con `gettimeofday`.
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien` |
+| `trip.sh --profile` | `todo bien`; `30,0` por segundo, el 99 % por debajo de `39,2` ms |
+
+Perfil: `~/bb-work/respaldo/profile26-1208`.

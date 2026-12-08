@@ -1,9 +1,11 @@
 // Hilos, mutex, condiciones, rwlocks, semáforos y colas de eventos de libkernel.
 #include "common.h"
 
+#include <algorithm>
 #include <bitset>
 #include <deque>
 #include <map>
+#include <tuple>
 #include <vector>
 
 u32 g_tls_slot;
@@ -255,6 +257,46 @@ std::string where_is(DWORD win_id, bool* waiting) {
     }
     CloseHandle(h);
     return line;
+}
+
+// --profile: dónde están los hilos del juego que no esperan. Por hilo e instrucción y, si no es del juego, la primera vuelta
+// al juego de su pila: así lo del host, D3D11 o el controlador se apunta a la función del juego que lo pidió.
+static SRWLOCK g_profile_lock = SRWLOCK_INIT;
+static std::map<std::tuple<std::string, u64, u64>, u32> g_profile;  // con g_profile_lock
+void profile_sweep() {
+    static thread_local u64 stack[4096];
+    Module* game = module_by_id(1);
+    in_wait(0);  // su tabla, antes de parar a nadie: pide memoria
+    AcquireSRWLockShared(&g_threads_lock);
+    auto threads = g_threads;
+    ReleaseSRWLockShared(&g_threads_lock);
+    for (Thread* t : threads) {
+        if (!t->handle || t->done || SuspendThread(t->handle) == DWORD(-1)) continue;
+        alignas(16) CONTEXT c = {};
+        c.ContextFlags = CONTEXT_CONTROL;
+        SIZE_T got = 0;
+        bool ok = GetThreadContext(t->handle, &c) && !in_wait(c.Rip);
+        for (size_t n = sizeof stack; ok && n >= 64 && !got; n /= 2) ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(c.Rsp), stack, n, &got);
+        ResumeThread(t->handle);  // antes de pedir memoria: el hilo parado puede tener el candado del montón
+        if (!ok) continue;
+        u64 caller = 0, code = u64(game->base) + game->segs[0].vaddr;
+        if (c.Rip - code >= game->segs[0].memsz)
+            for (u64 i = 0; i < got / 8 && !caller; i++)
+                if (stack[i] - u64(game->base) >= 0x4000 && stack[i] - code < game->segs[0].memsz) caller = stack[i];
+        AcquireSRWLockExclusive(&g_profile_lock);
+        g_profile[{t->name, c.Rip, caller}]++;
+        ReleaseSRWLockExclusive(&g_profile_lock);
+    }
+}
+void profile_write() {
+    std::vector<std::pair<u32, std::string>> rows;
+    AcquireSRWLockShared(&g_profile_lock);
+    for (auto& [k, n] : g_profile) rows.emplace_back(n, std::get<0>(k) + "\t" + describe(std::get<1>(k)) + "\t" + (std::get<2>(k) ? describe(std::get<2>(k)) : "-"));
+    ReleaseSRWLockShared(&g_profile_lock);
+    std::sort(rows.rbegin(), rows.rend());
+    std::string text = "hilo\tdónde\tdesde el juego\tmuestras\n";
+    for (auto& [n, line] : rows) text += line + "\t" + std::to_string(n) + "\n";
+    if (FILE* f = _wfopen((g_opt.out + L"\\profile.tsv").c_str(), L"wb")) fwrite(text.data(), 1, text.size(), f), fclose(f);
 }
 
 static std::vector<Thread*> g_traced;  // con g_threads_lock

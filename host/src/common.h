@@ -69,6 +69,7 @@ struct Options {
     bool twins = false;        // depuración: al cerrar, los gemelos vivos a out/twins.tsv
     bool census = false;       // depuración: cada 60 s, la memoria del host por tamaños a out/census-N.tsv
     bool hitches = false;      // depuración: en cada fotograma de más de 60 ms, dónde estaba el hilo que presenta
+    bool profile = false;      // depuración: cada 10 ms, dónde están los hilos del juego que no esperan, a out/profile.tsv
     bool gpu_marks = false;    // depuración: una señal de la GPU tras cada dibujo; si se cae, dice por dónde iba
     bool debug_layer = false;  // capa de depuración de D3D11, si está instalada
     bool play = false;      // para jugar: pantalla completa, en primer plano y sin capturas periódicas
@@ -127,6 +128,8 @@ void run_main_thread();
 void dump_threads();
 std::string where_is(DWORD win_id, bool* waiting = nullptr);  // dónde está ahora un hilo: su instrucción y las vueltas al juego de su pila; y si espera
 std::vector<std::pair<DWORD, std::string>> game_threads();     // los hilos del juego vivos: identificador de Windows y nombre
+void profile_sweep();  // --profile: una muestra de cada hilo del juego que no espera
+void profile_write();  // --profile: las muestras a out/profile.tsv
 void notify_sequence(Thread* t, u32 import);  // traza por hilo (--trace seq)
 void write_sequences();
 
