@@ -166,6 +166,7 @@ int wmain(int argc, wchar_t** argv) {
     if (g_opt.live) live_start();
     pad_start();
     if (g_opt.seconds) CloseHandle(CreateThread(nullptr, 0, watchdog, nullptr, 0, nullptr));
+    else CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { for (;;) Sleep(10000), health(); }, nullptr, 0, nullptr));  // también al jugar (#24)
     run_main_thread();
     logf("== El hilo principal ha terminado");
     telemetry_close("fin del hilo principal");
