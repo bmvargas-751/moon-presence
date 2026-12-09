@@ -1,6 +1,6 @@
 # Estado
 
-Actualizado: 2026-12-08. Se juega del título al Sueño del Cazador, también con partida nueva y su introducción, en D3D11, a `30` fps, con sonido, mando y guardado.
+Actualizado: 2026-12-09. Se juega del título al Sueño del Cazador, también con partida nueva y su introducción, en D3D11, a `30` o `60` fps, con sonido, mando, guardado y un menú de opciones propio (Back + Start o `F1`).
 
 | Fase | Estado |
 |---|---|
@@ -12,7 +12,7 @@ Actualizado: 2026-12-08. Se juega del título al Sueño del Cazador, también co
 | 5 — Gráficos | **En curso** |
 | 6 — Audio, mando, guardado y vídeos | **En curso**: falta la puerta, de la clínica a Gascoigne (#13) |
 | 7 — Resistencia | **En curso** |
-| 8 — Frecuencia de imagen | Sin empezar |
+| 8 — Frecuencia de imagen | **En curso**: `60` fps con la misma velocidad de juego (#18) y la misma cámara (#46); falta jugarlo |
 | 9 — Reescritura | Sin empezar |
 
 Lo pendiente está en los [issues](https://github.com/bmvargas-751/the-hunters-dream/issues), agrupado por fase en los [milestones](https://github.com/bmvargas-751/the-hunters-dream/milestones). Lo siguiente lleva la etiqueta `siguiente`. Aquí no se repite.
