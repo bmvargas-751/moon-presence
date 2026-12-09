@@ -186,6 +186,7 @@ void equeue_post(Equeue* eq, const KernelEvent& ev);
 // pueda recibir (hilos, pilas, objetos del sistema, código puente) tiene que estar por debajo de 1 TB.
 void low_init();                       // reservas de las dos zonas, antes que nada
 void memory_init();
+void memory_direct_grow(u64 extra);  // antes de arrancar el juego
 u64 memory_guest_bytes();  // memoria directa y flexible que el juego tiene mapeada (y Windows, comprometida)
 void* low_alloc(size_t size);          // bloques pequeños, a cero, alineados a 64
 void low_free(void* p, size_t size);

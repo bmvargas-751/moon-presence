@@ -1,4 +1,5 @@
 // Arranque del host: opciones, registro, captura de fallos y vigilancia.
+#include "hook.h"
 #include "video.h"
 
 #include <cstdarg>
@@ -184,6 +185,14 @@ int wmain(int argc, wchar_t** argv) {
         if (size[0] != 1920 || size[1] != 1080) fatal("--resolution: en 0x8051289f8 no está 1920x1080 sino %dx%d", size[0], size[1]);
         size[0] = g_opt.width, size[1] = g_opt.height;
         logf("pantalla del juego: %dx%d", g_opt.width, g_opt.height);
+        // #48: los destinos que dependen de la pantalla salen del montón de vídeo del juego, de 2287 MB según su tabla (0x804736dd8 en 1.09).
+        // A 1080p ocupan 402 MB y crecen con los píxeles: se agranda el montón en lo que crecen, y la memoria directa con él.
+        if (u64 px = u64(g_opt.width) * u64(g_opt.height); px > 1920 * 1080) {
+            u64 extra = ((px - 1920 * 1080) * 194 + 0x1FFFFF) & ~0x1FFFFFull, heap = 0x8EF00000, grown = heap + extra;
+            if (!code_patch(0x4736DD8, &heap, &grown, 8)) fatal("--resolution: en 0x804736dd8 no está el montón de vídeo de 2287 MB");
+            memory_direct_grow(extra);
+            logf("montón de vídeo: %llu MB más", extra >> 20);
+        }
     }
     if (!g_opt.selftest) cg2_install(), telemetry_start();
     if (g_opt.live) live_start();

@@ -10,7 +10,7 @@ namespace {
 
 constexpr u64 kPage = 0x4000;
 constexpr u64 kArena = 0x1000000000, kArenaSize = 0x1000000000;  // 64 GB a partir de los 64 GB
-constexpr u64 kDirectSize = 4800ull << 20;  // por medir en la consola
+static u64 g_direct_size = 4800ull << 20;  // por medir en la consola; más a otra resolución (#48)
 enum { MAP_FIXED = 0x10, MAP_NO_OVERWRITE = 0x80 };
 
 enum class Kind { Reserved, Direct, Flexible };
@@ -114,12 +114,13 @@ void memory_init() {
         fatal("no se puede reservar la zona de memoria del juego (error %lu)", GetLastError());
 }
 
-HLE(u64, sceKernelGetDirectMemorySize, ()) { return kDirectSize; }
+void memory_direct_grow(u64 extra) { g_direct_size += extra; }
+HLE(u64, sceKernelGetDirectMemorySize, ()) { return g_direct_size; }
 HLE(int, sceKernelAllocateDirectMemory, (i64 from, i64 to, u64 len, u64 align, int type, u64* out)) {
     if (!out || !len || len % kPage || from < 0 || to <= from) return sce_error(G_EINVAL);
     align = std::max(align, kPage);
     Lock lock;
-    u64 a = up(u64(from), align), limit = std::min(u64(to), kDirectSize);
+    u64 a = up(u64(from), align), limit = std::min(u64(to), g_direct_size);
     for (auto& [start, p] : g_phys)
         if (start < a + len && p.end > a) a = up(p.end, align);
     if (a + len > limit) return sce_error(G_EAGAIN);

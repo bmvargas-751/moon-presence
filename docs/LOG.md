@@ -1234,3 +1234,17 @@ Probado en el Sueño con `pad.sh`: «Nítido», «De Windows», «Alto» y «Ori
 | Sueño, con el menú | `40,7` dB | `8,6` | `7,0` | `7,7` |
 
 Capturas: `~/bb-work/respaldo/scale44-0909-a`.
+
+### 2026-12-09 — A 4K, el montón de vídeo del juego se quedaba corto (#48)
+
+El juego reserva su memoria directa al arrancar con tamaños fijos, sacados de una tabla. Con `sceKernelGetDirectMemorySize` a `6400 MB` sigue pidiendo lo mismo. El bloque de `2287 MB` (tipo 3) lo crea `0x801fc7f3e`, y el tamaño sale de la tabla `0x804736d40` (fila 1, en `0x804736dd8`; BB 1.09, `941f887a…5ae7`). En él están los destinos que dependen de la pantalla: `402 MB` a 1080p, unos `194` bytes por píxel.
+
+Arreglo: por encima de 1080p, el host agranda esa entrada en lo que crecen los destinos y sube con ella la memoria directa total (`memory_direct_grow`): `+300 MB` a 1440p y `+1152 MB` a 4K.
+
+| `trip.sh --check --warp --no-draw` | Validador | Resultado |
+|---|---|---|
+| 4K, sin agrandar (control, mismo código) | `5` dibujos con `b0 sin búfer`, a los `64,7` s | — |
+| 4K, agrandado | nada | clínica `0`: a `10` fps la prueba no llega a la lápida |
+| 1440p, agrandado | nada | `todo bien` |
+
+A 4K falta probarlo con la gráfica, donde la prueba sí llega a la clínica. La tabla de DS3 no se miró.
