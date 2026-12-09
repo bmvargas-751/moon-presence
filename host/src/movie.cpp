@@ -61,6 +61,7 @@ struct Player {
     std::condition_variable cv;
     bool opened = false, open_failed = false, started = false, paused = false, stopped = false, quit = false;
     bool loop = false, video_end = false, audio_end = false, selection_dirty = false, stop_sent = false;
+    bool primed = false;  // el reloj corre desde la primera muestra decodificada, no desde Start (#41)
     std::chrono::steady_clock::time_point t0;
     u64 paused_at = 0, paused_total = 0;
 
@@ -71,11 +72,12 @@ struct Player {
     u32 current = ~0u;
     std::deque<Audio> audio;
     u64 audio_ms_queued = 0;
+    u32 audio_given = 0;
     Audio audio_now;
     std::thread th;
 
     u64 clock() {  // con m tomado
-        if (!started) return 0;
+        if (!started || !primed) return 0;
         u64 now = u64(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
         return (paused ? paused_at : now) - paused_total;
     }
@@ -271,6 +273,9 @@ void Player::decode() {
             b->Release();
         }
         sample->Release();
+        // Media Foundation tarda ~70 ms en crear los decodificadores tras Start: si el reloj ya corría, el audio quedaba
+        // ese tiempo por detrás para siempre, porque el juego lo pide al ritmo al que suena (#41)
+        if (!primed && (!video.empty() || !audio.empty())) primed = true, t0 = std::chrono::steady_clock::now(), logf("vídeo: el reloj arranca con la primera muestra");
         cv.notify_all();
     }
     lock.unlock();
@@ -334,7 +339,7 @@ HLE(int, sceAvPlayerStart, (void* h)) {
     if (!p) return kError;
     {
         std::lock_guard lock(p->m);
-        p->started = true, p->t0 = std::chrono::steady_clock::now();
+        p->started = true, p->primed = !p->video.empty() || !p->audio.empty(), p->t0 = std::chrono::steady_clock::now();
         p->cv.notify_all();
     }
     logf("vídeo: empieza");
@@ -434,6 +439,8 @@ HLE(bool, sceAvPlayerGetAudioData, (void* h, u8* info)) {
     if (p->audio.empty() || p->audio.front().ms > p->clock() + 100) return false;
     p->audio_now = std::move(p->audio.front());
     p->audio.pop_front();
+    if (u32 n = ++p->audio_given; n == 1 || n == 10 || n == 100 || n % 1000 == 0)  // el desfase con el reloj (#41)
+        logf("vídeo: audio %u en %llu ms, con el reloj en %llu", n, p->audio_now.ms, p->clock());
     p->cv.notify_all();
     const Stream* s = nullptr;
     for (auto& st : p->streams) if (st.enabled && st.type == 1) { s = &st; break; }

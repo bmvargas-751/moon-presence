@@ -1166,3 +1166,16 @@ Registros: `~/bb-work/respaldo/menu44-0909-*`.
 | Clínica reducida a 1080p contra 1080p | — | Mejor desplazamiento `0,0`: misma imagen, más nítida | — |
 
 A 1440p con la gráfica aún no se ha probado. Registros y capturas: `~/bb-work/respaldo/res45-0909`.
+
+### 2026-12-09 — El audio de los vídeos, a la par del reloj (#41)
+
+En `sprj_opening.mp4`, `GetAudioData` entregaba cada trozo `54`–`71` ms por detrás del reloj, de principio a fin. El reloj empezaba en `sceAvPlayerStart`, y Media Foundation tarda `68,7` ms en crear los decodificadores después. Como el juego pide el audio al ritmo al que suena, ese retraso no se recuperaba nunca. Ahora el reloj arranca con la primera muestra decodificada.
+
+| Trozo de audio | `ms` / reloj antes | `ms` / reloj ahora |
+|---|---|---|
+| 1 | `0` / `71` | `0` / `0` |
+| 10 | `192` / `248` | `192` / `175` |
+| 100 | `2112` / `2167` | `2112` / `2094` |
+| 1000 | `21312` / `21366` | `21312` / `21294` |
+
+El audio sale ahora `17`–`18` ms por delante del reloj, menos de un bloque, en lugar de `55` ms por detrás. `newgame.sh --hitches` da `todo bien`, con los subtítulos en la hoja. `SKIP=1 STOP=contract` da `todo bien`: se para a los `13138` ms. Registros: `~/bb-work/respaldo/movie41-0909`.
