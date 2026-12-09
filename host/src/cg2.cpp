@@ -2205,7 +2205,7 @@ void cg2_report(double frames) {
         std::shared_lock lock(g_ctx_lock);
         for (auto& [p, c] : g_ctxs) draws += c->draws, skipped += c->skipped, c->draws = c->skipped = 0;
     }
-    u32 kinds[9]{}, gone[9]{}, destroyed, released, zones = 0;
+    u32 kinds[9]{}, gone[9]{}, destroyed, released;
     size_t retired, entries;
     std::vector<std::tuple<u64, u64, u8>> objs;  // dirección, vtable y tipo: se miran en el juego sin el candado
     u64 t2 = process_time_us(), t3;
@@ -2219,20 +2219,13 @@ void cg2_report(double frames) {
         destroyed = g_destroyed, released = g_released, retired = g_retired.size(), entries = g_twins.size();
         t3 = process_time_us();
     }
-    std::sort(objs.begin(), objs.end());  // en orden, cada zona de memoria se consulta una vez
-    u64 from = 0, to = 0;
-    bool ok = false;
-    for (auto [p, vtable, kind] : objs) {
-        if (p < from || p + 8 > to) {
-            MEMORY_BASIC_INFORMATION m{};
-            if (VirtualQuery(reinterpret_cast<void*>(p), &m, sizeof m)) from = u64(m.BaseAddress), to = from + m.RegionSize, zones++;
-            else from = p, to = p + 8;
-            ok = m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD));
-        }
-        gone[kind] += !ok || *reinterpret_cast<u64*>(p) != vtable;
+    for (auto [p, vtable, kind] : objs) {  // sin VirtualQuery: mide toda la zona, de varios GB en la memoria del juego, y tarda ms (#50)
+        u64 first = 0;
+        SIZE_T got = 0;
+        gone[kind] += !ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(p), &first, 8, &got) || got != 8 || first != vtable;
     }
     u64 t4 = process_time_us();
-    logf("D3D: gemelos sin su objeto en el juego: %u búferes, %u texturas, %u vistas, %u formatos (%u zonas)", gone[1], gone[2], gone[3], gone[6], zones);
+    logf("D3D: gemelos sin su objeto en el juego: %u búferes, %u texturas, %u vistas, %u formatos", gone[1], gone[2], gone[3], gone[6]);
     logf("D3D: gemelos: %u búferes, %u texturas, %u vistas, %u shaders, %u formatos; %u destruidos por el juego, %u soltados por YEBIS, %zu por soltar", kinds[1], kinds[2],
          kinds[3], kinds[5], kinds[6], destroyed, released, retired);
     DXGI_QUERY_VIDEO_MEMORY_INFO local, shared;
