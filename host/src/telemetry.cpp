@@ -175,9 +175,9 @@ DWORD WINAPI telemetry_thread(void*) {
         double t = double(process_time_us()) / 1e6, ws = double(m.WorkingSetSize) / 1048576, priv = double(m.PrivateUsage) / 1048576, gpu = double(c.gpu) / 1048576;
         g_samples.push_back({t, ws, priv, gpu});
         g_last = c;
-        fprintf(g_csv, "%llu,%llu,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%llu,%.0f,%s\n", second, count, count ? sum / 1000.0 / double(count) : 0.0,
+        fprintf(g_csv, "%llu,%llu,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%llu,%.0f,%s,%llu\n", second, count, count ? sum / 1000.0 / double(count) : 0.0,
                 max / 1000.0, ws, priv, gpu, double(c.gpu_shared) / 1048576, c.kinds[1], c.kinds[2], c.kinds[3], c.kinds[4], c.kinds[5], c.kinds[6],
-                c.kinds[7], c.kinds[8], c.made[5], handles, late, guest, heaps.c_str());
+                c.kinds[7], c.kinds[8], c.made[5], handles, late, guest, heaps.c_str(), c.entries);
         fflush(g_csv);
         if (second % 10 == 0) write_summary(nullptr);
         if (g_opt.census && second % 60 == 0) write_census(second);
@@ -345,7 +345,7 @@ void telemetry_start() {
     g_csv = _wfopen((g_opt.out + L"\\telemetry.csv").c_str(), L"wb");
     if (!g_csv) return logf("telemetría: no se puede escribir telemetry.csv");
     fputs("t_s,frames,frame_ms_avg,frame_ms_max,ws_mb,private_mb,gpu_mb,gpu_shared_mb,buffers,textures,views,states,shaders,layouts,lists,queries,"
-          "shaders_created,handles,frames_over_40ms,guest_mb,heaps_mb\n", g_csv);
+          "shaders_created,handles,frames_over_40ms,guest_mb,heaps_mb,twin_entries\n", g_csv);
     g_started = true;
     CloseHandle(CreateThread(nullptr, 0, telemetry_thread, nullptr, 0, nullptr));
     if (g_opt.hitches) {

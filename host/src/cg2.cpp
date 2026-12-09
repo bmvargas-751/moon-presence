@@ -75,6 +75,7 @@ Twin* texture_at(u64 base, u32 width, u32 height) {
 static std::atomic<u32> g_presents;
 static std::deque<std::pair<u32, Twin*>> g_retired, g_dead;  // con g_twins_lock
 static std::deque<std::pair<u32, Twin*>> g_doomed;  // destruidos por el juego, aún en g_twins; con g_twins_lock
+static std::deque<std::pair<u32, u64>> g_empty;  // direcciones que se han quedado sin gemelo en g_twins; con g_twins_lock
 static std::unordered_set<Twin*> g_layouts;  // los formatos que hay en g_twins; con g_twins_lock
 static std::deque<Twin*> g_layout_turn;  // los mismos, en el orden en que se repasan; con g_twins_lock
 static std::atomic<u32> g_live;
@@ -103,7 +104,19 @@ static void release_retired() {
         for (; !g_doomed.empty() && now - g_doomed.front().first > 60; g_doomed.pop_front()) {
             Twin* t = g_doomed.front().second;  // si la dirección ya es de otro objeto, put() lo ha retirado (se borra a los 600)
             if (auto it = g_twins.find(t->guest); it != g_twins.end() && it->second == t)
-                it->second = nullptr, g_live--, g_kinds[u32(t->kind)]--, g_engine_textures.erase(t), g_layouts.erase(t), g_retired.emplace_back(now, t);
+                it->second = nullptr, g_live--, g_kinds[u32(t->kind)]--, g_engine_textures.erase(t), g_layouts.erase(t), g_retired.emplace_back(now, t), g_empty.emplace_back(now, t->guest);
+        }
+        // La dirección sin gemelo dice que el juego la ha reutilizado (g_generation). Hace falta poco: cada contexto lo vuelve
+        // a poner todo en cada FinishCommandList o ExecuteCommandList. Se borra a los 600 y, por si algún contexto lleva
+        // tiempo sin pasar por ahí, sube g_generation. Antes se quedaban siempre: unas 30.000 en 5 minutos de muertes (#51).
+        // De 1.000 en 1.000, cada 60 fotogramas: el candado, en exclusiva, para a los hilos que dibujan.
+        static u32 swept;
+        if (now - swept >= 60) {
+            u32 seen = 0, erased = 0;
+            swept = now;
+            for (; !g_empty.empty() && now - g_empty.front().first > 600 && seen++ < 1000; g_empty.pop_front())
+                if (auto it = g_twins.find(g_empty.front().second); it != g_twins.end() && !it->second) g_twins.erase(it), erased++;
+            if (erased) g_generation++;
         }
         // Los formatos no tienen vtable ni pasan por un Release: el juego los devuelve a su reserva y lo primero del objeto
         // cambia (BB 1.09, 941f887a…5ae7). Se retiran los que ya no lo tienen (#50), 8 por fotograma: todos de golpe,
@@ -2146,6 +2159,10 @@ static void gpu_memory(DXGI_QUERY_VIDEO_MEMORY_INFO& local, DXGI_QUERY_VIDEO_MEM
 }
 void cg2_counts(Cg2Counts& c) {
     for (u32 i = 0; i < 9; i++) c.kinds[i] = g_kinds[i], c.made[i] = g_made[i];
+    {
+        std::shared_lock lock(g_twins_lock);
+        c.entries = g_twins.size();
+    }
     DXGI_QUERY_VIDEO_MEMORY_INFO local, shared;
     gpu_memory(local, shared);
     c.gpu = local.CurrentUsage, c.gpu_shared = shared.CurrentUsage;

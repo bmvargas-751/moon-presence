@@ -68,7 +68,7 @@ bool scaleform_flush();
 void scaleform_frame();
 void scaleform_report(double frames);
 // Telemetría (telemetry.cpp): lo que cuenta cg2 y el paso de cada fotograma.
-struct Cg2Counts { u32 kinds[9], made[9]; u64 gpu, gpu_shared; };  // gemelos vivos y creados por tipo (Kind); memoria de la gráfica
+struct Cg2Counts { u32 kinds[9], made[9]; u64 gpu, gpu_shared, entries; };  // gemelos vivos y creados por tipo (Kind); memoria de la gráfica; entradas de g_twins, también sin gemelo
 void cg2_counts(Cg2Counts& c);
 void cg2_dump_twins();  // --twins: los gemelos vivos a out/twins.tsv
 void telemetry_frame();
