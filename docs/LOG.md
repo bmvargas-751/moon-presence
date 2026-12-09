@@ -1263,3 +1263,20 @@ Con todo lo de la noche (#42, #18, #46, #24, #44, #41, #45 y #48):
 | `SKIP=1 STOP=contract newgame.sh` | `todo bien` |
 
 Instalado con `install.sh`; lo anterior, en `~/bb-work/respaldo/install-20261209-054057`.
+
+### 2026-12-09 — Memoria tras las muertes: lo del host (#32)
+
+`deaths.sh 6 --census`, con la NVIDIA y con `--warp --no-draw` (BB 1.09, `941f887a…5ae7`). Los rastreadores de `operator new` fueron temporales.
+
+| Medida | Resultado |
+|---|---|
+| Todo `operator new` del host, minutos 1, 3 y 8 | `455`, `1159` y `1025 MB`: no crece |
+| Copias de mallas sin dibujar (`Dev_CreateBuffer`, `initial`) | `~830–880 MB`, meseta de unas `450` (#49) |
+| Entradas vacías de `g_twins` | `+30.000` en 5 min, menos de `1 MB` |
+| Bloques de unos `800` bytes | del controlador (`nvwgf2umx.dll`), `+150 KB` en 6 min |
+| Bloque de cada hilo (TLS y `Thread`) | `4352` bytes, `~57 KB` por carga |
+| WARP sin dibujar, montones del segundo 180 al 480 | comprometida `5879 → 5797 MB`, ocupada `5739 → 5626 MB`, libre `140 → 171 MB` |
+
+Los `95 MB` no son del código del host: lo que sube en los montones es hueco libre, no memoria viva, y la privada de la NVIDIA oscila `±400 MB` con las zonas de subida del controlador (`0x404`).
+
+Efectos de las invocaciones (#22): `0x801a50cc0` lanza `20001`–`20003` en el punto `0x53` si el tipo de personaje (`chr+0x78`) es `3`, `4`, `10` u `11` (tabla `0x8047348a0`).
