@@ -95,6 +95,7 @@ host/run.sh --twins …               # al cerrar, los gemelos vivos a out/twins
 host/run.sh --hitches …             # en cada fotograma de más de 60 ms, una línea «tirón:» en el registro: dónde estaban los hilos, dibujos, tiempo
                                     # dentro de los ganchos del host (los que más) y una captura out/slow-T.bmp con su brillo medio; cada 10 s, el host
                                     # por fotograma; y una miniatura por segundo en out/timeline
+host/run.sh --flip-mode 2 …         # el modo de volcado del juego (Game.FlipMode): 2 = 60 fps; sin la opción, el 4 (30 fps)
 host/run.sh --census …              # cada 60 s, la memoria del host por tamaños (montones, zonas y primer puntero de cada bloque) a out/census-N.tsv
 host/run.sh --profile …             # cada 10 ms, dónde está cada hilo del juego que no espera, a out/profile.tsv (cada 30 s y al cerrar),
                                     # con su pila deshecha: las cuatro primeras funciones del host y la primera del juego. En los fotogramas

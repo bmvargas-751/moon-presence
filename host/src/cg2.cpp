@@ -1,5 +1,6 @@
 // CoreGraphics2 sobre D3D11, como en DS3 PC. Cada objeto que crea el juego tiene aquí un gemelo de D3D11.
 // De momento los métodos originales también se llaman: Scaleform y YEBIS leen los objetos de PS4.
+#include <chrono>
 #include "cg2.h"
 #include "stream_out.h"
 #include "cg2_table.h"
@@ -1724,8 +1725,46 @@ static void dump_targets() {
     }
     logf("D3D: %d destinos guardados en out/rt", n);
 }
+// --flip-mode: el modo del flipper (SprjFlipper, singleton en 0x8055404F8 en 1.09, 941f887a…5ae7), como si viniera de la
+// clave Game.FlipMode que lee al crearse (0x802034520): +0x8 y +0xc. Cada fotograma, 0x802034770 saca de él el intervalo de
+// volcado y el tiempo por fotograma: el 2 es cada vblank y 1/60; sin la clave, el 4 y el 3, a 1/30 (#18).
+static void apply_flip_mode() {
+    static int told;
+    u64 flipper = *PTR(u64, module_by_id(1)->base + 0x55404F8);
+    if (!flipper) return;
+    i32* mode = PTR(i32, flipper + 0x8);
+    if (mode[0] == g_opt.flip_mode && mode[1] == g_opt.flip_mode) return;
+    if (told++ < 5) logf("flipper: modo %d y %d; se pone el %d", mode[0], mode[1], g_opt.flip_mode);
+    mode[0] = mode[1] = g_opt.flip_mode;
+}
+// El tiempo de cada fotograma que reciben las tareas del juego (#18). BB 1.09 se lo pasa fijo, 1/30, desde 0x802018d20
+// (0x802018e36) a 0x8020512a0, en +8 del paquete. DS3 PC (ef5e07c5…498c) pasa en ese sitio (0x140ed8f1e) la media de los
+// últimos fotogramas que mide su flipper (+0x268, 0x140eee02c). BB también los mide (+0x264, en 0x802034770) y no los usa.
+// A 60 fps se hace como DS3 PC: la media de los 4 últimos, entre 1/60 y 1/30. A 30, nada cambia.
+static Fn o_task_run;
+static GUEST u64 h_task_run(ARGS) {
+    if (g_opt.flip_mode == 2 && a1 && *PTR(float, a1 + 8) == 1.0f / 30) {
+        static float last[4] = {1.0f / 60, 1.0f / 60, 1.0f / 60, 1.0f / 60};
+        static u32 at, told;
+        if (u64 flipper = *PTR(u64, module_by_id(1)->base + 0x55404F8)) last[at++ % 4] = *PTR(float, flipper + 0x264);
+        float dt = std::clamp((last[0] + last[1] + last[2] + last[3]) / 4, 1.0f / 60, 1.0f / 30);
+        if (told++ < 3) logf("tareas: tiempo por fotograma %.2f ms en lugar de 33,33", dt * 1000);
+        *PTR(float, a1 + 8) = dt;
+    }
+    if (a1) {  // cuánto tiempo de juego se reparte por segundo real, a 30 y a 60
+        static u32 calls; static double game; static auto t0 = std::chrono::steady_clock::now();
+        game += *PTR(float, a1 + 8);
+        if (++calls == 1800) {
+            auto t1 = std::chrono::steady_clock::now();
+            logf("tareas: %u fotogramas, %.2f s de juego en %.2f s", calls, game, std::chrono::duration<double>(t1 - t0).count());
+            calls = 0, game = 0, t0 = t1;
+        }
+    }
+    return o_task_run(PASS);
+}
 HOOK(Swap_Present) {
     telemetry_present_begin();
+    if (g_opt.flip_mode >= 0) apply_flip_mode();
     static bool dumped;
     static int frames;
     if (g_live_dump.exchange(false) || (g_opt.dump_at && !dumped && process_time_us() > u64(g_opt.dump_at * 1000000))) {
@@ -1907,6 +1946,7 @@ void cg2_install() {
     o_ring = reinterpret_cast<Fn>(hook_function(0x26DB1B0, reinterpret_cast<void*>(h_ring)));
     o_gnm_dispatch = reinterpret_cast<Fn>(hook_function(0x1074C50, reinterpret_cast<void*>(h_gnm_dispatch)));
     o_movie_draw = reinterpret_cast<Fn>(hook_function(0x28FE7C0, reinterpret_cast<void*>(h_movie_draw)));
+    o_task_run = reinterpret_cast<Fn>(hook_function(0x20512A0, reinterpret_cast<void*>(h_task_run)));  // #18
     direct_install();  // detrás de los demás: cuenta y sigue con el gancho que haya
     gnm_install();
     hooks_seal();

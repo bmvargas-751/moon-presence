@@ -142,6 +142,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (a == L"--twins") g_opt.twins = true;
         else if (a == L"--hitches") g_opt.hitches = true;
         else if (a == L"--profile") g_opt.profile = true;
+        else if (a == L"--flip-mode") g_opt.flip_mode = _wtoi(v.c_str()), i++;
         else if (a == L"--census") g_opt.census = true;
         else if (a == L"--debug-layer") g_opt.debug_layer = true;
         else if (a == L"--input") g_opt.input = narrow(v), i++;

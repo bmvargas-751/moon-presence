@@ -1092,6 +1092,37 @@ El de `87` s se deja: es en negro, y lo que queda es la espera del juego al audi
 
 Registros y hojas: `~/bb-work/respaldo/hitches38-1208`.
 
+### 2026-12-08 — De dónde sale el paso de 1/30 (#18)
+
+Leído sin abrir el juego. El flipper (`SprjFlipper`) elige cada fotograma un modo de volcado. De él salen el intervalo de volcado (`+0x10`) y el tiempo por fotograma (`+0x18`). El modo está en `+0x8` (o `+0xc`) y viene de la clave `Game.FlipMode`.
+
+| | Función | Modos | 60 fps |
+|---|---|---|---|
+| DS3 PS4 (`74e0d5f3…7318`) | `0x8017fe730` | `0`–`5` y fotogramas variables (`Game.IsVFRMode`) | modos `2` y `5` |
+| DS3 PC (`ef5e07c5…498c`) | `0x140eed810` | `0`–`5` y fotogramas variables (`+0x358`) | variable: tiempo = `1.0 / fps` (`+0x354`), con tope en `60.0` |
+| BB 1.09 (`941f887a…5ae7`) | `0x802034770` | `0`–`4` | modo `2`: cada vblank y `1/60` |
+
+En BB, el flipper es el singleton de `0x8055404f8` y lo prepara `0x802034520`. Ahí lee `Game.FlipMode` con `4` por defecto para `+0x8` y `3` para `+0xc`, los dos a `1/30`. Al arrancar no abre ningún archivo de configuración: se queda con los valores por defecto. El host simula el vblank a `59,94` Hz y el juego pide volcar en cada refresco (`sceVideoOutSetFlipRate(0)`).
+
+`--flip-mode N` pone ese modo en el flipper en cada Present.
+
+### 2026-12-09 — 60 fps con la misma velocidad de juego (#18)
+
+Con `--flip-mode 2` el juego va a `60,0` fps, pero el personaje recorría `2,4` veces más. El tiempo que reciben las tareas no sale de `+0x18`: `0x802018d20` les pasa un `1/30` fijo (escrito en `0x802018e36`, en `+8` del paquete que recibe `0x8020512a0`). En ese mismo punto, DS3 PC pasa la media de los últimos fotogramas que mide su flipper (`+0x268`: escrito en `0x140eee02c`, leído en `0x140ed8f1e`). BB también los mide (`+0x264`), pero no los usa.
+
+Un gancho en `0x8020512a0` hace lo de DS3 PC solo a 60: la media de los 4 últimos, entre `1/60` y `1/30`. Cada `1800` fotogramas anota en el registro el tiempo de juego frente al real.
+
+| Medida (Sueño, `s18.sh`, dos tandas por velocidad) | A 30 | A 60 |
+|---|---|---|
+| Tiempo de juego por tiempo real | `60,00` s en `60,73` (con la carga) | `30,01` s en `30,01` |
+| Voltereta y 1,5 s | `1,86` | `1,87` |
+| Ataque y 2,5 s | `1,20` | `1,20` |
+| Cámara: correr 2 s / parar 1 s | `5,89` / `1,37` | `6,60`–`6,68` / `0,76`–`0,83` |
+| Menú del juego: abrir, fundido, inventario | igual | igual |
+| `newgame.sh --hitches --profile` | — | `todo bien`; esperas fijas tras morir `9,02` y `12,69` s (a 30, `9,10` y `12,92`) |
+| `trip.sh` | — | `todo bien`, `59,7`–`60,0` fps |
+
+El personaje recorre lo mismo; la cámara va la mitad de rezagada (#46). Registros: `~/bb-work/respaldo/fps60-0909-*`, `menu60-0909-*` y `ng60-0909`.
 ### 2026-12-09 — El fotograma suelto jugando en la clínica (#42)
 
 Nueve `newgame.sh --hitches` con el equipo libre, seis con `--profile`. Se juega desde que el personaje despierta (`212` s) hasta que muere ante la bestia (`294`–`305` s); los tirones se han mirado en la tira.
