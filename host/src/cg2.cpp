@@ -516,11 +516,12 @@ VIEW(UnorderedAccessView, D3D11_UNORDERED_ACCESS_VIEW_DESC, ID3D11UnorderedAcces
 
 // Estados. El motor los construye también en memoria suya, sin pasar por el dispositivo, y los objetos de PS4
 // guardan dentro la descripción original: se leen al usarlos y se identifican por contenido.
-template <class T, size_t Size, class Make> static T* state(u64 p, Make make) {
+template <class T, size_t Size, class Make> static T* state(u64 p, Make make, char salt = 0) {  // salt: lo que cambia el estado sin estar en el descriptor
     static SharedLock lock;
     static std::unordered_map<std::string, T*> cache;
     if (p + 1 <= 1) return nullptr;
     std::string key(PTR(const char, p), Size);
+    key += salt;
     {
         std::shared_lock s(lock);
         auto it = cache.find(key);
@@ -585,6 +586,7 @@ static ID3D11SamplerState* sampler_state(u64 p) {  // S# de GCN, y desde +0x10 l
         d.Filter = D3D11_FILTER((mag >= 2 || min >= 2 ? 0x55 : (min & 1) << 4 | (mag & 1) << 2 | (mip == 2)) | (compare ? 0x80 : 0));
         d.AddressU = D3D11_TEXTURE_ADDRESS_MODE(address[w[0] & 7]), d.AddressV = D3D11_TEXTURE_ADDRESS_MODE(address[w[0] >> 3 & 7]), d.AddressW = D3D11_TEXTURE_ADDRESS_MODE(address[w[0] >> 6 & 7]);
         d.MaxAnisotropy = std::min(1u << (w[0] >> 9 & 7), 16u);
+        if (g_opt.anisotropy > 1 && (mag >= 2 || min >= 2)) d.MaxAnisotropy = std::max<u32>(d.MaxAnisotropy, g_opt.anisotropy);  // el mundo pide 4x; el menú lo sube (#44)
         d.ComparisonFunc = compare ? D3D11_COMPARISON_FUNC(func + 1) : D3D11_COMPARISON_NEVER;
         memcpy(&d.MipLODBias, w + 4, 4), memcpy(d.BorderColor, w + 6, 16), memcpy(&d.MinLOD, w + 10, 4), memcpy(&d.MaxLOD, w + 11, 4);
         if (!mip) d.MaxLOD = d.MinLOD;
@@ -592,7 +594,7 @@ static ID3D11SamplerState* sampler_state(u64 p) {  // S# de GCN, y desde +0x10 l
         HRESULT hr = g_dev->CreateSamplerState(&d, &o);
         if (FAILED(hr)) complain("CreateSamplerState %08x %08x %08x %08x: %08lx", w[0], w[1], w[2], w[3], hr);
         return o;
-    });
+    }, char(g_opt.anisotropy));
 }
 
 // Shaders: (dispositivo, salida, contenedor, tamaño).
@@ -1730,10 +1732,17 @@ static void dump_targets() {
 // volcado y el tiempo por fotograma: el 2 es cada vblank y 1/60; sin la clave, el 4 y el 3, a 1/30 (#18).
 static void apply_flip_mode() {
     static int told;
+    static bool touched;
+    static i32 orig[2];
     u64 flipper = *PTR(u64, module_by_id(1)->base + 0x55404F8);
     if (!flipper) return;
     i32* mode = PTR(i32, flipper + 0x8);
+    if (g_opt.flip_mode < 0) {  // los del juego otra vez (el menú, de 60 a 30)
+        if (touched) mode[0] = orig[0], mode[1] = orig[1], touched = false, logf("flipper: vuelven los modos del juego, %d y %d", orig[0], orig[1]);
+        return;
+    }
     if (mode[0] == g_opt.flip_mode && mode[1] == g_opt.flip_mode) return;
+    if (!touched) orig[0] = mode[0], orig[1] = mode[1], touched = true;
     if (told++ < 5) logf("flipper: modo %d y %d; se pone el %d", mode[0], mode[1], g_opt.flip_mode);
     mode[0] = mode[1] = g_opt.flip_mode;
 }
@@ -1764,7 +1773,7 @@ static GUEST u64 h_task_run(ARGS) {
 }
 HOOK(Swap_Present) {
     telemetry_present_begin();
-    if (g_opt.flip_mode >= 0) apply_flip_mode();
+    apply_flip_mode();
     static bool dumped;
     static int frames;
     if (g_live_dump.exchange(false) || (g_opt.dump_at && !dumped && process_time_us() > u64(g_opt.dump_at * 1000000))) {
@@ -1789,7 +1798,7 @@ HOOK(Swap_Present) {
     g_swap->GetBuffer(0, IID_PPV_ARGS(&back));
     Twin* t = twin(g_back);
     if (back && t && t->obj) g_imm->CopyResource(back, static_cast<ID3D11Resource*>(t->obj));
-    if (back) ime_draw(back);
+    if (back) ime_draw(back), menu_draw(back);
     u32 n = ++g_presents;
     read_shots();
     if (back && g_live_shot.exchange(false)) shot_later(back, "live", true);
@@ -1816,9 +1825,16 @@ bool window_focused() { return g_window && GetForegroundWindow() == g_window; }
 void window_type(const wchar_t* text) {
     for (; g_window && *text; text++) PostMessageW(g_window, WM_CHAR, *text, 1);
 }
+static void place(HWND w);
 static LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_CLOSE) telemetry_close("ventana cerrada"), TerminateProcess(GetCurrentProcess(), 0);
+    if (msg == WM_CLOSE) {  // Alt+F4 o cerrar: sin cortar una escritura de la partida (#44); la ventana sigue atendiendo mientras
+        static std::atomic<bool> closing;
+        if (!closing.exchange(true)) CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { return savedata_exit("ventana cerrada"), 0; }, nullptr, 0, nullptr));
+        return 0;
+    }
+    if (msg == WM_APP) return place(w), 0;
     if ((msg == WM_CHAR || msg == WM_KEYDOWN) && ime_input(msg, wp)) return 0;
+    if (msg == WM_KEYDOWN && menu_key(msg, wp)) return 0;
     if (msg == WM_SETCURSOR && g_opt.play) return SetCursor(nullptr), TRUE;
     return DefWindowProcW(w, msg, wp, lp);
 }
@@ -1835,23 +1851,47 @@ static RECT monitor_area(int n, bool work) {  // --monitor: 1, el principal; 2�
     const Screen& s = n >= 1 && size_t(n) <= all.size() ? all[size_t(n) - 1] : all[0];
     return work ? s.work : s.full;
 }
+int window_monitors() {
+    int n = 0;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR, HDC, LPRECT, LPARAM p) -> BOOL { return ++*reinterpret_cast<int*>(p), TRUE; }, LPARAM(&n));
+    return std::max(n, 1);
+}
+// Al jugar, sin bordes: 16:9 centrado en la pantalla (--monitor). En una ventana: 1600x900 si cabe, o 1280x720 (las pruebas, siempre).
+static RECT window_rect(DWORD& style) {
+    if (g_opt.play && !g_opt.window) {
+        RECT m = monitor_area(g_opt.monitor, false);
+        int sw = m.right - m.left, sh = m.bottom - m.top, w = std::min(sw, sh * 16 / 9), h = std::min(sh, sw * 9 / 16);
+        style = WS_POPUP;
+        return {m.left + (sw - w) / 2, m.top + (sh - h) / 2, m.left + (sw - w) / 2 + w, m.top + (sh - h) / 2 + h};
+    }
+    RECT m = monitor_area(g_opt.monitor, true);  // centrada en el área de trabajo de esa pantalla
+    bool big = g_opt.play && m.right - m.left >= 1700 && m.bottom - m.top >= 1000;
+    RECT rc{0, 0, big ? 1600 : 1280, big ? 900 : 720};
+    AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
+    int w = rc.right - rc.left, h = rc.bottom - rc.top, x = m.left + std::max(0, int(m.right - m.left - w) / 2), y = m.top + std::max(0, int(m.bottom - m.top - h) / 2);
+    style = WS_OVERLAPPEDWINDOW;
+    return {x, y, x + w, y + h};
+}
+static void place(HWND w) {  // desde el menú, en el hilo de la ventana
+    DWORD style;
+    RECT r = window_rect(style);
+    SetWindowLongPtrW(w, GWL_STYLE, LONG_PTR(style | WS_VISIBLE));
+    SetWindowPos(w, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    logf("ventana: %s, %ld,%ld a %ld,%ld (pantalla %d)", style == WS_POPUP ? "sin bordes" : "con bordes", r.left, r.top, r.right, r.bottom, g_opt.monitor);
+}
+void window_place() { if (g_window) PostMessageW(g_window, WM_APP, 0, 0); }
 static DWORD WINAPI window_thread(void* done) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASSW wc{};
     wc.lpfnWndProc = window_proc, wc.hInstance = GetModuleHandleW(nullptr), wc.lpszClassName = L"bbnative", wc.hCursor = g_opt.play ? nullptr : LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     RegisterClassW(&wc);
-    if (g_opt.play) {  // sin bordes, 16:9 centrado en la pantalla (--monitor)
-        RECT m = monitor_area(g_opt.monitor, false);
-        int sw = m.right - m.left, sh = m.bottom - m.top, w = std::min(sw, sh * 16 / 9), h = std::min(sh, sw * 9 / 16);
-        g_window = CreateWindowW(L"bbnative", L"Bloodborne", WS_POPUP, m.left + (sw - w) / 2, m.top + (sh - h) / 2, w, h, nullptr, nullptr, wc.hInstance, nullptr);
+    DWORD style;
+    RECT r = window_rect(style);
+    g_window = CreateWindowW(L"bbnative", L"Bloodborne", style, r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
+    if (g_opt.play) {
         ShowWindow(g_window, SW_SHOW), SetForegroundWindow(g_window), ShowCursor(FALSE);
         SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED);  // con mando, Windows cree que no hay nadie
     } else {
-        RECT rc{0, 0, 1280, 720}, m = monitor_area(g_opt.monitor, true);  // centrada en el área de trabajo de esa pantalla
-        AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-        int w = rc.right - rc.left, h = rc.bottom - rc.top;
-        g_window = CreateWindowW(L"bbnative", L"Bloodborne", WS_OVERLAPPEDWINDOW, m.left + std::max(0, int(m.right - m.left - w) / 2), m.top + std::max(0, int(m.bottom - m.top - h) / 2),
-                                 w, h, nullptr, nullptr, wc.hInstance, nullptr);
         ShowWindow(g_window, SW_SHOWNOACTIVATE);
     }
     if (RECT r; GetWindowRect(g_window, &r)) logf("ventana: %ld,%ld a %ld,%ld (pantalla %d)", r.left, r.top, r.right, r.bottom, g_opt.monitor);
@@ -1947,6 +1987,7 @@ void cg2_install() {
     o_gnm_dispatch = reinterpret_cast<Fn>(hook_function(0x1074C50, reinterpret_cast<void*>(h_gnm_dispatch)));
     o_movie_draw = reinterpret_cast<Fn>(hook_function(0x28FE7C0, reinterpret_cast<void*>(h_movie_draw)));
     o_task_run = reinterpret_cast<Fn>(hook_function(0x20512A0, reinterpret_cast<void*>(h_task_run)));  // #18
+    menu_install();    // los interruptores del posproceso (#44)
     direct_install();  // detrás de los demás: cuenta y sigue con el gancho que haya
     gnm_install();
     hooks_seal();

@@ -80,6 +80,13 @@ struct Options {
     bool selftest = false;  // prueba libkernel y termina
     int seconds = 0;        // termina con un volcado de hilos tras N segundos
     int monitor = 1;        // dónde se abre la ventana: 1, el principal; 2…, los demás de izquierda a derecha
+    // Ajustes del menú (#44), en settings.ini al jugar (--play) o en el de --settings. La línea de órdenes manda sobre el archivo.
+    std::wstring settings;          // settings.ini; vacío: no se guarda nada
+    int window = 0;                 // al jugar: 0, sin bordes, a toda la pantalla; 1, en una ventana
+    int anisotropy = 0;             // filtrado anisótropo: 0, el del juego (4x en el mundo); 8 o 16
+    bool motion_blur = true;        // desenfoque de movimiento del posproceso
+    bool aberration = true;         // aberración cromática del posproceso
+    bool background_sound = true;   // con la ventana en segundo plano, suena
 };
 extern Options g_opt;
 extern std::atomic<bool> g_live_dump, g_live_shot;  // system.cpp: pide guardar la pantalla
@@ -100,6 +107,12 @@ bool window_focused();                 // cg2.cpp
 void window_type(const wchar_t* text);  // cg2.cpp: lo manda a la ventana como teclas (WM_CHAR)
 bool ime_input(UINT msg, WPARAM wp);    // ime.cpp: teclas de la ventana; true si las usa el cuadro de texto
 bool ime_pad(u32& buttons);             // ime.cpp: true si el cuadro de texto está abierto; quita lo que el juego no debe ver
+void savedata_exit(const char* why);   // savedata.cpp: sale cuando no hay ninguna partida montada (como mucho, 5 s)
+void settings_load();                  // menu.cpp: lee g_opt.settings
+bool menu_pad(u32& buttons);            // menu.cpp: Back + Start abre y cierra el menú; true si está abierto y se queda el mando
+bool menu_key(UINT msg, WPARAM wp);     // menu.cpp: F1 abre y cierra; true si el menú usa la tecla
+void window_place();                   // cg2.cpp: coloca la ventana según g_opt.window y g_opt.monitor
+int window_monitors();                 // cg2.cpp: cuántas pantallas hay
 
 // ---- Módulos cargados (loader.cpp).
 struct Module {

@@ -119,6 +119,16 @@ int wmain(int argc, wchar_t** argv) {
     low_init();
     memory_init();
     SetConsoleOutputCP(CP_UTF8);
+    for (int i = 1; i < argc; i++) {  // los ajustes del menú primero: la línea de órdenes manda sobre ellos
+        std::wstring a = argv[i];
+        if (a == L"--settings" && i + 1 < argc) g_opt.settings = argv[i + 1];
+        else if (a == L"--play" && g_opt.settings.empty()) {  // al jugar, junto al ejecutable
+            wchar_t exe[MAX_PATH];
+            std::wstring path(exe, GetModuleFileNameW(nullptr, exe, MAX_PATH));
+            g_opt.settings = path.substr(0, path.rfind(L'\\') + 1) + L"settings.ini";
+        }
+    }
+    settings_load();
     for (int i = 1; i < argc; i++) {
         std::wstring a = argv[i], v = i + 1 < argc ? argv[i + 1] : L"";
         if (a == L"--game") g_opt.game = v, i++;
@@ -143,6 +153,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (a == L"--hitches") g_opt.hitches = true;
         else if (a == L"--profile") g_opt.profile = true;
         else if (a == L"--flip-mode") g_opt.flip_mode = _wtoi(v.c_str()), i++;
+        else if (a == L"--settings") i++;
         else if (a == L"--census") g_opt.census = true;
         else if (a == L"--debug-layer") g_opt.debug_layer = true;
         else if (a == L"--input") g_opt.input = narrow(v), i++;

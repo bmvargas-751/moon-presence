@@ -149,11 +149,14 @@ static DWORD WINAPI live_thread(void*) {
         if (wchar_t w[256]; n == 8 && MultiByteToWideChar(CP_UTF8, 0, text, -1, w, 256)) window_type(w);  // texto: como teclas
         const bool look = g_opt.no_draw && buttons >> 30 & 1;  // con --no-draw: dibuja solo durante esta orden
         if (look) g_opt.no_draw = false;
-        g_live_pad = u64(buttons & 0x3FFFFFFF) << 32 | (s[0] & 255) | (s[1] & 255) << 8 | (s[2] & 255) << 16 | (s[3] & 255) << 24;
-        Sleep(std::clamp(ms, 0, 20000));
+        const bool mid = buttons >> 29 & 1;  // la captura, a mitad de la orden: con el mando aún movido
+        g_live_pad = u64(buttons & 0x1FFFFFFF) << 32 | (s[0] & 255) | (s[1] & 255) << 8 | (s[2] & 255) << 16 | (s[3] & 255) << 24;
+        ms = std::clamp(ms, 0, 20000);
+        if (mid) Sleep(ms / 2), g_live_shot = true, ms -= ms / 2;
+        Sleep(ms);
         g_live_pad = 0x80808080;
         if (buttons >> 31) g_live_dump = true;  // volcar el siguiente fotograma
-        g_live_shot = true;
+        if (!mid) g_live_shot = true;
         while (look && g_live_shot) Sleep(5);
         if (look) g_opt.no_draw = true;
     }
@@ -175,7 +178,7 @@ HLE(int, scePadReadState, (int, u8* d)) {
     d[0x4C] = d[0x68] = 1;
     u64 now = process_time_us();
     u32 buttons = scripted_buttons(now) | u32(live >> 32) | pad.buttons;
-    if (ime_pad(buttons)) memset(d + 4, 128, 4), d[8] = d[9] = 0, d[0x34] = 0;  // el cuadro de texto se queda el mando
+    if (menu_pad(buttons) || ime_pad(buttons)) memset(d + 4, 128, 4), d[8] = d[9] = 0, d[0x34] = 0;  // el menú o el cuadro de texto se quedan el mando
     memcpy(d, &buttons, 4);
     memcpy(d + 0x50, &now, 8);
     return 0;

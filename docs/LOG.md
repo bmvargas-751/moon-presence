@@ -1123,6 +1123,7 @@ Un gancho en `0x8020512a0` hace lo de DS3 PC solo a 60: la media de los 4 últim
 | `trip.sh` | — | `todo bien`, `59,7`–`60,0` fps |
 
 El personaje recorre lo mismo; la cámara va la mitad de rezagada (#46). Registros: `~/bb-work/respaldo/fps60-0909-*`, `menu60-0909-*` y `ng60-0909`.
+
 ### 2026-12-09 — El fotograma suelto jugando en la clínica (#42)
 
 Nueve `newgame.sh --hitches` con el equipo libre, seis con `--profile`. Se juega desde que el personaje despierta (`212` s) hasta que muere ante la bestia (`294`–`305` s); los tirones se han mirado en la tira.
@@ -1134,3 +1135,20 @@ Nueve `newgame.sh --hitches` con el equipo libre, seis con `--profile`. Se juega
 | Una con la CPU cargada desde WSL de `211` a `282` s | Ninguno |
 
 Lo demás de más de `60` ms cae al despertar (YEBIS crea sus texturas, `61`–`69` ms) y en las fichas de carga. Se cumple el «Listo cuando» (tres seguidas sin tirones jugando, dos veces). Lo de las dos primeras no se sabe de dónde viene; mis consultas en paralelo no lo provocan. Registros: `~/bb-work/respaldo/n42-0909-*`.
+
+### 2026-12-09 — Menú de opciones del host (#44)
+
+Back + Start (o `F1`) abre un menú dibujado con Direct2D encima del juego; mientras está abierto, el juego recibe el mando quieto. Los ajustes van en `settings.ini`. «Salir» y Alt+F4 esperan a que no haya ninguna partida montada (como mucho, `5` s). Probado en el Sueño con `pad.sh`, una opción de cada grupo:
+
+| Opción | Cómo se ha medido | Resultado |
+|---|---|---|
+| Pantalla (con `--play`) | Registro | Sin bordes, `2560×1440` en el monitor 2; en ventana, `1600×900`; al momento |
+| Fotogramas | Registro | De 30 a 60 (`modo 4 y 3; se pone el 2`) y vuelta a los modos del juego |
+| Aberración cromática | Franjas de color en los bordes | `17,3` → `3,0` |
+| Desenfoque de movimiento | Nitidez girando, captura a mitad del giro (`pad.sh - mid`) | `6,2`–`6,5` con él, `12,8`–`13,1` sin él |
+| Filtrado anisótropo | Muestreadores y nitidez del suelo | El mundo pide `4x` (`mag 3 min 3`); con `16x` se crean a `16`, pero en esta vista no se distingue (tres alternancias, dentro del ruido) |
+| Salir | Registro y otra partida | `ninguna partida montada`; al volver, los ajustes y la partida cargan |
+
+En la prueba del #18 salió un fallo del filtro de Back y Start: si la suelta llegaba en la misma lectura en que vencían los `100` ms de espera, el toque se perdía. Ahora se mira primero la suelta, y el toque tardío dura `80` ms. Con eso, las mismas secuencias de menú salen iguales a 30 y a 60.
+
+Registros: `~/bb-work/respaldo/menu44-0909-*`.

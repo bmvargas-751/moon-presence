@@ -86,6 +86,7 @@ host/run.sh --seconds 80 --input 5:cross,24:cross,27:cross,30:cross,33:cross   #
 host/run.sh --seconds 70 --dump-at 64 --input …  # lo que recibe D3D11 en 2 fotogramas (out/frame.txt) y los destinos (out/rt)
 host/run.sh --seconds 600 --live --input …   # mando por órdenes: host/pad.sh [w|a|s|d|-] [botones|-] [ms] [giro x] [giro y]; deja out/live.bmp
 host/pad.sh - dump 1500             # con --live: vuelca el fotograma siguiente
+host/pad.sh - mid 400 127 0         # con --live: la captura a mitad de la orden, con el mando aún movido (el desenfoque al girar)
 host/run.sh --gpu-marks …           # si la GPU se cae, dice por qué dibujo iba; --debug-layer, la capa de D3D11
 host/run.sh --counts …              # valor de cada contador de partículas en cada paso, a out/counts.txt
 host/run.sh --check --warp --no-draw …   # valida cada dibujo como la capa de depuración, por software y a 30 fps. Con --live, «host/pad.sh - look 9000» dibuja solo para esa captura
@@ -96,6 +97,7 @@ host/run.sh --hitches …             # en cada fotograma de más de 60 ms, una 
                                     # dentro de los ganchos del host (los que más) y una captura out/slow-T.bmp con su brillo medio; cada 10 s, el host
                                     # por fotograma; y una miniatura por segundo en out/timeline
 host/run.sh --flip-mode 2 …         # el modo de volcado del juego (Game.FlipMode): 2 = 60 fps; sin la opción, el 4 (30 fps)
+host/run.sh --settings RUTA …       # los ajustes del menú del host (Back + Start o F1); con --play, el settings.ini junto al ejecutable. La línea de órdenes manda
 host/run.sh --census …              # cada 60 s, la memoria del host por tamaños (montones, zonas y primer puntero de cada bloque) a out/census-N.tsv
 host/run.sh --profile …             # cada 10 ms, dónde está cada hilo del juego que no espera, a out/profile.tsv (cada 30 s y al cerrar),
                                     # con su pila deshecha: las cuatro primeras funciones del host y la primera del juego. En los fotogramas

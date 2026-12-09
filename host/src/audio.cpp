@@ -87,6 +87,7 @@ static bool play_device(HANDLE ready) {  // suena hasta que el dispositivo desap
         hr = client->GetCurrentPadding(&used);
         if (SUCCEEDED(hr) && size > used && SUCCEEDED(hr = render->GetBuffer(size - used, &data))) {
             pull(reinterpret_cast<float*>(data), size - used);
+            if (!g_opt.background_sound && !window_focused()) memset(data, 0, (size - used) * 8u);  // menú: sin sonido en segundo plano
             hr = render->ReleaseBuffer(size - used, 0);
         }
     }
