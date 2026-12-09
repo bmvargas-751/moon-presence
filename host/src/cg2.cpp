@@ -2165,7 +2165,9 @@ void cg2_dump_twins() {  // una línea por gemelo vivo: cuándo nació, tipo, cl
     }
     fclose(f);
 }
+// Lo que tarda cada parte, en el registro: un fotograma de 40 a 60 ms caía a la par de este informe (#53).
 void cg2_report(double frames) {
+    u64 t0 = process_time_us();
     if (g_bad_args) {
         std::lock_guard imm(g_imm_lock);  // antes que g_twins_lock, como al presentar
         count_report();
@@ -2182,6 +2184,7 @@ void cg2_report(double frames) {
             g_imm->Unmap(seen, 0);
         }
     }
+    u64 t1 = process_time_us();
     if (g_methods.empty()) return;
     std::string line;
     char buf[160];
@@ -2199,8 +2202,9 @@ void cg2_report(double frames) {
         for (auto& [p, c] : g_ctxs) draws += c->draws, skipped += c->skipped, c->draws = c->skipped = 0;
     }
     u32 kinds[9]{}, gone[9]{}, destroyed, released, zones = 0;
-    size_t retired;
+    size_t retired, entries;
     std::vector<std::tuple<u64, u64, u8>> objs;  // dirección, vtable y tipo: se miran en el juego sin el candado
+    u64 t2 = process_time_us(), t3;
     {
         std::shared_lock lock(g_twins_lock);
         objs.reserve(g_twins.size());
@@ -2208,7 +2212,8 @@ void cg2_report(double frames) {
             if (t && (kinds[u32(t->kind)]++, t->vtable)) objs.emplace_back(p, t->vtable, u8(t->kind));
         for (u32 i = 1; i < 9; i++)  // la cuenta de la telemetría, comprobada
             if (kinds[i] != g_kinds[i]) complain("D3D: los gemelos de tipo %u no cuadran: %u en g_twins, %u en la cuenta", i, kinds[i], g_kinds[i].load());
-        destroyed = g_destroyed, released = g_released, retired = g_retired.size();
+        destroyed = g_destroyed, released = g_released, retired = g_retired.size(), entries = g_twins.size();
+        t3 = process_time_us();
     }
     std::sort(objs.begin(), objs.end());  // en orden, cada zona de memoria se consulta una vez
     u64 from = 0, to = 0;
@@ -2222,6 +2227,7 @@ void cg2_report(double frames) {
         }
         gone[kind] += !ok || *reinterpret_cast<u64*>(p) != vtable;
     }
+    u64 t4 = process_time_us();
     logf("D3D: gemelos sin su objeto en el juego: %u búferes, %u texturas, %u vistas, %u formatos (%u zonas)", gone[1], gone[2], gone[3], gone[6], zones);
     logf("D3D: gemelos: %u búferes, %u texturas, %u vistas, %u shaders, %u formatos; %u destruidos por el juego, %u soltados por YEBIS, %zu por soltar", kinds[1], kinds[2],
          kinds[3], kinds[5], kinds[6], destroyed, released, retired);
@@ -2232,4 +2238,7 @@ void cg2_report(double frames) {
          skipped / std::max(frames, 1.0), size_t(g_live), g_missing.load(), g_dev->GetDeviceRemovedReason());
     logf("D3D: visibilidad: %.1f respuestas por fotograma, %.1f tapadas, %u tardías", g_answered.exchange(0) / std::max(frames, 1.0),
          g_hidden.exchange(0) / std::max(frames, 1.0), g_late.exchange(0));
+    u64 t5 = process_time_us();
+    logf("D3D: informe en %.1f ms: lecturas de la GPU %.1f, cuentas %.1f, gemelos con el candado %.1f (%zu entradas), repaso %.1f, resto %.1f", (t5 - t0) / 1e3,
+         (t1 - t0) / 1e3, (t2 - t1) / 1e3, (t3 - t2) / 1e3, entries, (t4 - t3) / 1e3, (t5 - t4) / 1e3);
 }
