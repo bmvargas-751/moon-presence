@@ -1062,7 +1062,7 @@ Registros y hojas: `~/bb-work/respaldo/hitches36-1208`.
 |---|---|---|
 | `zero_new()`: poner a cero `64` texturas nuevas de `784×784` subiendo ceros (unos `200` MB) | `49` | Del host. También `45` ms al acabar el logo |
 | `sceAvPlayerClose` esperaba a que acabara el hilo que decodifica | `26`–`31` | Del host |
-| El juego espera a que su hilo de audio del vídeo termine de sonar lo que tiene en cola | `41`–`66` | Del juego: igual en DS3 PS4 (`0x800456e60`; en BB 1.09 `941f887a…5ae7`, `0x8029002d0`) |
+| El juego espera a que su hilo de audio del vídeo termine de sonar lo que tiene en cola | `41`–`66` | Del juego: igual en DS3 PS4 (`0x800456e60`, `74e0d5f3…7318`; en BB 1.09 `941f887a…5ae7`, `0x8029002d0`) |
 | Crear las texturas del creador (`CreateTexture2D` de D3D11) | `8`–`10` | De D3D11 |
 
 | Cambio | Por qué |
@@ -1091,3 +1091,15 @@ El de `87` s se deja: es en negro, y lo que queda es la espera del juego al audi
 | `newgame.sh --hitches` ×3 | `todo bien` las tres; el 99 % por debajo de `36,8`–`37,3` ms |
 
 Registros y hojas: `~/bb-work/respaldo/hitches38-1208`.
+
+### 2026-12-09 — El fotograma suelto jugando en la clínica (#42)
+
+Nueve `newgame.sh --hitches` con el equipo libre, seis con `--profile`. Se juega desde que el personaje despierta (`212` s) hasta que muere ante la bestia (`294`–`305` s); los tirones se han mirado en la tira.
+
+| Partidas | Tirones jugando |
+|---|---|
+| 1 y 2 | `77,3` ms subiendo la escalera (`5,8` ms de host), `62`–`67` ms en la pelea y `87,0` ms (`101` ms en los hilos que dibujan) |
+| 3 a 8 | Ninguno; el máximo jugando, `46` ms |
+| Una con la CPU cargada desde WSL de `211` a `282` s | Ninguno |
+
+Lo demás de más de `60` ms cae al despertar (YEBIS crea sus texturas, `61`–`69` ms) y en las fichas de carga. Se cumple el «Listo cuando» (tres seguidas sin tirones jugando, dos veces). Lo de las dos primeras no se sabe de dónde viene; mis consultas en paralelo no lo provocan. Registros: `~/bb-work/respaldo/n42-0909-*`.
