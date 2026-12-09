@@ -2177,12 +2177,16 @@ void cg2_report(double frames) {
             g_dev->CreateBuffer(&d, nullptr, &o);
             return o;
         }();
+        // Se lee la copia del informe anterior y se pide otra. Leerla nada más copiarla dejaba el contexto inmediato
+        // esperando a que la GPU acabara lo pendiente, con su candado puesto (#53).
+        static bool copied = false;
         D3D11_MAPPED_SUBRESOURCE m;
-        if (seen && (g_imm->CopyResource(seen, g_bad_args), SUCCEEDED(g_imm->Map(seen, 0, D3D11_MAP_READ, 0, &m)))) {
+        if (seen && copied && SUCCEEDED(g_imm->Map(seen, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m))) {
             const u32* n = static_cast<u32*>(m.pData);
             if (n[0] | n[1]) logf("D3D: argumentos indirectos con basura: %u despachos (último %08x) y %u dibujos (%08x)", n[0], n[2], n[1], n[3]);
             g_imm->Unmap(seen, 0);
         }
+        if (seen) g_imm->CopyResource(seen, g_bad_args), copied = true;
     }
     u64 t1 = process_time_us();
     if (g_methods.empty()) return;
