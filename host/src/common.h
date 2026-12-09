@@ -69,6 +69,7 @@ struct Options {
     bool twins = false;        // depuración: al cerrar, los gemelos vivos a out/twins.tsv
     bool census = false;       // depuración: cada 60 s, la memoria del host por tamaños a out/census-N.tsv
     bool hitches = false;      // depuración: en cada fotograma de más de 60 ms, dónde estaba el hilo que presenta
+    int flip_mode = -1;        // el modo de volcado del juego (Game.FlipMode): 2 = 60 fps (#18)
     bool profile = false;      // depuración: cada 10 ms, dónde están los hilos del juego que no esperan, a out/profile.tsv; y en los tirones, todos (profile-slow.tsv)
     bool gpu_marks = false;    // depuración: una señal de la GPU tras cada dibujo; si se cae, dice por dónde iba
     bool debug_layer = false;  // capa de depuración de D3D11, si está instalada
@@ -79,6 +80,16 @@ struct Options {
     bool selftest = false;  // prueba libkernel y termina
     int seconds = 0;        // termina con un volcado de hilos tras N segundos
     int monitor = 1;        // dónde se abre la ventana: 1, el principal; 2…, los demás de izquierda a derecha
+    int width = 1920, height = 1080;  // a qué tamaño dibuja el juego (--resolution, #45)
+    // Ajustes del menú (#44), en settings.ini al jugar (--play) o en el de --settings. La línea de órdenes manda sobre el archivo.
+    std::wstring settings;          // settings.ini; vacío: no se guarda nada
+    std::wstring yebis_off;         // --yebis-off RVA:N,…: pruebas; ese argumento de esas funciones, a 0
+    int window = 0;                 // al jugar: 0, sin bordes, a toda la pantalla; 1, en una ventana
+    int anisotropy = 0;             // filtrado anisótropo: 0, el del juego (4x en el mundo); 8 o 16
+    bool motion_blur = true;        // desenfoque de movimiento del posproceso
+    bool aberration = true;         // aberración cromática del posproceso
+    bool background_sound = true;   // con la ventana en segundo plano, suena
+    int scaling = 0;                // la imagen, si la ventana no es del tamaño del juego: 0, la escala Windows; 1, el host, nítida (#44)
 };
 extern Options g_opt;
 extern std::atomic<bool> g_live_dump, g_live_shot;  // system.cpp: pide guardar la pantalla
@@ -99,6 +110,12 @@ bool window_focused();                 // cg2.cpp
 void window_type(const wchar_t* text);  // cg2.cpp: lo manda a la ventana como teclas (WM_CHAR)
 bool ime_input(UINT msg, WPARAM wp);    // ime.cpp: teclas de la ventana; true si las usa el cuadro de texto
 bool ime_pad(u32& buttons);             // ime.cpp: true si el cuadro de texto está abierto; quita lo que el juego no debe ver
+void savedata_exit(const char* why);   // savedata.cpp: sale cuando no hay ninguna partida montada (como mucho, 5 s)
+void settings_load();                  // menu.cpp: lee g_opt.settings
+bool menu_pad(u32& buttons);            // menu.cpp: Back + Start abre y cierra el menú; true si está abierto y se queda el mando
+bool menu_key(UINT msg, WPARAM wp);     // menu.cpp: F1 abre y cierra; true si el menú usa la tecla
+void window_place();                   // cg2.cpp: coloca la ventana según g_opt.window y g_opt.monitor
+int window_monitors();                 // cg2.cpp: cuántas pantallas hay
 
 // ---- Módulos cargados (loader.cpp).
 struct Module {
@@ -169,6 +186,7 @@ void equeue_post(Equeue* eq, const KernelEvent& ev);
 // pueda recibir (hilos, pilas, objetos del sistema, código puente) tiene que estar por debajo de 1 TB.
 void low_init();                       // reservas de las dos zonas, antes que nada
 void memory_init();
+void memory_direct_grow(u64 extra);  // antes de arrancar el juego
 u64 memory_guest_bytes();  // memoria directa y flexible que el juego tiene mapeada (y Windows, comprometida)
 void* low_alloc(size_t size);          // bloques pequeños, a cero, alineados a 64
 void low_free(void* p, size_t size);

@@ -167,3 +167,21 @@ HLE(int, sceSaveDataSetupSaveDataMemory, (i32, u64 size, const void*)) {
 }
 HLE(int, sceSaveDataGetSaveDataMemory, (i32, void* buf, u64 n, i64 off)) { return load(memory_file(), buf, n, off) ? 0 : int(0x809F0012); }
 HLE(int, sceSaveDataSetSaveDataMemory, (i32, const void* buf, u64 n, i64 off)) { return store(memory_file(), buf, n, off) ? 0 : ERR_PARAM; }
+
+// Salir sin cortar una escritura de la partida (#44): el juego monta, escribe y desmonta en unos 30 ms, cada pocos segundos.
+// Se espera a que no quede ninguna montada y se sale con el candado tomado, para que no empiece otra. Como mucho, 5 s.
+void savedata_exit(const char* why) {
+    for (int i = 0;; i++) {
+        g_lock.lock();
+        int busy = -1;
+        for (int j = 0; j < 16; j++) if (!g_mounted[j].empty()) busy = j;
+        if (busy < 0 || i == 500) {
+            if (busy < 0) logf("salir (%s): ninguna partida montada", why);
+            else logf("salir (%s): «%s» sigue montada tras 5 s; se sale igual", why, g_mounted[busy].c_str());
+            telemetry_close(why);
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
+        g_lock.unlock();
+        Sleep(10);
+    }
+}

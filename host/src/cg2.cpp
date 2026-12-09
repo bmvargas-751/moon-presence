@@ -1,5 +1,6 @@
 // CoreGraphics2 sobre D3D11, como en DS3 PC. Cada objeto que crea el juego tiene aquí un gemelo de D3D11.
 // De momento los métodos originales también se llaman: Scaleform y YEBIS leen los objetos de PS4.
+#include <chrono>
 #include "cg2.h"
 #include "stream_out.h"
 #include "cg2_table.h"
@@ -333,8 +334,8 @@ ID3D11Buffer* buffer(Twin* t) {
     if (t->obj) return static_cast<ID3D11Buffer*>(t->obj);
     D3D11_SUBRESOURCE_DATA init{t->initial.data(), 0, 0};
     ID3D11Buffer* b = nullptr;
-    t->initial.resize(t->buf.ByteWidth);
-    init.pSysMem = t->initial.data();
+    if (!t->own) t->initial.resize(t->buf.ByteWidth);
+    init.pSysMem = t->own ? t->own : t->initial.data();
     if (t->ring) t->buf.Usage = D3D11_USAGE_DYNAMIC, t->buf.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     HRESULT hr = g_dev->CreateBuffer(&t->buf, &init, &b);
     if (FAILED(hr)) logf("D3D: búfer de %u bytes, bind %x, misc %x: error %08lx", t->buf.ByteWidth, t->buf.BindFlags, t->buf.MiscFlags, hr);
@@ -349,8 +350,12 @@ HOOK(Dev_CreateBuffer) {
     Twin* t = put(*PTR(u64, a1), Kind::Buffer, nullptr);
     t->buf = buffer_desc(d);
     if (a3) {
+        // Lo inmutable (las mallas) el juego ya lo copia a su memoria: el puntero está en +0x20 del objeto (BB 1.09,
+        // 941f887a…5ae7). Se lee de ahí al usarlo; copiarlo eran unos 850 MB de mallas que el juego no llega a dibujar (#49).
         const u8* src = *PTR(const u8*, a3);
-        t->initial.assign(src, src + d[0]);
+        u64 own = d[1] == 1 && t->buf.ByteWidth == d[0] ? *PTR(u64, *PTR(u64, a1) + 0x20) : 0;
+        if (own - 0x1000000000 < 0x1000000000 && own != u64(src) && !memcmp(reinterpret_cast<const void*>(own), src, d[0])) t->own = reinterpret_cast<const u8*>(own);
+        else t->initial.assign(src, src + d[0]);
     }
     return 0;
 }
@@ -515,11 +520,12 @@ VIEW(UnorderedAccessView, D3D11_UNORDERED_ACCESS_VIEW_DESC, ID3D11UnorderedAcces
 
 // Estados. El motor los construye también en memoria suya, sin pasar por el dispositivo, y los objetos de PS4
 // guardan dentro la descripción original: se leen al usarlos y se identifican por contenido.
-template <class T, size_t Size, class Make> static T* state(u64 p, Make make) {
+template <class T, size_t Size, class Make> static T* state(u64 p, Make make, char salt = 0) {  // salt: lo que cambia el estado sin estar en el descriptor
     static SharedLock lock;
     static std::unordered_map<std::string, T*> cache;
     if (p + 1 <= 1) return nullptr;
     std::string key(PTR(const char, p), Size);
+    key += salt;
     {
         std::shared_lock s(lock);
         auto it = cache.find(key);
@@ -584,6 +590,7 @@ static ID3D11SamplerState* sampler_state(u64 p) {  // S# de GCN, y desde +0x10 l
         d.Filter = D3D11_FILTER((mag >= 2 || min >= 2 ? 0x55 : (min & 1) << 4 | (mag & 1) << 2 | (mip == 2)) | (compare ? 0x80 : 0));
         d.AddressU = D3D11_TEXTURE_ADDRESS_MODE(address[w[0] & 7]), d.AddressV = D3D11_TEXTURE_ADDRESS_MODE(address[w[0] >> 3 & 7]), d.AddressW = D3D11_TEXTURE_ADDRESS_MODE(address[w[0] >> 6 & 7]);
         d.MaxAnisotropy = std::min(1u << (w[0] >> 9 & 7), 16u);
+        if (g_opt.anisotropy > 1 && (mag >= 2 || min >= 2)) d.MaxAnisotropy = std::max<u32>(d.MaxAnisotropy, g_opt.anisotropy);  // el mundo pide 4x; el menú lo sube (#44)
         d.ComparisonFunc = compare ? D3D11_COMPARISON_FUNC(func + 1) : D3D11_COMPARISON_NEVER;
         memcpy(&d.MipLODBias, w + 4, 4), memcpy(d.BorderColor, w + 6, 16), memcpy(&d.MinLOD, w + 10, 4), memcpy(&d.MaxLOD, w + 11, 4);
         if (!mip) d.MaxLOD = d.MinLOD;
@@ -591,7 +598,7 @@ static ID3D11SamplerState* sampler_state(u64 p) {  // S# de GCN, y desde +0x10 l
         HRESULT hr = g_dev->CreateSamplerState(&d, &o);
         if (FAILED(hr)) complain("CreateSamplerState %08x %08x %08x %08x: %08lx", w[0], w[1], w[2], w[3], hr);
         return o;
-    });
+    }, char(g_opt.anisotropy));
 }
 
 // Shaders: (dispositivo, salida, contenedor, tamaño).
@@ -846,7 +853,7 @@ static ID3D11Buffer* bound_buffer(u64 p) {
 static std::mutex g_camera_lock;
 static std::array<float, 5> g_camera;  // x, y, z y dirección (x, z)
 static void read_camera(const float* f) {
-    if (f[0] != 3000 || f[4] != 1920 || f[5] != 1080) return;
+    if (f[0] != 3000 || f[4] != float(g_opt.width) || f[5] != float(g_opt.height)) return;
     std::lock_guard lock(g_camera_lock);
     g_camera = {f[183], f[187], f[191], f[182], f[190]};
 }
@@ -1724,8 +1731,151 @@ static void dump_targets() {
     }
     logf("D3D: %d destinos guardados en out/rt", n);
 }
+// --flip-mode: el modo del flipper (SprjFlipper, singleton en 0x8055404F8 en 1.09, 941f887a…5ae7), como si viniera de la
+// clave Game.FlipMode que lee al crearse (0x802034520): +0x8 y +0xc. Cada fotograma, 0x802034770 saca de él el intervalo de
+// volcado y el tiempo por fotograma: el 2 es cada vblank y 1/60; sin la clave, el 4 y el 3, a 1/30 (#18).
+static void apply_flip_mode() {
+    static int told;
+    static bool touched;
+    static i32 orig[2];
+    u64 flipper = *PTR(u64, module_by_id(1)->base + 0x55404F8);
+    if (!flipper) return;
+    i32* mode = PTR(i32, flipper + 0x8);
+    if (g_opt.flip_mode < 0) {  // los del juego otra vez (el menú, de 60 a 30)
+        if (touched) mode[0] = orig[0], mode[1] = orig[1], touched = false, logf("flipper: vuelven los modos del juego, %d y %d", orig[0], orig[1]);
+        return;
+    }
+    if (mode[0] == g_opt.flip_mode && mode[1] == g_opt.flip_mode) return;
+    if (!touched) orig[0] = mode[0], orig[1] = mode[1], touched = true;
+    if (told++ < 5) logf("flipper: modo %d y %d; se pone el %d", mode[0], mode[1], g_opt.flip_mode);
+    mode[0] = mode[1] = g_opt.flip_mode;
+}
+// El tiempo de cada fotograma que reciben las tareas del juego (#18). BB 1.09 se lo pasa fijo, 1/30, desde 0x802018d20
+// (0x802018e36) a 0x8020512a0, en +8 del paquete. DS3 PC (ef5e07c5…498c) pasa en ese sitio (0x140ed8f1e) la media de los
+// últimos fotogramas que mide su flipper (+0x268, 0x140eee02c). BB también los mide (+0x264, en 0x802034770) y no los usa.
+// A 60 fps se hace como DS3 PC: la media de los 4 últimos, entre 1/60 y 1/30. A 30, nada cambia.
+static Fn o_task_run;
+static GUEST u64 h_task_run(ARGS) {
+    if (g_opt.flip_mode == 2 && a1 && *PTR(float, a1 + 8) == 1.0f / 30) {
+        static float last[4] = {1.0f / 60, 1.0f / 60, 1.0f / 60, 1.0f / 60};
+        static u32 at, told;
+        if (u64 flipper = *PTR(u64, module_by_id(1)->base + 0x55404F8)) last[at++ % 4] = *PTR(float, flipper + 0x264);
+        float dt = std::clamp((last[0] + last[1] + last[2] + last[3]) / 4, 1.0f / 60, 1.0f / 30);
+        if (told++ < 3) logf("tareas: tiempo por fotograma %.2f ms en lugar de 33,33", dt * 1000);
+        *PTR(float, a1 + 8) = dt;
+    }
+    if (a1) {  // cuánto tiempo de juego se reparte por segundo real, a 30 y a 60
+        static u32 calls; static double game; static auto t0 = std::chrono::steady_clock::now();
+        game += *PTR(float, a1 + 8);
+        if (++calls == 1800) {
+            auto t1 = std::chrono::steady_clock::now();
+            logf("tareas: %u fotogramas, %.2f s de juego en %.2f s", calls, game, std::chrono::duration<double>(t1 - t0).count());
+            calls = 0, game = 0, t0 = t1;
+        }
+    }
+    return o_task_run(PASS);
+}
+// #46: la cámara sigue al personaje suavizando su posición con un factor por fotograma, k (0x80143ba97), que a su vez se acerca a su objetivo
+// 1/30 cada fotograma (0x80143e2b2), en 1.09 (941f887a…5ae7). DS3 PS4 (0x800bd9e3c y 0x800bdce7b, 74e0d5f3…7318) multiplica k por dt/(1/30)
+// y usa dt en lugar del 1/30. A 60 se hace lo mismo: esas dos lecturas van a g_cam, que se rellena antes de cada llamada. A 30 valen lo de siempre.
+typedef GUEST u64 (*CamFn)(u64, u64, u64, u64, u64, u64, float);
+static CamFn o_cam;
+static float* g_cam;  // k y el tiempo, junto a los puentes
+static GUEST u64 h_cam(u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, float dt) {  // 0x80143ac60: rdi la cámara, xmm0 el tiempo
+    bool sixty = g_opt.flip_mode == 2 && dt > 0 && dt < 1.0f / 30;
+    g_cam[0] = sixty ? *PTR(float, a0 + 0x198) * dt * 30 : *PTR(float, a0 + 0x198);
+    g_cam[1] = sixty ? dt : 1.0f / 30;
+    return o_cam(a0, a1, a2, a3, a4, a5, dt);
+}
+static void cam_install() {
+    g_cam = static_cast<float*>(hook_data(8));
+    u8* base = module_by_id(1)->base;
+    auto rel = [&](u64 rva, int len, const float* to) { return i32(reinterpret_cast<const u8*>(to) - (base + rva + len)); };
+    const u8 k_old[9] = {0xC4, 0xC2, 0x79, 0x18, 0x9D, 0x98, 0x01, 0x00, 0x00};  // vbroadcastss 0x198(%r13), %xmm3
+    u8 k_new[9] = {0xC4, 0xE2, 0x79, 0x18, 0x1D};                                // vbroadcastss k(%rip), %xmm3
+    const u8 t_old[8] = {0xC5, 0xFA, 0x10, 0x15, 0xDA, 0x7B, 0x4E, 0x03};        // vmovss 1/30(%rip), %xmm2
+    u8 t_new[8] = {0xC5, 0xFA, 0x10, 0x15};
+    i32 d = rel(0x143BA97, 9, &g_cam[0]);
+    memcpy(k_new + 5, &d, 4);
+    d = rel(0x143E2B2, 8, &g_cam[1]);
+    memcpy(t_new + 4, &d, 4);
+    if (!code_patch(0x143BA97, k_old, k_old, 9) || !code_patch(0x143E2B2, t_old, t_old, 8)) return logf("cámara: el código no es el esperado; sigue el del juego");
+    g_cam[1] = 1.0f / 30;
+    code_patch(0x143BA97, k_old, k_new, 9), code_patch(0x143E2B2, t_old, t_new, 8);
+    o_cam = reinterpret_cast<CamFn>(hook_function(0x143AC60, reinterpret_cast<void*>(h_cam)));
+    logf("cámara: el seguimiento usa el tiempo del fotograma");
+}
+// Escalado de la imagen (#44). Con «Nítido» y la ventana de otro tamaño que el juego, la cadena toma el tamaño de la ventana y el host
+// escala con Catmull-Rom (16 muestras) en lugar de dejárselo a Windows, que estira con un filtro bilineal. La imagen del juego, el menú y las
+// capturas van antes a g_frame, del tamaño del juego. Con «De Windows», o la ventana del tamaño del juego, todo sigue como antes.
+static UINT g_swap_w, g_swap_h;
+static ID3D11Texture2D* g_frame;
+static ID3D11ShaderResourceView* g_frame_srv;
+static ID3D11VertexShader* g_scale_vs;
+static ID3D11PixelShader* g_scale_ps;
+static bool scale_ready() {
+    static int state;  // 0 sin probar, 1 listo, -1 no se puede
+    if (state) return state > 0;
+    state = -1;
+    static const char code[] =
+        "Texture2D<float4> t : register(t0);"
+        "float4 vs(uint i : SV_VertexID, out float2 u : U) : SV_Position { u = float2(i & 1, i >> 1) * 2; return float4(u * float2(2, -2) + float2(-1, 1), 0, 1); }"
+        "float4 w4(float x) { float x2 = x * x, x3 = x2 * x; return float4(-0.5 * x3 + x2 - 0.5 * x, 1.5 * x3 - 2.5 * x2 + 1, -1.5 * x3 + 2 * x2 + 0.5 * x, 0.5 * x3 - 0.5 * x2); }"
+        "float4 ps(float4 p : SV_Position, float2 u : U) : SV_Target {"
+        "  uint w, h; t.GetDimensions(w, h); int2 n = int2(w, h) - 1;"
+        "  float2 s = u * float2(w, h) - 0.5, b = floor(s), f = s - b; float4 wx = w4(f.x), wy = w4(f.y); float3 c = 0;"
+        "  [unroll] for (int j = 0; j < 4; j++) { float3 r = 0;"
+        "    [unroll] for (int i = 0; i < 4; i++) r += wx[i] * t.Load(int3(clamp(int2(b) + int2(i - 1, j - 1), 0, n), 0)).rgb;"
+        "    c += wy[j] * r; }"
+        "  return float4(saturate(c), 1); }";
+    auto compile = reinterpret_cast<decltype(&D3DCompile)>(GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile"));
+    ID3DBlob *v = nullptr, *p = nullptr, *err = nullptr;
+    if (!compile || FAILED(compile(code, sizeof code - 1, "", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &v, nullptr)) ||
+        FAILED(compile(code, sizeof code - 1, "", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &p, &err))) {
+        complain("escalado: el shader no compila: %s", err ? static_cast<const char*>(err->GetBufferPointer()) : "sin d3dcompiler");
+        return false;
+    }
+    D3D11_TEXTURE2D_DESC td{UINT(g_opt.width), UINT(g_opt.height), 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    if (FAILED(g_dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &g_scale_vs)) ||
+        FAILED(g_dev->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &g_scale_ps)) ||
+        FAILED(g_dev->CreateTexture2D(&td, nullptr, &g_frame)) || FAILED(g_dev->CreateShaderResourceView(g_frame, nullptr, &g_frame_srv)))
+        return complain("escalado: sin recursos"), false;
+    v->Release(), p->Release();
+    return state = 1, true;
+}
+// La cadena, del tamaño que toca. Devuelve si la imagen va escalada por el host.
+static bool scale_resize() {
+    if (!g_swap_w) g_swap_w = UINT(g_opt.width), g_swap_h = UINT(g_opt.height);
+    RECT rc{};
+    GetClientRect(g_window, &rc);
+    UINT cw = UINT(rc.right - rc.left), ch = UINT(rc.bottom - rc.top);
+    bool sharp = g_opt.scaling == 1 && cw >= 64 && ch >= 64 && (cw != UINT(g_opt.width) || ch != UINT(g_opt.height)) && scale_ready();
+    UINT w = sharp ? cw : UINT(g_opt.width), h = sharp ? ch : UINT(g_opt.height);
+    if (w != g_swap_w || h != g_swap_h) {
+        HRESULT hr = g_swap->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0);
+        static int told;
+        if (SUCCEEDED(hr)) g_swap_w = w, g_swap_h = h;
+        if (told++ < 20) logf("escalado: cadena de %ux%u%s (%08lx)", w, h, sharp ? ", la escala el host" : "", hr);
+    }
+    return g_swap_w != UINT(g_opt.width) || g_swap_h != UINT(g_opt.height);
+}
+static void scale_draw(ID3D11Texture2D* back) {
+    ID3D11RenderTargetView* rtv = nullptr;
+    ID3D11DeviceContext* d = nullptr;
+    ID3D11CommandList* list = nullptr;
+    if (FAILED(g_dev->CreateRenderTargetView(back, nullptr, &rtv)) || FAILED(g_dev->CreateDeferredContext(0, &d))) {
+        if (rtv) rtv->Release();
+        return complain("escalado: no se puede dibujar");
+    }
+    D3D11_VIEWPORT vp{0, 0, float(g_swap_w), float(g_swap_h), 0, 1};
+    d->OMSetRenderTargets(1, &rtv, nullptr), d->RSSetViewports(1, &vp), d->VSSetShader(g_scale_vs, nullptr, 0), d->PSSetShader(g_scale_ps, nullptr, 0);
+    d->PSSetShaderResources(0, 1, &g_frame_srv), d->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST), d->Draw(3, 0);
+    if (SUCCEEDED(d->FinishCommandList(FALSE, &list))) g_imm->ExecuteCommandList(list, TRUE), list->Release();  // TRUE: el contexto del juego queda como estaba
+    d->Release(), rtv->Release();
+}
 HOOK(Swap_Present) {
     telemetry_present_begin();
+    apply_flip_mode();
     static bool dumped;
     static int frames;
     if (g_live_dump.exchange(false) || (g_opt.dump_at && !dumped && process_time_us() > u64(g_opt.dump_at * 1000000))) {
@@ -1746,14 +1896,21 @@ HOOK(Swap_Present) {
     g_render_thread = GetCurrentThreadId();
     std::lock_guard lock(g_imm_lock);
     yebis_flush(), scaleform_frame();
-    ID3D11Texture2D* back = nullptr;
-    g_swap->GetBuffer(0, IID_PPV_ARGS(&back));
+    bool scaled = scale_resize();
+    ID3D11Texture2D* swap = nullptr;
+    g_swap->GetBuffer(0, IID_PPV_ARGS(&swap));
+    ID3D11Texture2D* back = scaled ? g_frame : swap;  // la imagen del juego, a su tamaño
+    if (back) back->AddRef();
     Twin* t = twin(g_back);
     if (back && t && t->obj) g_imm->CopyResource(back, static_cast<ID3D11Resource*>(t->obj));
-    if (back) ime_draw(back);
+    if (back) ime_draw(back), menu_draw(back);
+    if (swap && scaled) scale_draw(swap);
     u32 n = ++g_presents;
     read_shots();
-    if (back && g_live_shot.exchange(false)) shot_later(back, "live", true);
+    if (back && g_live_shot.exchange(false)) {
+        shot_later(back, "live", true);
+        if (scaled && swap) shot_later(swap, "live-out", false);  // la imagen escalada, tal cual sale (#44)
+    }
     if (back && n % 300 == 0 && !g_opt.play) shot_later(back, "shot" + std::to_string(n / 300), false);
     static u64 g_next_strip;
     if (back && g_opt.hitches && process_time_us() >= g_next_strip) {  // una por segundo, en out/timeline: host/test/timeline.py
@@ -1768,6 +1925,7 @@ HOOK(Swap_Present) {
         shot_later(back, name, false);
     }
     if (back) back->Release();
+    if (swap) swap->Release();
     HRESULT hr = g_swap->Present(0, 0);
     telemetry_frame();
     if (FAILED(hr)) complain("Present: %08lx, motivo %08lx", hr, g_dev->GetDeviceRemovedReason());
@@ -1777,9 +1935,16 @@ bool window_focused() { return g_window && GetForegroundWindow() == g_window; }
 void window_type(const wchar_t* text) {
     for (; g_window && *text; text++) PostMessageW(g_window, WM_CHAR, *text, 1);
 }
+static void place(HWND w);
 static LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_CLOSE) telemetry_close("ventana cerrada"), TerminateProcess(GetCurrentProcess(), 0);
+    if (msg == WM_CLOSE) {  // Alt+F4 o cerrar: sin cortar una escritura de la partida (#44); la ventana sigue atendiendo mientras
+        static std::atomic<bool> closing;
+        if (!closing.exchange(true)) CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { return savedata_exit("ventana cerrada"), 0; }, nullptr, 0, nullptr));
+        return 0;
+    }
+    if (msg == WM_APP) return place(w), 0;
     if ((msg == WM_CHAR || msg == WM_KEYDOWN) && ime_input(msg, wp)) return 0;
+    if (msg == WM_KEYDOWN && menu_key(msg, wp)) return 0;
     if (msg == WM_SETCURSOR && g_opt.play) return SetCursor(nullptr), TRUE;
     return DefWindowProcW(w, msg, wp, lp);
 }
@@ -1796,23 +1961,47 @@ static RECT monitor_area(int n, bool work) {  // --monitor: 1, el principal; 2�
     const Screen& s = n >= 1 && size_t(n) <= all.size() ? all[size_t(n) - 1] : all[0];
     return work ? s.work : s.full;
 }
+int window_monitors() {
+    int n = 0;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR, HDC, LPRECT, LPARAM p) -> BOOL { return ++*reinterpret_cast<int*>(p), TRUE; }, LPARAM(&n));
+    return std::max(n, 1);
+}
+// Al jugar, sin bordes: 16:9 centrado en la pantalla (--monitor). En una ventana: 1600x900 si cabe, o 1280x720 (las pruebas, siempre).
+static RECT window_rect(DWORD& style) {
+    if (g_opt.play && !g_opt.window) {
+        RECT m = monitor_area(g_opt.monitor, false);
+        int sw = m.right - m.left, sh = m.bottom - m.top, w = std::min(sw, sh * 16 / 9), h = std::min(sh, sw * 9 / 16);
+        style = WS_POPUP;
+        return {m.left + (sw - w) / 2, m.top + (sh - h) / 2, m.left + (sw - w) / 2 + w, m.top + (sh - h) / 2 + h};
+    }
+    RECT m = monitor_area(g_opt.monitor, true);  // centrada en el área de trabajo de esa pantalla
+    bool big = g_opt.play && m.right - m.left >= 1700 && m.bottom - m.top >= 1000;
+    RECT rc{0, 0, big ? 1600 : 1280, big ? 900 : 720};
+    AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
+    int w = rc.right - rc.left, h = rc.bottom - rc.top, x = m.left + std::max(0, int(m.right - m.left - w) / 2), y = m.top + std::max(0, int(m.bottom - m.top - h) / 2);
+    style = WS_OVERLAPPEDWINDOW;
+    return {x, y, x + w, y + h};
+}
+static void place(HWND w) {  // desde el menú, en el hilo de la ventana
+    DWORD style;
+    RECT r = window_rect(style);
+    SetWindowLongPtrW(w, GWL_STYLE, LONG_PTR(style | WS_VISIBLE));
+    SetWindowPos(w, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    logf("ventana: %s, %ld,%ld a %ld,%ld (pantalla %d)", style == WS_POPUP ? "sin bordes" : "con bordes", r.left, r.top, r.right, r.bottom, g_opt.monitor);
+}
+void window_place() { if (g_window) PostMessageW(g_window, WM_APP, 0, 0); }
 static DWORD WINAPI window_thread(void* done) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASSW wc{};
     wc.lpfnWndProc = window_proc, wc.hInstance = GetModuleHandleW(nullptr), wc.lpszClassName = L"bbnative", wc.hCursor = g_opt.play ? nullptr : LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     RegisterClassW(&wc);
-    if (g_opt.play) {  // sin bordes, 16:9 centrado en la pantalla (--monitor)
-        RECT m = monitor_area(g_opt.monitor, false);
-        int sw = m.right - m.left, sh = m.bottom - m.top, w = std::min(sw, sh * 16 / 9), h = std::min(sh, sw * 9 / 16);
-        g_window = CreateWindowW(L"bbnative", L"Bloodborne", WS_POPUP, m.left + (sw - w) / 2, m.top + (sh - h) / 2, w, h, nullptr, nullptr, wc.hInstance, nullptr);
+    DWORD style;
+    RECT r = window_rect(style);
+    g_window = CreateWindowW(L"bbnative", L"Bloodborne", style, r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
+    if (g_opt.play) {
         ShowWindow(g_window, SW_SHOW), SetForegroundWindow(g_window), ShowCursor(FALSE);
         SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED);  // con mando, Windows cree que no hay nadie
     } else {
-        RECT rc{0, 0, 1280, 720}, m = monitor_area(g_opt.monitor, true);  // centrada en el área de trabajo de esa pantalla
-        AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-        int w = rc.right - rc.left, h = rc.bottom - rc.top;
-        g_window = CreateWindowW(L"bbnative", L"Bloodborne", WS_OVERLAPPEDWINDOW, m.left + std::max(0, int(m.right - m.left - w) / 2), m.top + std::max(0, int(m.bottom - m.top - h) / 2),
-                                 w, h, nullptr, nullptr, wc.hInstance, nullptr);
         ShowWindow(g_window, SW_SHOWNOACTIVATE);
     }
     if (RECT r; GetWindowRect(g_window, &r)) logf("ventana: %ld,%ld a %ld,%ld (pantalla %d)", r.left, r.top, r.right, r.bottom, g_opt.monitor);
@@ -1838,7 +2027,7 @@ static void create_device() {
     IDXGIFactory2* f = nullptr;
     CreateDXGIFactory1(IID_PPV_ARGS(&f));
     DXGI_SWAP_CHAIN_DESC1 d{};
-    d.Width = 1920, d.Height = 1080, d.Format = DXGI_FORMAT_B8G8R8A8_UNORM, d.SampleDesc.Count = 1, d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    d.Width = UINT(g_opt.width), d.Height = UINT(g_opt.height), d.Format = DXGI_FORMAT_B8G8R8A8_UNORM, d.SampleDesc.Count = 1, d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     d.BufferCount = 2, d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD, d.Scaling = DXGI_SCALING_STRETCH;
     hr = f->CreateSwapChainForHwnd(g_dev, g_window, &d, nullptr, nullptr, &g_swap);
     if (FAILED(hr)) fatal("CreateSwapChainForHwnd: %08lx", hr);
@@ -1907,6 +2096,9 @@ void cg2_install() {
     o_ring = reinterpret_cast<Fn>(hook_function(0x26DB1B0, reinterpret_cast<void*>(h_ring)));
     o_gnm_dispatch = reinterpret_cast<Fn>(hook_function(0x1074C50, reinterpret_cast<void*>(h_gnm_dispatch)));
     o_movie_draw = reinterpret_cast<Fn>(hook_function(0x28FE7C0, reinterpret_cast<void*>(h_movie_draw)));
+    o_task_run = reinterpret_cast<Fn>(hook_function(0x20512A0, reinterpret_cast<void*>(h_task_run)));  // #18
+    cam_install();  // #46
+    menu_install();    // los interruptores del posproceso (#44)
     direct_install();  // detrás de los demás: cuenta y sigue con el gancho que haya
     gnm_install();
     hooks_seal();

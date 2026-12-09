@@ -16,6 +16,20 @@ static void prepare() {
     Module* m = module_by_id(1);
     VirtualProtect(m->base, m->segs[0].memsz, PAGE_EXECUTE_READWRITE, &old);
 }
+bool code_patch(u64 rva, const void* expect, const void* bytes, size_t n) {
+    prepare();
+    u8* at = module_by_id(1)->base + rva;
+    if (memcmp(at, expect, n)) return false;
+    memcpy(at, bytes, n);
+    return true;
+}
+void* hook_data(size_t n) {
+    prepare();
+    g_data = reinterpret_cast<u8*>((u64(g_data) + 15) & ~15ull);
+    void* p = g_data;
+    g_data += n;
+    return p;
+}
 void hooks_seal() {
     DWORD old;
     Module* m = module_by_id(1);

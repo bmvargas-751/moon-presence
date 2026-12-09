@@ -19,7 +19,7 @@ struct Sharp4 { u32 w[4]; };
 struct Sharp8 { u32 w[8]; };
 static struct {
     u32 rt[16], depth[16];       // Gnm::RenderTarget y DepthRenderTarget
-    i32 view[4] = {0, 0, 1920, 1080};
+    i32 view[4] = {0, 0, g_opt.width, g_opt.height};
     u32 blend, mask = 15, stencil, depth_control, stencil_op, instances = 1;
     u64 vs, ps, indices;
     Sharp4 vb[8], cb[2][4], samplers[4];

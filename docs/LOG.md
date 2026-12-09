@@ -1062,7 +1062,7 @@ Registros y hojas: `~/bb-work/respaldo/hitches36-1208`.
 |---|---|---|
 | `zero_new()`: poner a cero `64` texturas nuevas de `784×784` subiendo ceros (unos `200` MB) | `49` | Del host. También `45` ms al acabar el logo |
 | `sceAvPlayerClose` esperaba a que acabara el hilo que decodifica | `26`–`31` | Del host |
-| El juego espera a que su hilo de audio del vídeo termine de sonar lo que tiene en cola | `41`–`66` | Del juego: igual en DS3 PS4 (`0x800456e60`; en BB 1.09 `941f887a…5ae7`, `0x8029002d0`) |
+| El juego espera a que su hilo de audio del vídeo termine de sonar lo que tiene en cola | `41`–`66` | Del juego: igual en DS3 PS4 (`0x800456e60`, `74e0d5f3…7318`; en BB 1.09 `941f887a…5ae7`, `0x8029002d0`) |
 | Crear las texturas del creador (`CreateTexture2D` de D3D11) | `8`–`10` | De D3D11 |
 
 | Cambio | Por qué |
@@ -1091,3 +1091,208 @@ El de `87` s se deja: es en negro, y lo que queda es la espera del juego al audi
 | `newgame.sh --hitches` ×3 | `todo bien` las tres; el 99 % por debajo de `36,8`–`37,3` ms |
 
 Registros y hojas: `~/bb-work/respaldo/hitches38-1208`.
+
+### 2026-12-08 — De dónde sale el paso de 1/30 (#18)
+
+Leído sin abrir el juego. El flipper (`SprjFlipper`) elige cada fotograma un modo de volcado. De él salen el intervalo de volcado (`+0x10`) y el tiempo por fotograma (`+0x18`). El modo está en `+0x8` (o `+0xc`) y viene de la clave `Game.FlipMode`.
+
+| | Función | Modos | 60 fps |
+|---|---|---|---|
+| DS3 PS4 (`74e0d5f3…7318`) | `0x8017fe730` | `0`–`5` y fotogramas variables (`Game.IsVFRMode`) | modos `2` y `5` |
+| DS3 PC (`ef5e07c5…498c`) | `0x140eed810` | `0`–`5` y fotogramas variables (`+0x358`) | variable: tiempo = `1.0 / fps` (`+0x354`), con tope en `60.0` |
+| BB 1.09 (`941f887a…5ae7`) | `0x802034770` | `0`–`4` | modo `2`: cada vblank y `1/60` |
+
+En BB, el flipper es el singleton de `0x8055404f8` y lo prepara `0x802034520`. Ahí lee `Game.FlipMode` con `4` por defecto para `+0x8` y `3` para `+0xc`, los dos a `1/30`. Al arrancar no abre ningún archivo de configuración: se queda con los valores por defecto. El host simula el vblank a `59,94` Hz y el juego pide volcar en cada refresco (`sceVideoOutSetFlipRate(0)`).
+
+`--flip-mode N` pone ese modo en el flipper en cada Present.
+
+### 2026-12-09 — 60 fps con la misma velocidad de juego (#18)
+
+Con `--flip-mode 2` el juego va a `60,0` fps, pero el personaje recorría `2,4` veces más. El tiempo que reciben las tareas no sale de `+0x18`: `0x802018d20` les pasa un `1/30` fijo (escrito en `0x802018e36`, en `+8` del paquete que recibe `0x8020512a0`). En ese mismo punto, DS3 PC pasa la media de los últimos fotogramas que mide su flipper (`+0x268`: escrito en `0x140eee02c`, leído en `0x140ed8f1e`). BB también los mide (`+0x264`), pero no los usa.
+
+Un gancho en `0x8020512a0` hace lo de DS3 PC solo a 60: la media de los 4 últimos, entre `1/60` y `1/30`. Cada `1800` fotogramas anota en el registro el tiempo de juego frente al real.
+
+| Medida (Sueño, `s18.sh`, dos tandas por velocidad) | A 30 | A 60 |
+|---|---|---|
+| Tiempo de juego por tiempo real | `60,00` s en `60,73` (con la carga) | `30,01` s en `30,01` |
+| Voltereta y 1,5 s | `1,86` | `1,87` |
+| Ataque y 2,5 s | `1,20` | `1,20` |
+| Cámara: correr 2 s / parar 1 s | `5,89` / `1,37` | `6,60`–`6,68` / `0,76`–`0,83` |
+| Menú del juego: abrir, fundido, inventario | igual | igual |
+| `newgame.sh --hitches --profile` | — | `todo bien`; esperas fijas tras morir `9,02` y `12,69` s (a 30, `9,10` y `12,92`) |
+| `trip.sh` | — | `todo bien`, `59,7`–`60,0` fps |
+
+El personaje recorre lo mismo; la cámara va la mitad de rezagada (#46). Registros: `~/bb-work/respaldo/fps60-0909-*`, `menu60-0909-*` y `ng60-0909`.
+
+### 2026-12-09 — El fotograma suelto jugando en la clínica (#42)
+
+Nueve `newgame.sh --hitches` con el equipo libre, seis con `--profile`. Se juega desde que el personaje despierta (`212` s) hasta que muere ante la bestia (`294`–`305` s); los tirones se han mirado en la tira.
+
+| Partidas | Tirones jugando |
+|---|---|
+| 1 y 2 | `77,3` ms subiendo la escalera (`5,8` ms de host), `62`–`67` ms en la pelea y `87,0` ms (`101` ms en los hilos que dibujan) |
+| 3 a 8 | Ninguno; el máximo jugando, `46` ms |
+| Una con la CPU cargada desde WSL de `211` a `282` s | Ninguno |
+
+Lo demás de más de `60` ms cae al despertar (YEBIS crea sus texturas, `61`–`69` ms) y en las fichas de carga. Se cumple el «Listo cuando» (tres seguidas sin tirones jugando, dos veces). Lo de las dos primeras no se sabe de dónde viene; mis consultas en paralelo no lo provocan. Registros: `~/bb-work/respaldo/n42-0909-*`.
+
+### 2026-12-09 — Menú de opciones del host (#44)
+
+Back + Start (o `F1`) abre un menú dibujado con Direct2D encima del juego; mientras está abierto, el juego recibe el mando quieto. Los ajustes van en `settings.ini`. «Salir» y Alt+F4 esperan a que no haya ninguna partida montada (como mucho, `5` s). Probado en el Sueño con `pad.sh`, una opción de cada grupo:
+
+| Opción | Cómo se ha medido | Resultado |
+|---|---|---|
+| Pantalla (con `--play`) | Registro | Sin bordes, `2560×1440` en el monitor 2; en ventana, `1600×900`; al momento |
+| Fotogramas | Registro | De 30 a 60 (`modo 4 y 3; se pone el 2`) y vuelta a los modos del juego |
+| Aberración cromática | Franjas de color en los bordes | `17,3` → `3,0` |
+| Desenfoque de movimiento | Nitidez girando, captura a mitad del giro (`pad.sh - mid`) | `6,2`–`6,5` con él, `12,8`–`13,1` sin él |
+| Filtrado anisótropo | Muestreadores y nitidez del suelo | El mundo pide `4x` (`mag 3 min 3`); con `16x` se crean a `16`, pero en esta vista no se distingue (tres alternancias, dentro del ruido) |
+| Salir | Registro y otra partida | `ninguna partida montada`; al volver, los ajustes y la partida cargan |
+
+En la prueba del #18 salió un fallo del filtro de Back y Start: si la suelta llegaba en la misma lectura en que vencían los `100` ms de espera, el toque se perdía. Ahora se mira primero la suelta, y el toque tardío dura `80` ms. Con eso, las mismas secuencias de menú salen iguales a 30 y a 60.
+
+Registros: `~/bb-work/respaldo/menu44-0909-*`.
+
+### 2026-12-09 — El juego a 1440p, con WARP (#45)
+
+`--resolution WxH` (o `resolution = 1440` en `settings.ini`) cambia antes de arrancar el tamaño de la pantalla del juego: `0x8051289f8` y `0x8051289fc` en BB 1.09 (`941f887a…5ae7`). SprjWindow (`0x801d969f0`) lo pasa al dispositivo, y de ahí sale el tamaño de todos los destinos. El host lleva al mismo tamaño la cadena de intercambio, la vista de Scaleform, el cuadro del nombre y su menú.
+
+| Prueba, con WARP | 1080p | 1440p | 4K |
+|---|---|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien` | `todo bien` (dos veces, una desde `settings.ini`) | `b0` vacío en `5` dibujos de materiales al cargar el Sueño (#48) |
+| Destinos de pantalla (volcado del Sueño) | `30` a `1920×1080`, `35` a la mitad, `5` a un cuarto | `31` a `2560×1440`, `35` a `1280×720`, `5` a `640×360`; ninguno a 1080p | — |
+| Memoria de esos destinos | `402 MB` | `715 MB` | ~`1.610 MB` |
+| Sueño y clínica dibujados (`pad.sh - look`) | — | Enteros, con la interfaz y el menú a su tamaño | — |
+| Clínica reducida a 1080p contra 1080p | — | Mejor desplazamiento `0,0`: misma imagen, más nítida | — |
+
+A 1440p con la gráfica aún no se ha probado. Registros y capturas: `~/bb-work/respaldo/res45-0909`.
+
+### 2026-12-09 — El audio de los vídeos, a la par del reloj (#41)
+
+En `sprj_opening.mp4`, `GetAudioData` entregaba cada trozo `54`–`71` ms por detrás del reloj, de principio a fin. El reloj empezaba en `sceAvPlayerStart`, y Media Foundation tarda `68,7` ms en crear los decodificadores después. Como el juego pide el audio al ritmo al que suena, ese retraso no se recuperaba nunca. Ahora el reloj arranca con la primera muestra decodificada.
+
+| Trozo de audio | `ms` / reloj antes | `ms` / reloj ahora |
+|---|---|---|
+| 1 | `0` / `71` | `0` / `0` |
+| 10 | `192` / `248` | `192` / `175` |
+| 100 | `2112` / `2167` | `2112` / `2094` |
+| 1000 | `21312` / `21366` | `21312` / `21294` |
+
+El audio sale ahora `17`–`18` ms por delante del reloj, menos de un bloque, en lugar de `55` ms por detrás. `newgame.sh --hitches` da `todo bien`, con los subtítulos en la hoja. `SKIP=1 STOP=contract` da `todo bien`: se para a los `13138` ms. Registros: `~/bb-work/respaldo/movie41-0909`.
+
+### 2026-12-09 — Los interruptores de YEBIS en el posproceso (#44)
+
+`0x8021d5f80` (BB 1.09, `941f887a…5ae7`) llama a siete funciones de YEBIS con un booleano. Todas son envoltorios: toman la instancia global (`0x805465ed0`) y saltan a la de verdad. Ninguna tiene pareja en DS3 PC, que sí da nombre a sus `CPostEffect::Set…Enable` (`0x1416f5970`–`0x1416f6d00`). Por tamaño y orden, `0x800bd31f0` (envoltorio `0x800bb37f0`) sería `SetLensDistortionEnable`, porque va justo antes de la aberración, igual que en DS3 PC; sin confirmar. Se apagaron de uno en uno con `--yebis-off`, en el Sueño a 1080p:
+
+| Interruptor (parámetro) | Al apagarlo |
+|---|---|
+| `0x800bb37a0` (`0x2b`) | Sin aberración cromática (ya en el menú) |
+| `0x800bb3870` | Sin desenfoque de movimiento (ya en el menú) |
+| `0x800bb3600` (global `0x8055409b0`) | Toda la imagen se desenfoca: energía de bordes `8,1` frente a `13`–`14` |
+| `0x800bb34c0`, `0x800bb37f0`, `0x800bb2960`, `0x800bb4160`, `0x800bb31c0` | Nada que se distinga de la niebla, que cambia de una partida a otra (dos bases difieren en `9,3`) |
+
+Las esquinas no cambian de brillo con ninguno: no hay viñeta entre ellos, ni grano. La profundidad de campo no tiene interruptor en esa función, solo parámetros. Capturas: `~/bb-work/respaldo/yebis44-0909`.
+
+### 2026-12-09 — A 60 fps la cámara sigue al personaje como a 30 (#46)
+
+Lo que no era: los 57 `1/30` inmediatos del código pasados a `1/60` no cambian la cámara (`6,68` frente a `6,60`). El acercamiento final de la cámara (`k = 0,1`, tope `0,3`) escalado con el tiempo tampoco (`6,60`). Es el mismo paso en DS3 PS4, sin tiempo.
+
+Cómo se encontró: un vigía temporal con los registros de depuración (no queda en el código) dio quién escribe la posición de la cámara. Es `0x80143ac60` (BB 1.09, `941f887a…5ae7`), de 20 KB, que recibe el tiempo del fotograma en `xmm0` (`0,01667` a 60). Su pareja en DS3 PS4 es `0x800bd8f70` (`74e0d5f3…7318`): mismas constantes y el texto `cam_camPos_Dist`. En DS3 PC es `0x140515790` (`ef5e07c5…498c`).
+
+El hueco entre la cámara y su objetivo era igual a 30 y a 60. Lo que cambiaba era el objetivo: arrancaba y frenaba con un factor de `0,1` por fotograma.
+
+| Paso | BB 1.09 | DS3 PS4 |
+|---|---|---|
+| Suavizar la traslación del personaje | `k[0x198]` por fotograma (`0x80143ba8b`) | `k · dt/(1/30)` (`0x800bd9e3c`) |
+| Acercar `k` a su objetivo | `1/30` por fotograma (`0x80143e2b2`) | `dt` (`0x800bdce7b`) |
+
+Arreglo: con `--flip-mode 2`, esas dos lecturas van a dos flotantes del host, junto a los puentes, que `h_cam` rellena antes de cada llamada, como en DS3. A 30 valen lo mismo que el original.
+
+`s18.sh` en el Sueño, tres tandas a 60 con el arreglo:
+
+| Tramo | A 30 | A 60 antes | A 60 ahora |
+|---|---|---|---|
+| Correr 2 s | `5,89` | `6,60`–`6,68` | `5,88`–`6,01` (media `5,94`) |
+| Parar 1 s | `1,37` | `0,76`–`0,83` | `1,38`–`1,52` (media `1,45`) |
+| Atrás 2 s | `5,58`–`5,70` | `6,43`–`6,56` | `5,80`–`5,86` |
+| Derecha 1,5 s, parar 1 s | `0,84`, `0,55` | `0,72`, `0,32` | `0,77`, `0,63` |
+
+Correr y parar suman `7,26` a 30 y `7,39`–`7,40` a 60, igual que antes del arreglo (`7,43`). Esa diferencia no es de la cámara: el hueco entre la cámara y el objetivo es el mismo. No se ha medido de dónde sale.
+A 30, con el arreglo puesto, sale lo mismo que antes. Capturas: `~/bb-work/respaldo/fps60-0909-fix30`, `fix60`, `fix60b` y `fix60c`.
+
+### 2026-12-09 — Escalado de la imagen y preajustes en el menú del host (#44)
+
+**Escalado de la imagen.** Opción nueva, «De Windows» o «Nítido» (`scaling` en `settings.ini`). Con «Nítido» y la ventana de otro tamaño que el juego, la cadena de intercambio toma el tamaño de la ventana y el host escala con Catmull-Rom (16 muestras). Antes de eso, la imagen del juego, el menú y las capturas van a una textura del tamaño del juego. Con «De Windows», o con la ventana del tamaño del juego, todo sigue como antes: Windows estira con un filtro bilineal. El cambio se hace en el momento, con `ResizeBuffers`. Al jugar sin bordes en 1440p con el juego a 1080p, sube la imagen; en las pruebas (ventana de `1280×720`), la baja.
+
+**Preajustes.** La fila «Calidad» pasa a ser «Preajuste». «Original» deja todo como en PS4: 30 fps, anisótropo del juego, desenfoque, aberración, 1080p y escalado de Windows. «Alto» pone 16x y escalado nítido, y no toca lo demás. La resolución entrará en «Alto» cuando 1440p se pruebe con la gráfica (#45). Si los valores no coinciden con ninguno, se lee «Personalizado».
+
+Probado en el Sueño con `pad.sh`: «Nítido», «De Windows», «Alto» y «Original» desde el menú; la cadena cambia de tamaño en cada paso (`00000000`) y `settings.ini` guarda lo esperado. Salida escalada (`live-out.bmp`) frente a la misma imagen escalada en Python:
+
+| Imagen | Frente a bicúbico | Bordes: host | Bilineal | Bicúbico |
+|---|---|---|---|---|
+| Sueño, quieto | `38,7` dB | `15,7` | `10,9` | `13,0` |
+| Sueño, con el menú | `40,7` dB | `8,6` | `7,0` | `7,7` |
+
+Capturas: `~/bb-work/respaldo/scale44-0909-a`.
+
+### 2026-12-09 — A 4K, el montón de vídeo del juego se quedaba corto (#48)
+
+El juego reserva su memoria directa al arrancar con tamaños fijos, sacados de una tabla. Con `sceKernelGetDirectMemorySize` a `6400 MB` sigue pidiendo lo mismo. El bloque de `2287 MB` (tipo 3) lo crea `0x801fc7f3e`, y el tamaño sale de la tabla `0x804736d40` (fila 1, en `0x804736dd8`; BB 1.09, `941f887a…5ae7`). En él están los destinos que dependen de la pantalla: `402 MB` a 1080p, unos `194` bytes por píxel.
+
+Arreglo: por encima de 1080p, el host agranda esa entrada en lo que crecen los destinos y sube con ella la memoria directa total (`memory_direct_grow`): `+300 MB` a 1440p y `+1152 MB` a 4K.
+
+| `trip.sh --check --warp --no-draw` | Validador | Resultado |
+|---|---|---|
+| 4K, sin agrandar (control, mismo código) | `5` dibujos con `b0 sin búfer`, a los `64,7` s | — |
+| 4K, agrandado | nada | clínica `0`: a `10` fps la prueba no llega a la lápida |
+| 1440p, agrandado | nada | `todo bien` |
+
+A 4K falta probarlo con la gráfica, donde la prueba sí llega a la clínica. La tabla de DS3 no se miró.
+
+### 2026-12-09 — Pruebas finales de la rama `18-fps60`
+
+Con todo lo de la noche (#42, #18, #46, #24, #44, #41, #45 y #48):
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien`, `30,1` fps |
+| `trip.sh`, con la gráfica | `todo bien`, `30,0` fps |
+| `trip.sh --flip-mode 2` | `todo bien`, `60,0` fps; `30,01 s` de juego en `30,00 s` |
+| `newgame.sh --hitches --profile` | `todo bien`: introducción hasta los `40,7` s, un tramo por debajo de 29 fps |
+| `newgame.sh --hitches --flip-mode 2` | `todo bien`: introducción hasta los `40,6` s, ningún tramo lento |
+| `SKIP=1 STOP=contract newgame.sh` | `todo bien` |
+
+Instalado con `install.sh`; lo anterior, en `~/bb-work/respaldo/install-20261209-054057`.
+
+### 2026-12-09 — Memoria tras las muertes: lo del host (#32)
+
+`deaths.sh 6 --census`, con la NVIDIA y con `--warp --no-draw` (BB 1.09, `941f887a…5ae7`). Los rastreadores de `operator new` fueron temporales.
+
+| Medida | Resultado |
+|---|---|
+| Todo `operator new` del host, minutos 1, 3 y 8 | `455`, `1159` y `1025 MB`: no crece |
+| Copias de mallas sin dibujar (`Dev_CreateBuffer`, `initial`) | `~830–880 MB`, meseta de unas `450` (#49) |
+| Entradas vacías de `g_twins` | `+30.000` en 5 min, menos de `1 MB` |
+| Bloques de unos `800` bytes | del controlador (`nvwgf2umx.dll`), `+150 KB` en 6 min |
+| Bloque de cada hilo (TLS y `Thread`) | `4352` bytes, `~57 KB` por carga |
+| WARP sin dibujar, montones del segundo 180 al 480 | comprometida `5879 → 5797 MB`, ocupada `5739 → 5626 MB`, libre `140 → 171 MB` |
+
+Los `95 MB` no son del código del host: lo que sube en los montones es hueco libre, no memoria viva, y la privada de la NVIDIA oscila `±400 MB` con las zonas de subida del controlador (`0x404`).
+
+Efectos de las invocaciones (#22): `0x801a50cc0` lanza `20001`–`20003` en el punto `0x53` si el tipo de personaje (`chr+0x78`) es `3`, `4`, `10` u `11` (tabla `0x8047348a0`).
+
+### 2026-12-09 — Mallas: sin copia en el host (#49)
+
+Con una sonda temporal en `Dev_CreateBuffer` (BB 1.09, `941f887a…5ae7`), el original ya copia los datos a la memoria del juego, con el puntero en `+0x20` del objeto. Así salió en `1001` de `1001` búferes de 4 KB o más, todos inmutables (`Usage 1`). Al primer uso esa copia era igual a la del host en `201` de `201`. Ahora, en los inmutables cuya copia del juego coincide entera al crearlos, el host apunta a ella en lugar de guardar `initial`.
+
+`deaths.sh 6 --census` con la NVIDIA, muerte 6, antes y después:
+
+| | Antes | Después |
+|---|---|---|
+| `private_mb` | `9920` | `8958` |
+| `heaps_mb` | `2171` | `1252` |
+| `ws_mb` | `5672` | `4742` |
+| `gpu_mb` | `1464` | `1465` |
+
+`trip.sh --check --warp --no-draw` y `trip.sh`, `todo bien`. `newgame.sh --hitches`, `todo bien`: la introducción acaba a los `40,7` s, con un tramo por debajo de 29 fps, como antes, y las capturas son iguales.
+También `trip.sh --flip-mode 2` (`59,9` fps), `newgame.sh --hitches --flip-mode 2` y `SKIP=1 STOP=contract newgame.sh`, `todo bien`.

@@ -163,6 +163,7 @@ void ime_draw(ID3D11Texture2D* back) {
         brush->SetColor(c), rt->DrawText(wide(s), UINT32(s.size()), f, D2D1::RectF(l, t, r, b), brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
     };
     rt->BeginDraw();
+    rt->SetTransform(D2D1::Matrix3x2F::Scale(float(g_opt.width) / 1920, float(g_opt.height) / 1080));  // coordenadas de 1920x1080 (#45)
     fill(0, 0, 1920, 1080, D2D1::ColorF(0, 0, 0, 0.55f));
     fill(480, 380, 1440, 700, D2D1::ColorF(0.05f, 0.05f, 0.06f, 0.94f));
     frame(480, 380, 1440, 700, D2D1::ColorF(0.55f, 0.5f, 0.4f));
