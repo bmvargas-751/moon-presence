@@ -154,6 +154,11 @@ int wmain(int argc, wchar_t** argv) {
         else if (a == L"--profile") g_opt.profile = true;
         else if (a == L"--flip-mode") g_opt.flip_mode = _wtoi(v.c_str()), i++;
         else if (a == L"--settings") i++;
+        else if (a == L"--resolution") {
+            if (swscanf(v.c_str(), L"%dx%d", &g_opt.width, &g_opt.height) != 2 || g_opt.width < 640 || g_opt.height < 360 || g_opt.width > 7680 || g_opt.height > 4320)
+                fatal("--resolution: ANCHOxALTO, por ejemplo 2560x1440");
+            i++;
+        }
         else if (a == L"--census") g_opt.census = true;
         else if (a == L"--debug-layer") g_opt.debug_layer = true;
         else if (a == L"--input") g_opt.input = narrow(v), i++;
@@ -173,6 +178,12 @@ int wmain(int argc, wchar_t** argv) {
     AddVectoredExceptionHandler(1, on_exception);
     g_tls_slot = TlsAlloc();
     load_modules();
+    if (g_opt.width != 1920 || g_opt.height != 1080) {  // #45: el tamaño de la pantalla del juego, antes de que SprjWindow (0x801d969f0) cree el dispositivo
+        i32* size = reinterpret_cast<i32*>(module_by_id(1)->base + 0x51289F8);  // 0x8051289f8 y 0x8051289fc en 1.09 (941f887a…5ae7)
+        if (size[0] != 1920 || size[1] != 1080) fatal("--resolution: en 0x8051289f8 no está 1920x1080 sino %dx%d", size[0], size[1]);
+        size[0] = g_opt.width, size[1] = g_opt.height;
+        logf("pantalla del juego: %dx%d", g_opt.width, g_opt.height);
+    }
     if (!g_opt.selftest) cg2_install(), telemetry_start();
     if (g_opt.live) live_start();
     pad_start();

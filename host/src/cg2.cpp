@@ -849,7 +849,7 @@ static ID3D11Buffer* bound_buffer(u64 p) {
 static std::mutex g_camera_lock;
 static std::array<float, 5> g_camera;  // x, y, z y dirección (x, z)
 static void read_camera(const float* f) {
-    if (f[0] != 3000 || f[4] != 1920 || f[5] != 1080) return;
+    if (f[0] != 3000 || f[4] != float(g_opt.width) || f[5] != float(g_opt.height)) return;
     std::lock_guard lock(g_camera_lock);
     g_camera = {f[183], f[187], f[191], f[182], f[190]};
 }
@@ -1917,7 +1917,7 @@ static void create_device() {
     IDXGIFactory2* f = nullptr;
     CreateDXGIFactory1(IID_PPV_ARGS(&f));
     DXGI_SWAP_CHAIN_DESC1 d{};
-    d.Width = 1920, d.Height = 1080, d.Format = DXGI_FORMAT_B8G8R8A8_UNORM, d.SampleDesc.Count = 1, d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    d.Width = UINT(g_opt.width), d.Height = UINT(g_opt.height), d.Format = DXGI_FORMAT_B8G8R8A8_UNORM, d.SampleDesc.Count = 1, d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     d.BufferCount = 2, d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD, d.Scaling = DXGI_SCALING_STRETCH;
     hr = f->CreateSwapChainForHwnd(g_dev, g_window, &d, nullptr, nullptr, &g_swap);
     if (FAILED(hr)) fatal("CreateSwapChainForHwnd: %08lx", hr);

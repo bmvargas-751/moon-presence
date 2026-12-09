@@ -19,7 +19,7 @@ enum : u32 { kOptions = 0x8, kUp = 0x10, kRight = 0x20, kDown = 0x40, kLeft = 0x
 constexpr u32 kChord = kTouch | kOptions;  // Back + Start en el mando de Xbox
 
 // ---- Lo que se guarda: settings.ini, «clave = valor» por línea
-enum { kWindow, kMonitor, kFps, kAniso, kBlur, kAberration, kSound, kSaved };
+enum { kWindow, kMonitor, kFps, kAniso, kBlur, kAberration, kSound, kRes, kSaved };
 struct Setting { const char* key; const char* note; };
 const Setting kSettings[kSaved] = {
     {"window", "0: sin bordes, a toda la pantalla; 1: en una ventana"},
@@ -29,12 +29,14 @@ const Setting kSettings[kSaved] = {
     {"motion_blur", "desenfoque de movimiento: 1 o 0"},
     {"aberration", "aberración cromática: 1 o 0"},
     {"background_sound", "con la ventana en segundo plano, suena: 1 o 0"},
+    {"resolution", "alto de la imagen del juego, en 16:9, al volver a abrir: 1080 o 1440 (2160, en pruebas)"},
 };
 int g_val[kSaved];
 
 void from_opt() {
     g_val[kWindow] = g_opt.window, g_val[kMonitor] = g_opt.monitor, g_val[kFps] = g_opt.flip_mode == 2 ? 60 : 30;
     g_val[kAniso] = g_opt.anisotropy, g_val[kBlur] = g_opt.motion_blur, g_val[kAberration] = g_opt.aberration, g_val[kSound] = g_opt.background_sound;
+    g_val[kRes] = g_opt.height;
 }
 void to_opt() {
     g_opt.window = g_val[kWindow], g_opt.monitor = g_val[kMonitor];
@@ -47,6 +49,7 @@ bool valid(int i, int v) {
     case kMonitor: return v >= 1 && v <= 16;
     case kFps: return v == 30 || v == 60;
     case kAniso: return v == 0 || v == 2 || v == 4 || v == 8 || v == 16;
+    case kRes: return v == 1080 || v == 1440 || v == 2160;
     }
     return false;
 }
@@ -94,6 +97,7 @@ void build() {
         {L"Desenfoque de movimiento", kBlur, {1, 0}, {L"Sí", L"No"}},
         {L"Aberración cromática", kAberration, {1, 0}, {L"Sí", L"No"}},
         {L"Sonido en segundo plano", kSound, {1, 0}, {L"Sí", L"No"}},
+        {L"Resolución (al volver a abrir)", kRes, {1080, 1440}, {L"1920×1080", L"2560×1440"}},
         {L"Salir del juego", kExit, {}, {}},
     };
 }
@@ -163,6 +167,7 @@ void settings_load() {
     }
     fclose(f);
     to_opt();
+    g_opt.height = g_val[kRes], g_opt.width = g_val[kRes] * 16 / 9;  // solo al arrancar: el juego crea sus destinos con él (#45)
 }
 
 void menu_install() {
@@ -263,6 +268,7 @@ void menu_draw(ID3D11Texture2D* back) {
     const float w = 860, line = 58, h = 120 + line * float(lines.size()) + 80, l = (1920 - w) / 2, t = (1080 - h) / 2;
     const D2D1::ColorF gold(0.55f, 0.5f, 0.4f), dim(0.62f, 0.6f, 0.56f), white(0.95f, 0.94f, 0.9f);
     rt->BeginDraw();
+    rt->SetTransform(D2D1::Matrix3x2F::Scale(float(g_opt.width) / 1920, float(g_opt.height) / 1080));  // coordenadas de 1920x1080 (#45)
     fill(0, 0, 1920, 1080, D2D1::ColorF(0, 0, 0, 0.6f));
     fill(l, t, l + w, t + h, D2D1::ColorF(0.05f, 0.05f, 0.06f, 0.95f));
     brush->SetColor(gold), rt->DrawRectangle(D2D1::RectF(l, t, l + w, t + h), brush, 2);

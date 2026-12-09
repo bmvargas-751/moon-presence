@@ -1152,3 +1152,17 @@ Back + Start (o `F1`) abre un menú dibujado con Direct2D encima del juego; mien
 En la prueba del #18 salió un fallo del filtro de Back y Start: si la suelta llegaba en la misma lectura en que vencían los `100` ms de espera, el toque se perdía. Ahora se mira primero la suelta, y el toque tardío dura `80` ms. Con eso, las mismas secuencias de menú salen iguales a 30 y a 60.
 
 Registros: `~/bb-work/respaldo/menu44-0909-*`.
+
+### 2026-12-09 — El juego a 1440p, con WARP (#45)
+
+`--resolution WxH` (o `resolution = 1440` en `settings.ini`) cambia antes de arrancar el tamaño de la pantalla del juego: `0x8051289f8` y `0x8051289fc` en BB 1.09 (`941f887a…5ae7`). SprjWindow (`0x801d969f0`) lo pasa al dispositivo, y de ahí sale el tamaño de todos los destinos. El host lleva al mismo tamaño la cadena de intercambio, la vista de Scaleform, el cuadro del nombre y su menú.
+
+| Prueba, con WARP | 1080p | 1440p | 4K |
+|---|---|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien` | `todo bien` (dos veces, una desde `settings.ini`) | `b0` vacío en `5` dibujos de materiales al cargar el Sueño (#48) |
+| Destinos de pantalla (volcado del Sueño) | `30` a `1920×1080`, `35` a la mitad, `5` a un cuarto | `31` a `2560×1440`, `35` a `1280×720`, `5` a `640×360`; ninguno a 1080p | — |
+| Memoria de esos destinos | `402 MB` | `715 MB` | ~`1.610 MB` |
+| Sueño y clínica dibujados (`pad.sh - look`) | — | Enteros, con la interfaz y el menú a su tamaño | — |
+| Clínica reducida a 1080p contra 1080p | — | Mejor desplazamiento `0,0`: misma imagen, más nítida | — |
+
+A 1440p con la gráfica aún no se ha probado. Registros y capturas: `~/bb-work/respaldo/res45-0909`.

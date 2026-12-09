@@ -80,6 +80,7 @@ struct Options {
     bool selftest = false;  // prueba libkernel y termina
     int seconds = 0;        // termina con un volcado de hilos tras N segundos
     int monitor = 1;        // dónde se abre la ventana: 1, el principal; 2…, los demás de izquierda a derecha
+    int width = 1920, height = 1080;  // a qué tamaño dibuja el juego (--resolution, #45)
     // Ajustes del menú (#44), en settings.ini al jugar (--play) o en el de --settings. La línea de órdenes manda sobre el archivo.
     std::wstring settings;          // settings.ini; vacío: no se guarda nada
     int window = 0;                 // al jugar: 0, sin bordes, a toda la pantalla; 1, en una ventana
