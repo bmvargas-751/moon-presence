@@ -1801,6 +1801,74 @@ static void cam_install() {
     o_cam = reinterpret_cast<CamFn>(hook_function(0x143AC60, reinterpret_cast<void*>(h_cam)));
     logf("cámara: el seguimiento usa el tiempo del fotograma");
 }
+// Escalado de la imagen (#44). Con «Nítido» y la ventana de otro tamaño que el juego, la cadena toma el tamaño de la ventana y el host
+// escala con Catmull-Rom (16 muestras) en lugar de dejárselo a Windows, que estira con un filtro bilineal. La imagen del juego, el menú y las
+// capturas van antes a g_frame, del tamaño del juego. Con «De Windows», o la ventana del tamaño del juego, todo sigue como antes.
+static UINT g_swap_w, g_swap_h;
+static ID3D11Texture2D* g_frame;
+static ID3D11ShaderResourceView* g_frame_srv;
+static ID3D11VertexShader* g_scale_vs;
+static ID3D11PixelShader* g_scale_ps;
+static bool scale_ready() {
+    static int state;  // 0 sin probar, 1 listo, -1 no se puede
+    if (state) return state > 0;
+    state = -1;
+    static const char code[] =
+        "Texture2D<float4> t : register(t0);"
+        "float4 vs(uint i : SV_VertexID, out float2 u : U) : SV_Position { u = float2(i & 1, i >> 1) * 2; return float4(u * float2(2, -2) + float2(-1, 1), 0, 1); }"
+        "float4 w4(float x) { float x2 = x * x, x3 = x2 * x; return float4(-0.5 * x3 + x2 - 0.5 * x, 1.5 * x3 - 2.5 * x2 + 1, -1.5 * x3 + 2 * x2 + 0.5 * x, 0.5 * x3 - 0.5 * x2); }"
+        "float4 ps(float4 p : SV_Position, float2 u : U) : SV_Target {"
+        "  uint w, h; t.GetDimensions(w, h); int2 n = int2(w, h) - 1;"
+        "  float2 s = u * float2(w, h) - 0.5, b = floor(s), f = s - b; float4 wx = w4(f.x), wy = w4(f.y); float3 c = 0;"
+        "  [unroll] for (int j = 0; j < 4; j++) { float3 r = 0;"
+        "    [unroll] for (int i = 0; i < 4; i++) r += wx[i] * t.Load(int3(clamp(int2(b) + int2(i - 1, j - 1), 0, n), 0)).rgb;"
+        "    c += wy[j] * r; }"
+        "  return float4(saturate(c), 1); }";
+    auto compile = reinterpret_cast<decltype(&D3DCompile)>(GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile"));
+    ID3DBlob *v = nullptr, *p = nullptr, *err = nullptr;
+    if (!compile || FAILED(compile(code, sizeof code - 1, "", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &v, nullptr)) ||
+        FAILED(compile(code, sizeof code - 1, "", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &p, &err))) {
+        complain("escalado: el shader no compila: %s", err ? static_cast<const char*>(err->GetBufferPointer()) : "sin d3dcompiler");
+        return false;
+    }
+    D3D11_TEXTURE2D_DESC td{UINT(g_opt.width), UINT(g_opt.height), 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    if (FAILED(g_dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &g_scale_vs)) ||
+        FAILED(g_dev->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &g_scale_ps)) ||
+        FAILED(g_dev->CreateTexture2D(&td, nullptr, &g_frame)) || FAILED(g_dev->CreateShaderResourceView(g_frame, nullptr, &g_frame_srv)))
+        return complain("escalado: sin recursos"), false;
+    v->Release(), p->Release();
+    return state = 1, true;
+}
+// La cadena, del tamaño que toca. Devuelve si la imagen va escalada por el host.
+static bool scale_resize() {
+    if (!g_swap_w) g_swap_w = UINT(g_opt.width), g_swap_h = UINT(g_opt.height);
+    RECT rc{};
+    GetClientRect(g_window, &rc);
+    UINT cw = UINT(rc.right - rc.left), ch = UINT(rc.bottom - rc.top);
+    bool sharp = g_opt.scaling == 1 && cw >= 64 && ch >= 64 && (cw != UINT(g_opt.width) || ch != UINT(g_opt.height)) && scale_ready();
+    UINT w = sharp ? cw : UINT(g_opt.width), h = sharp ? ch : UINT(g_opt.height);
+    if (w != g_swap_w || h != g_swap_h) {
+        HRESULT hr = g_swap->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0);
+        static int told;
+        if (SUCCEEDED(hr)) g_swap_w = w, g_swap_h = h;
+        if (told++ < 20) logf("escalado: cadena de %ux%u%s (%08lx)", w, h, sharp ? ", la escala el host" : "", hr);
+    }
+    return g_swap_w != UINT(g_opt.width) || g_swap_h != UINT(g_opt.height);
+}
+static void scale_draw(ID3D11Texture2D* back) {
+    ID3D11RenderTargetView* rtv = nullptr;
+    ID3D11DeviceContext* d = nullptr;
+    ID3D11CommandList* list = nullptr;
+    if (FAILED(g_dev->CreateRenderTargetView(back, nullptr, &rtv)) || FAILED(g_dev->CreateDeferredContext(0, &d))) {
+        if (rtv) rtv->Release();
+        return complain("escalado: no se puede dibujar");
+    }
+    D3D11_VIEWPORT vp{0, 0, float(g_swap_w), float(g_swap_h), 0, 1};
+    d->OMSetRenderTargets(1, &rtv, nullptr), d->RSSetViewports(1, &vp), d->VSSetShader(g_scale_vs, nullptr, 0), d->PSSetShader(g_scale_ps, nullptr, 0);
+    d->PSSetShaderResources(0, 1, &g_frame_srv), d->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST), d->Draw(3, 0);
+    if (SUCCEEDED(d->FinishCommandList(FALSE, &list))) g_imm->ExecuteCommandList(list, TRUE), list->Release();  // TRUE: el contexto del juego queda como estaba
+    d->Release(), rtv->Release();
+}
 HOOK(Swap_Present) {
     telemetry_present_begin();
     apply_flip_mode();
@@ -1824,14 +1892,21 @@ HOOK(Swap_Present) {
     g_render_thread = GetCurrentThreadId();
     std::lock_guard lock(g_imm_lock);
     yebis_flush(), scaleform_frame();
-    ID3D11Texture2D* back = nullptr;
-    g_swap->GetBuffer(0, IID_PPV_ARGS(&back));
+    bool scaled = scale_resize();
+    ID3D11Texture2D* swap = nullptr;
+    g_swap->GetBuffer(0, IID_PPV_ARGS(&swap));
+    ID3D11Texture2D* back = scaled ? g_frame : swap;  // la imagen del juego, a su tamaño
+    if (back) back->AddRef();
     Twin* t = twin(g_back);
     if (back && t && t->obj) g_imm->CopyResource(back, static_cast<ID3D11Resource*>(t->obj));
     if (back) ime_draw(back), menu_draw(back);
+    if (swap && scaled) scale_draw(swap);
     u32 n = ++g_presents;
     read_shots();
-    if (back && g_live_shot.exchange(false)) shot_later(back, "live", true);
+    if (back && g_live_shot.exchange(false)) {
+        shot_later(back, "live", true);
+        if (scaled && swap) shot_later(swap, "live-out", false);  // la imagen escalada, tal cual sale (#44)
+    }
     if (back && n % 300 == 0 && !g_opt.play) shot_later(back, "shot" + std::to_string(n / 300), false);
     static u64 g_next_strip;
     if (back && g_opt.hitches && process_time_us() >= g_next_strip) {  // una por segundo, en out/timeline: host/test/timeline.py
@@ -1846,6 +1921,7 @@ HOOK(Swap_Present) {
         shot_later(back, name, false);
     }
     if (back) back->Release();
+    if (swap) swap->Release();
     HRESULT hr = g_swap->Present(0, 0);
     telemetry_frame();
     if (FAILED(hr)) complain("Present: %08lx, motivo %08lx", hr, g_dev->GetDeviceRemovedReason());

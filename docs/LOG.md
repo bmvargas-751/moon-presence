@@ -1219,3 +1219,18 @@ Arreglo: con `--flip-mode 2`, esas dos lecturas van a dos flotantes del host, ju
 
 Correr y parar suman `7,26` a 30 y `7,39`–`7,40` a 60, igual que antes del arreglo (`7,43`). Esa diferencia no es de la cámara: el hueco entre la cámara y el objetivo es el mismo. No se ha medido de dónde sale.
 A 30, con el arreglo puesto, sale lo mismo que antes. Capturas: `~/bb-work/respaldo/fps60-0909-fix30`, `fix60`, `fix60b` y `fix60c`.
+
+### 2026-12-09 — Escalado de la imagen y preajustes en el menú del host (#44)
+
+**Escalado de la imagen.** Opción nueva, «De Windows» o «Nítido» (`scaling` en `settings.ini`). Con «Nítido» y la ventana de otro tamaño que el juego, la cadena de intercambio toma el tamaño de la ventana y el host escala con Catmull-Rom (16 muestras). Antes de eso, la imagen del juego, el menú y las capturas van a una textura del tamaño del juego. Con «De Windows», o con la ventana del tamaño del juego, todo sigue como antes: Windows estira con un filtro bilineal. El cambio se hace en el momento, con `ResizeBuffers`. Al jugar sin bordes en 1440p con el juego a 1080p, sube la imagen; en las pruebas (ventana de `1280×720`), la baja.
+
+**Preajustes.** La fila «Calidad» pasa a ser «Preajuste». «Original» deja todo como en PS4: 30 fps, anisótropo del juego, desenfoque, aberración, 1080p y escalado de Windows. «Alto» pone 16x y escalado nítido, y no toca lo demás. La resolución entrará en «Alto» cuando 1440p se pruebe con la gráfica (#45). Si los valores no coinciden con ninguno, se lee «Personalizado».
+
+Probado en el Sueño con `pad.sh`: «Nítido», «De Windows», «Alto» y «Original» desde el menú; la cadena cambia de tamaño en cada paso (`00000000`) y `settings.ini` guarda lo esperado. Salida escalada (`live-out.bmp`) frente a la misma imagen escalada en Python:
+
+| Imagen | Frente a bicúbico | Bordes: host | Bilineal | Bicúbico |
+|---|---|---|---|---|
+| Sueño, quieto | `38,7` dB | `15,7` | `10,9` | `13,0` |
+| Sueño, con el menú | `40,7` dB | `8,6` | `7,0` | `7,7` |
+
+Capturas: `~/bb-work/respaldo/scale44-0909-a`.

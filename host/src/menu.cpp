@@ -19,7 +19,7 @@ enum : u32 { kOptions = 0x8, kUp = 0x10, kRight = 0x20, kDown = 0x40, kLeft = 0x
 constexpr u32 kChord = kTouch | kOptions;  // Back + Start en el mando de Xbox
 
 // ---- Lo que se guarda: settings.ini, «clave = valor» por línea
-enum { kWindow, kMonitor, kFps, kAniso, kBlur, kAberration, kSound, kRes, kSaved };
+enum { kWindow, kMonitor, kFps, kAniso, kBlur, kAberration, kSound, kRes, kScale, kSaved };
 struct Setting { const char* key; const char* note; };
 const Setting kSettings[kSaved] = {
     {"window", "0: sin bordes, a toda la pantalla; 1: en una ventana"},
@@ -30,22 +30,24 @@ const Setting kSettings[kSaved] = {
     {"aberration", "aberración cromática: 1 o 0"},
     {"background_sound", "con la ventana en segundo plano, suena: 1 o 0"},
     {"resolution", "alto de la imagen del juego, en 16:9, al volver a abrir: 1080 o 1440 (2160, en pruebas)"},
+    {"scaling", "si la ventana no es del tamaño del juego: 0, la escala Windows; 1, el port, más nítida"},
 };
 int g_val[kSaved];
 
 void from_opt() {
     g_val[kWindow] = g_opt.window, g_val[kMonitor] = g_opt.monitor, g_val[kFps] = g_opt.flip_mode == 2 ? 60 : 30;
     g_val[kAniso] = g_opt.anisotropy, g_val[kBlur] = g_opt.motion_blur, g_val[kAberration] = g_opt.aberration, g_val[kSound] = g_opt.background_sound;
-    g_val[kRes] = g_opt.height;
+    g_val[kRes] = g_opt.height, g_val[kScale] = g_opt.scaling;
 }
 void to_opt() {
     g_opt.window = g_val[kWindow], g_opt.monitor = g_val[kMonitor];
     g_opt.flip_mode = g_val[kFps] == 60 ? 2 : g_opt.flip_mode == 2 ? -1 : g_opt.flip_mode;  // de 60 a 30: los modos del juego
     g_opt.anisotropy = g_val[kAniso], g_opt.motion_blur = g_val[kBlur], g_opt.aberration = g_val[kAberration], g_opt.background_sound = g_val[kSound];
+    g_opt.scaling = g_val[kScale];
 }
 bool valid(int i, int v) {
     switch (i) {
-    case kWindow: case kBlur: case kAberration: case kSound: return v == 0 || v == 1;
+    case kWindow: case kBlur: case kAberration: case kSound: case kScale: return v == 0 || v == 1;
     case kMonitor: return v >= 1 && v <= 16;
     case kFps: return v == 30 || v == 60;
     case kAniso: return v == 0 || v == 2 || v == 4 || v == 8 || v == 16;
@@ -72,7 +74,7 @@ void save() {
 // ---- El menú
 struct Row {
     const wchar_t* label;
-    int setting;                      // kSaved: no se guarda (calidad, salir)
+    int setting;                      // kSaved o más: no se guarda (preajuste, salir)
     std::vector<int> values;          // los que puede tomar
     std::vector<std::wstring> names;  // cómo se leen
 };
@@ -83,7 +85,12 @@ int g_row;
 u32 g_prev, g_held, g_swallow, g_tap;  // mando: la lectura anterior; Back o Start retenidos; lo que no llega al juego hasta soltarlo; una pulsación corta
 u64 g_since, g_tap_until;
 
-enum { kQuality = kSaved, kExit };
+enum { kPreset = kSaved, kExit };
+// Preajustes: «Original», todo como en PS4; «Alto», lo que mejora la imagen sin cambiar el juego. La resolución no entra hasta probar 1440p con la gráfica (#45).
+struct Preset { int setting, value; };
+const std::vector<Preset> kOriginal = {{kFps, 30}, {kAniso, 0}, {kBlur, 1}, {kAberration, 1}, {kRes, 1080}, {kScale, 0}};
+const std::vector<Preset> kHigh = {{kAniso, 16}, {kScale, 1}};
+bool matches(const std::vector<Preset>& p) { return std::all_of(p.begin(), p.end(), [](const Preset& x) { return g_val[x.setting] == x.value; }); }
 void build() {
     std::vector<int> screens;
     std::vector<std::wstring> screen_names;
@@ -92,8 +99,9 @@ void build() {
         {L"Pantalla", kWindow, {0, 1}, {L"Sin bordes", L"Ventana"}},
         {L"Monitor", kMonitor, screens, screen_names},
         {L"Fotogramas por segundo", kFps, {30, 60}, {L"30", L"60"}},
-        {L"Calidad", kQuality, {0, 16}, {L"Original", L"Alta"}},
+        {L"Preajuste", kPreset, {0, 1}, {L"Original", L"Alto"}},
         {L"Filtrado anisótropo", kAniso, {0, 8, 16}, {L"Del juego (4x)", L"8x", L"16x"}},
+        {L"Escalado de la imagen", kScale, {0, 1}, {L"De Windows", L"Nítido"}},
         {L"Desenfoque de movimiento", kBlur, {1, 0}, {L"Sí", L"No"}},
         {L"Aberración cromática", kAberration, {1, 0}, {L"Sí", L"No"}},
         {L"Sonido en segundo plano", kSound, {1, 0}, {L"Sí", L"No"}},
@@ -102,7 +110,7 @@ void build() {
     };
 }
 int current(const Row& r) {  // el índice del valor que tiene, o -1
-    int v = r.setting == kQuality ? g_val[kAniso] : r.setting < kSaved ? g_val[r.setting] : 0;
+    int v = r.setting == kPreset ? (matches(kOriginal) ? 0 : matches(kHigh) ? 1 : -1) : r.setting < kSaved ? g_val[r.setting] : 0;
     for (size_t i = 0; i < r.values.size(); i++)
         if (r.values[i] == v) return int(i);
     return -1;
@@ -120,7 +128,9 @@ void change(int step) {
     }
     int n = int(r.values.size()), at = current(r);
     at = at < 0 ? (step < 0 ? 0 : n - 1) : (at + (step ? step : 1) + n) % n;
-    g_val[r.setting == kQuality ? kAniso : r.setting] = r.values[size_t(at)];
+    if (r.setting == kPreset)
+        for (const Preset& x : at ? kHigh : kOriginal) g_val[x.setting] = x.value;
+    else g_val[r.setting] = r.values[size_t(at)];
     to_opt(), save();
     if (r.setting == kWindow || r.setting == kMonitor) window_place();
     logf("menú: %s = %s", narrow(r.label).c_str(), narrow(r.names[size_t(at)]).c_str());
@@ -260,7 +270,7 @@ void menu_draw(ID3D11Texture2D* back) {
         for (const Row& r : g_rows) {
             int at = current(r);
             std::wstring value = r.setting == kExit ? (g_confirm && &r == &g_rows[size_t(g_row)] ? L"Pulsa A otra vez" : L"")
-                                 : at < 0 ? std::wstring(L"Personalizada") : r.names[size_t(at)];
+                                 : at < 0 ? std::wstring(L"Personalizado") : r.names[size_t(at)];
             lines.push_back({r.label, value, r.setting != kExit});
         }
         row = g_row;

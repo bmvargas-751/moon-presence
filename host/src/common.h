@@ -89,6 +89,7 @@ struct Options {
     bool motion_blur = true;        // desenfoque de movimiento del posproceso
     bool aberration = true;         // aberración cromática del posproceso
     bool background_sound = true;   // con la ventana en segundo plano, suena
+    int scaling = 0;                // la imagen, si la ventana no es del tamaño del juego: 0, la escala Windows; 1, el host, nítida (#44)
 };
 extern Options g_opt;
 extern std::atomic<bool> g_live_dump, g_live_shot;  // system.cpp: pide guardar la pantalla
