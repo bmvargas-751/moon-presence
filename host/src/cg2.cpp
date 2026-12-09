@@ -369,14 +369,38 @@ static void zero_later(ID3D11Texture2D* t, const D3D11_TEXTURE2D_DESC& d) {
     std::lock_guard lock(g_zero_lock);
     t->AddRef(), g_zero_textures.emplace_back(t, d), g_zero_any = true;
 }
+// Lo que puede ser destino de dibujo se limpia en la GPU. Subir ceros eran cientos de MB de golpe: al abrir el creador,
+// 64 texturas de 784x784 y 49 ms en el hilo que presenta (#38).
+static bool clear_target(ID3D11Texture2D* t, const D3D11_TEXTURE2D_DESC& d) {
+    if (!(d.BindFlags & D3D11_BIND_RENDER_TARGET)) return false;
+    D3D11_RENDER_TARGET_VIEW_DESC v = {};
+    v.Format = d.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS ? DXGI_FORMAT_R8G8B8A8_UNORM : d.Format == DXGI_FORMAT_B8G8R8A8_TYPELESS ? DXGI_FORMAT_B8G8R8A8_UNORM : d.Format;
+    v.ViewDimension = d.ArraySize > 1 ? D3D11_RTV_DIMENSION_TEXTURE2DARRAY : D3D11_RTV_DIMENSION_TEXTURE2D;
+    v.Texture2DArray.ArraySize = d.ArraySize;
+    static const float zero[4] = {};
+    for (u32 i = 0; i < d.MipLevels; i++) {
+        if (d.ArraySize > 1) v.Texture2DArray.MipSlice = i;
+        else v.Texture2D.MipSlice = i;
+        ID3D11RenderTargetView* rtv = nullptr;
+        if (FAILED(g_dev->CreateRenderTargetView(t, &v, &rtv))) return false;
+        g_imm->ClearRenderTargetView(rtv, zero);
+        rtv->Release();
+    }
+    return true;
+}
 static void zero_new() {
     if (!g_zero_any.exchange(false)) return;
+    SECTION(zeroing, "·poner a cero lo nuevo");
     std::lock_guard lock(g_zero_lock);
     UINT zero = 0;
     ID3D11UnorderedAccessView* none = nullptr;
     for (auto* v : g_zero_views) g_imm->CSSetUnorderedAccessViews(0, 1, &v, &zero), g_imm->CSSetUnorderedAccessViews(0, 1, &none, &zero), v->Release();
     std::vector<u8> blank;
     for (auto& [t, d] : g_zero_textures) {
+        if (clear_target(t, d)) {
+            t->Release();
+            continue;
+        }
         u32 row = d.Width * 16;
         blank.resize(std::max(blank.size(), size_t(row) * d.Height));
         for (u32 i = 0; i < d.MipLevels * d.ArraySize; i++) g_imm->UpdateSubresource(t, i, nullptr, blank.data(), row, 0);
