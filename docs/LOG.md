@@ -1313,3 +1313,20 @@ Cambios:
 Sin su objeto al final: `5` formatos (antes `413`). `trip.sh --check --warp --no-draw` y `trip.sh`, `todo bien`. `newgame.sh --hitches`, `todo bien`: la introducción acaba a los `40,7` s, con un tramo por debajo de 29 fps, como antes.
 
 `host/test/live.sh zone`: arranca con una copia de una partida más avanzada del usuario (`~/bb-work/host/user-zone`, hecha con `cp`; el original no se toca).
+
+El primer repaso de los formatos, todos de golpe cada 300 fotogramas, daba un fotograma de `60` ms cada `10,000` s. Repasar 8 por fotograma con `VirtualQuery` bajaba el juego a `7,5` fps: en la memoria del juego, de varios GB, cada llamada tarda ms. Queda en 8 por fotograma leídos con `ReadProcessMemory`: `30,0` fps y sin ese tirón.
+
+### 2026-12-09 — 20 minutos en una partida más avanzada (#16, #24)
+
+`live.sh zone 1200 --hitches`, con la NVIDIA a 1080p: copia de la partida del usuario, mapas `m24_01_00_01` y `m27_00_00_01`, el personaje quieto.
+
+| Métrica de la puerta de la fase 7 | Resultado |
+|---|---|
+| Memoria privada, del segundo 300 al 1206 | `8474 → 8475 MB` (`+6 MB/h`); gráfica plana |
+| Shaders creados jugando | `0` (`15363` desde el segundo 60) |
+| Formatos | `1477` todo el rato |
+| Fotogramas | `30,0` por segundo; el 1 % peor, `47,1 ms` de media |
+
+Mallas con consulta (#24): `0` en modo 3 y `0` en modo 4 en las `120` líneas de `Gnm directo`.
+
+Tras el cambio de los formatos, 5 minutos (`live.sh zone 300`): `30,0` fps, y queda un fotograma de 40 a 60 ms cada 30 s (#53).

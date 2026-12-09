@@ -76,6 +76,7 @@ static std::atomic<u32> g_presents;
 static std::deque<std::pair<u32, Twin*>> g_retired, g_dead;  // con g_twins_lock
 static std::deque<std::pair<u32, Twin*>> g_doomed;  // destruidos por el juego, aún en g_twins; con g_twins_lock
 static std::unordered_set<Twin*> g_layouts;  // los formatos que hay en g_twins; con g_twins_lock
+static std::deque<Twin*> g_layout_turn;  // los mismos, en el orden en que se repasan; con g_twins_lock
 static std::atomic<u32> g_live;
 static std::atomic<u32> g_kinds[9], g_made[9];  // gemelos en g_twins por tipo, y los creados desde el arranque; se cambian con g_twins_lock
 static ID3D11InfoQueue* g_info;
@@ -105,21 +106,17 @@ static void release_retired() {
                 it->second = nullptr, g_live--, g_kinds[u32(t->kind)]--, g_engine_textures.erase(t), g_layouts.erase(t), g_retired.emplace_back(now, t);
         }
         // Los formatos no tienen vtable ni pasan por un Release: el juego los devuelve a su reserva y lo primero del objeto
-        // cambia (BB 1.09, 941f887a…5ae7). Cada 300 fotogramas se retiran los que ya no lo tienen (#50).
-        if (now % 300 == 0) {
-            u64 from = 0, to = 0;
-            bool ok = false;
-            std::vector<Twin*> all(g_layouts.begin(), g_layouts.end());
-            std::sort(all.begin(), all.end(), [](Twin* a, Twin* b) { return a->guest < b->guest; });
-            for (Twin* t : all) {
-                if (t->guest < from || t->guest + 8 > to) {
-                    MEMORY_BASIC_INFORMATION m{};
-                    if (VirtualQuery(reinterpret_cast<void*>(t->guest), &m, sizeof m)) from = u64(m.BaseAddress), to = from + m.RegionSize;
-                    else from = t->guest, to = t->guest + 8;
-                    ok = m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD));
-                }
-                if (!ok || *reinterpret_cast<u64*>(t->guest) != t->vtable) g_layouts.erase(t), g_doomed.emplace_back(now, t);
-            }
+        // cambia (BB 1.09, 941f887a…5ae7). Se retiran los que ya no lo tienen (#50), 8 por fotograma: todos de golpe,
+        // cada 300, eran un fotograma de 60 ms cada 10 s.
+        for (int k = 0; k < 8 && !g_layout_turn.empty(); k++) {
+            Twin* t = g_layout_turn.front();
+            g_layout_turn.pop_front();
+            if (!g_layouts.count(t)) continue;  // ya retirado: puede estar borrado, no se lee
+            u64 first = 0;  // sin VirtualQuery: mide toda la zona, de varios GB en la memoria del juego, y tardaba ms
+            SIZE_T got = 0;
+            if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(t->guest), &first, 8, &got) || got != 8 || first != t->vtable)
+                g_layouts.erase(t), g_doomed.emplace_back(now, t);
+            else g_layout_turn.push_back(t);
         }
         for (; !g_retired.empty() && now - g_retired.front().first > 8 && n++ < 1000; g_retired.pop_front()) {
             Twin* t = g_retired.front().second;
@@ -214,7 +211,7 @@ Twin* put(u64 p, Kind kind, IUnknown* obj, bool visible) {
         if (t) g_kinds[u32(t->kind)]--, g_engine_textures.erase(t), g_layouts.erase(t), g_retired.emplace_back(g_presents, t);
         t = n;
         if (kind == Kind::Texture && visible) g_engine_textures.insert(n);
-        if (kind == Kind::Layout && p) g_layouts.insert(n);
+        if (kind == Kind::Layout && p) g_layouts.insert(n), g_layout_turn.push_back(n);
         g_kinds[u32(kind)]++, g_made[u32(kind)]++;
     }
     if (old_list) old_list->Release();
