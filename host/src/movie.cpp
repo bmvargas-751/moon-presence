@@ -56,6 +56,7 @@ struct Player {
     u64 duration_ms = 0;
     u32 width = 0, height = 0, pitch = 0;  // del vídeo; pitch: el ancho redondeado a 64, como lo lee el juego
 
+    std::atomic<int> owners{1};  // el juego y, si está abierto, el hilo que decodifica: el último lo borra
     std::mutex m;
     std::condition_variable cv;
     bool opened = false, open_failed = false, started = false, paused = false, stopped = false, quit = false;
@@ -90,6 +91,11 @@ struct Player {
         return false;
     }
     void decode();
+    void drop() {
+        if (--owners) return;
+        if (pool) VirtualFree(pool, 0, MEM_RELEASE);
+        delete this;
+    }
 };
 
 template <class T> void release(T*& p) {
@@ -287,7 +293,8 @@ HLE(int, sceAvPlayerAddSource, (void* h, const char* path)) {
     Player* p = get(h);
     if (!p || !path || !guest_path(path, p->path)) return kError;
     logf("vídeo: %s", path);
-    p->th = std::thread([p] { p->decode(); });
+    p->owners++;
+    p->th = std::thread([p] { p->decode(), p->drop(); });
     {
         std::unique_lock lock(p->m);
         p->cv.wait(lock, [p] { return p->opened || p->open_failed; });
@@ -447,9 +454,10 @@ HLE(int, sceAvPlayerClose, (void* h)) {
         p->quit = true;
         p->cv.notify_all();
     }
-    if (p->th.joinable()) p->th.join();
-    if (p->pool) VirtualFree(p->pool, 0, MEM_RELEASE);
+    // Sin esperar a que acabe el hilo (26–31 ms): el juego cierra en el hilo principal, al abrir el creador (#38). El hilo
+    // borra el reproductor al acabar.
+    if (p->th.joinable()) p->th.detach();
     logf("vídeo: cerrado");
-    delete p;
+    p->drop();
     return 0;
 }

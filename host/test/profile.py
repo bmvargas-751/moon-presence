@@ -4,6 +4,8 @@ controlador. Las funciones del eboot salen de la lista de inicios de Ghidra (~/b
 
 Uso: python3 -I host/test/profile.py [carpeta de salida] [--threads GXWorker,main] [--top 40] [--host] [--in ntdll.dll]
   --host: por función del host (las dos primeras de la pila, con su nombre); --in: solo las muestras de ese módulo
+  --slow [--at 59.4]: en los fotogramas de más de 60 ms (o en el que acaba en ese segundo), todos los hilos
+  (profile-slow.tsv): cuánto trabajan y dónde están
 """
 import bisect
 import collections
@@ -42,6 +44,8 @@ def main():
 
     if "--host" in sys.argv:
         return by_host(out, wanted, top, option("--in", ""))
+    if "--slow" in sys.argv:
+        return slow(out, wanted, int(option("--top", "3")), option("--at", ""))
     by_fn = collections.Counter()
     split = collections.defaultdict(collections.Counter)  # por función: el juego, el host, D3D11, el controlador…
     by_thread = collections.Counter()
@@ -116,6 +120,33 @@ def by_host(out, wanted, top, module):
     print(f"{total} muestras" + (f" en {module}" if module else ""))
     for key, n in count.most_common(top):
         print(f"{100 * n / total:5.1f}  {key[:220]}")
+
+
+def slow(out, wanted, top, at):  # por hilo: muestras, cuántas esperando y los sitios más vistos (módulo, host y juego)
+    rows = []
+    with open(os.path.join(out, "profile-slow.tsv"), encoding="utf-8") as f:
+        print(next(f).lstrip("# ").strip())
+        next(f)
+        for line in f:
+            when, thread, waiting, where, host, caller, n = line.rstrip("\n").split("\t")
+            if at and when != at:
+                continue
+            if wanted and not any(thread.startswith(w) for w in wanted):
+                continue
+            rows.append((thread, waiting == "sí", where, host.split(" < ") if host != "-" else [], caller, int(n)))
+    names = symbols({h for r in rows for h in r[3] if h.startswith("bbtest.exe+")})
+    threads = collections.defaultdict(lambda: [0, 0, collections.Counter()])
+    for thread, waiting, where, hs, caller, n in rows:
+        own = [names.get(h, h) for h in hs if not names.get(h, h).startswith("std::")][:2]
+        place = " < ".join([where.split("+")[0] if not where.startswith(("eboot", "bbtest")) else where] + own + ([caller] if caller != "-" else []))
+        t = threads[thread]
+        t[0] += n
+        t[1] += n if waiting else 0
+        t[2][("espera: " if waiting else "") + place] += n
+    for thread, (n, w, places) in sorted(threads.items(), key=lambda x: (x[1][1] - x[1][0], x[0])):
+        print(f"{thread[:40]:40} {n:4} muestras, {100 * (n - w) / n:3.0f} % trabajando")
+        for place, k in places.most_common(top):
+            print(f"    {k:4}  {place[:200]}")
 
 
 main()

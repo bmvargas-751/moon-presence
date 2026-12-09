@@ -1,6 +1,8 @@
 // Hilos, mutex, condiciones, rwlocks, semáforos y colas de eventos de libkernel.
 #include "common.h"
 
+#include <tlhelp32.h>
+
 #include <algorithm>
 #include <bitset>
 #include <deque>
@@ -262,13 +264,20 @@ std::string where_is(DWORD win_id, bool* waiting) {
 // --profile: dónde están los hilos del juego que no esperan. Por hilo e instrucción, las cuatro primeras funciones del host
 // en su pila y la primera del juego: así lo de Windows, D3D11 o el controlador se apunta a quien lo pidió. La pila se copia
 // con el hilo parado y se deshace sobre la copia con la información de desenrollado de Windows (la del host y la de las DLL).
+// En los fotogramas de más de 60 ms, aparte, todos los hilos del proceso, también los que esperan y los de Windows y el
+// controlador (out/profile-slow.tsv): a qué espera cada uno y quién trabaja mientras.
 struct ProfileKey {
     std::string thread;
     u64 rip, host[4], game;
+    bool waiting;
     auto operator<=>(const ProfileKey&) const = default;
 };
 static SRWLOCK g_profile_lock = SRWLOCK_INIT;
-static std::map<ProfileKey, u32> g_profile;  // con g_profile_lock
+static std::map<ProfileKey, u32> g_profile;                  // con g_profile_lock
+static std::map<std::pair<u64, ProfileKey>, u32> g_profile_slow;  // por fin del fotograma lento (ms); con g_profile_lock
+static std::vector<std::pair<u64, u64>> g_slow_windows;    // fotogramas lentos por mirar; con g_profile_lock
+static u32 g_slow_frames;                                  // con g_profile_lock
+static u64 g_slow_us;
 static void unwind(CONTEXT c, const u64* copy, u64 sp, SIZE_T got, ProfileKey& k) {  // sp: dónde empezaba la copia en el hilo
     static const u64 host_lo = u64(GetModuleHandleW(nullptr)),
                      host_hi = host_lo + reinterpret_cast<const IMAGE_NT_HEADERS*>(host_lo + reinterpret_cast<const IMAGE_DOS_HEADER*>(host_lo)->e_lfanew)->OptionalHeader.SizeOfImage;
@@ -291,42 +300,116 @@ static void unwind(CONTEXT c, const u64* copy, u64 sp, SIZE_T got, ProfileKey& k
         if (c.Rsp - u64(copy) >= got) return;
     }
 }
-void profile_sweep() {
+static bool sample(HANDLE h, const std::string& name, ProfileKey& k) {
     static thread_local u64 stack[4096];
+    if (SuspendThread(h) == DWORD(-1)) return false;
+    alignas(16) CONTEXT c = {};
+    c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+    SIZE_T got = 0;
+    bool ok = GetThreadContext(h, &c);
+    for (size_t n = sizeof stack; ok && n >= 64 && !got; n /= 2) ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(c.Rsp), stack, n, &got);
+    ResumeThread(h);  // antes de pedir memoria o deshacer la pila: el hilo parado puede tener un candado de Windows
+    if (!ok || !got) return false;
+    k = ProfileKey{name, c.Rip, {}, 0, in_wait(c.Rip)};
+    unwind(c, stack, c.Rsp, got, k);
+    return true;
+}
+struct OtherThread { DWORD id; HANDLE h; std::string name; };
+static std::vector<OtherThread> g_others;  // los hilos que no son del juego; solo el hilo del perfil
+static void find_others(const std::vector<Thread*>& game) {
+    using Query = LONG(NTAPI*)(HANDLE, int, void*, ULONG, ULONG*);
+    static auto query = reinterpret_cast<Query>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread"));
+    std::vector<DWORD> skip{GetCurrentThreadId()}, seen;
+    for (Thread* t : game) skip.push_back(t->win_id);
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    THREADENTRY32 e = {};
+    e.dwSize = sizeof e;
+    for (BOOL more = Thread32First(snap, &e); more; more = Thread32Next(snap, &e)) {
+        if (e.th32OwnerProcessID != GetCurrentProcessId() || std::find(skip.begin(), skip.end(), e.th32ThreadID) != skip.end()) continue;
+        seen.push_back(e.th32ThreadID);
+        if (std::any_of(g_others.begin(), g_others.end(), [&](auto& o) { return o.id == e.th32ThreadID; })) continue;
+        HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, e.th32ThreadID);
+        if (!h) continue;
+        std::string name;
+        PWSTR text = nullptr;
+        if (SUCCEEDED(GetThreadDescription(h, &text)) && text && *text) {
+            char b[128];
+            WideCharToMultiByte(CP_UTF8, 0, text, -1, b, sizeof b, nullptr, nullptr);
+            name = b;
+        }
+        if (text) LocalFree(text);
+        u64 start = 0;  // si no tiene nombre, dónde empezó: dice de quién es (el host, D3D11, el controlador…)
+        if (name.empty() && query && query(h, 9, &start, sizeof start, nullptr) >= 0) name = describe(start);
+        g_others.push_back({e.th32ThreadID, h, "·" + (name.empty() ? std::to_string(e.th32ThreadID) : name)});
+    }
+    CloseHandle(snap);
+    std::erase_if(g_others, [&](OtherThread& o) {
+        bool gone = std::find(seen.begin(), seen.end(), o.id) == seen.end();
+        if (gone) CloseHandle(o.h);
+        return gone;
+    });
+}
+void profile_slow(u64 from, u64 to) {
+    AcquireSRWLockExclusive(&g_profile_lock);
+    g_slow_windows.emplace_back(from, to);
+    ReleaseSRWLockExclusive(&g_profile_lock);
+}
+void profile_sweep() {
+    static std::deque<std::pair<u64, ProfileKey>> recent;  // los últimos 2 s, todos los hilos
+    static u64 sweeps;
     in_wait(0);  // su tabla, antes de parar a nadie: pide memoria
     AcquireSRWLockShared(&g_threads_lock);
     auto threads = g_threads;
     ReleaseSRWLockShared(&g_threads_lock);
-    for (Thread* t : threads) {
-        if (!t->handle || t->done || SuspendThread(t->handle) == DWORD(-1)) continue;
-        alignas(16) CONTEXT c = {};
-        c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
-        SIZE_T got = 0;
-        bool ok = GetThreadContext(t->handle, &c) && !in_wait(c.Rip);
-        for (size_t n = sizeof stack; ok && n >= 64 && !got; n /= 2) ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(c.Rsp), stack, n, &got);
-        ResumeThread(t->handle);  // antes de pedir memoria o deshacer la pila: el hilo parado puede tener un candado de Windows
-        if (!ok || !got) continue;
-        ProfileKey k{t->name, c.Rip, {}, 0};
-        unwind(c, stack, c.Rsp, got, k);
-        AcquireSRWLockExclusive(&g_profile_lock);
-        g_profile[k]++;
-        ReleaseSRWLockExclusive(&g_profile_lock);
+    if (sweeps++ % 100 == 0) find_others(threads);
+    u64 now = process_time_us();
+    std::vector<ProfileKey> busy;
+    ProfileKey k;
+    for (Thread* t : threads)
+        if (t->handle && !t->done && sample(t->handle, t->name, k)) {
+            if (!k.waiting) busy.push_back(k);
+            recent.emplace_back(now, k);
+        }
+    for (auto& o : g_others)
+        if (sample(o.h, o.name, k)) recent.emplace_back(now, k);
+    while (!recent.empty() && recent.front().first + 2000000 < now) recent.pop_front();
+    AcquireSRWLockExclusive(&g_profile_lock);
+    for (auto& b : busy) g_profile[b]++;
+    for (auto [from, to] : g_slow_windows) {
+        g_slow_frames++, g_slow_us += to - from;
+        for (auto& [t, key] : recent)
+            if (t >= from && t <= to) g_profile_slow[{to / 1000, key}]++;
     }
+    g_slow_windows.clear();
+    ReleaseSRWLockExclusive(&g_profile_lock);
+}
+static std::string profile_row(const ProfileKey& k) {
+    std::string host;
+    for (u64 h : k.host)
+        if (h) host += (host.empty() ? "" : " < ") + describe(h);
+    return k.thread + "\t" + describe(k.rip) + "\t" + (host.empty() ? "-" : host) + "\t" + (k.game ? describe(k.game) : "-");
 }
 void profile_write() {
-    std::vector<std::pair<u32, std::string>> rows;
     AcquireSRWLockShared(&g_profile_lock);
-    for (auto& [k, n] : g_profile) {
-        std::string host;
-        for (u64 h : k.host)
-            if (h) host += (host.empty() ? "" : " < ") + describe(h);
-        rows.emplace_back(n, k.thread + "\t" + describe(k.rip) + "\t" + (host.empty() ? "-" : host) + "\t" + (k.game ? describe(k.game) : "-"));
-    }
-    ReleaseSRWLockShared(&g_profile_lock);
+    std::vector<std::pair<u32, std::string>> rows;
+    for (auto& [k, n] : g_profile) rows.emplace_back(n, profile_row(k));
     std::sort(rows.rbegin(), rows.rend());
     std::string text = "hilo\tdónde\thost\tdesde el juego\tmuestras\n";
     for (auto& [n, line] : rows) text += line + "\t" + std::to_string(n) + "\n";
+    char head[96];
+    snprintf(head, sizeof head, "# %u fotogramas de más de 60 ms, %.0f ms en total\n", g_slow_frames, g_slow_us / 1000.0);
+    std::string slow = head + std::string("tirón\thilo\tespera\tdónde\thost\tdesde el juego\tmuestras\n");
+    for (auto& [at, n] : g_profile_slow) {
+        auto& [ms, k] = at;
+        std::string row = profile_row(k);
+        row.insert(k.thread.size(), k.waiting ? "\tsí" : "\tno");
+        char when[32];
+        snprintf(when, sizeof when, "%.1f\t", ms / 1000.0);
+        slow += when + row + "\t" + std::to_string(n) + "\n";
+    }
+    ReleaseSRWLockShared(&g_profile_lock);
     if (FILE* f = _wfopen((g_opt.out + L"\\profile.tsv").c_str(), L"wb")) fwrite(text.data(), 1, text.size(), f), fclose(f);
+    if (FILE* f = _wfopen((g_opt.out + L"\\profile-slow.tsv").c_str(), L"wb")) fwrite(slow.data(), 1, slow.size(), f), fclose(f);
 }
 
 static std::vector<Thread*> g_traced;  // con g_threads_lock

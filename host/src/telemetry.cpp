@@ -323,6 +323,7 @@ void telemetry_frame() {  // en cada Present, siempre desde el mismo hilo
         u64 us = now - last;
         g_hist[std::min<u64>(us / 100, kBuckets - 1)]++;
         g_second_us += us, g_second_n++, g_second_max = std::max(g_second_max, us), g_second_late += us > 40000, g_worst = std::max(g_worst, us);
+        if (g_opt.profile && us > 60000) profile_slow(last, now);
         if (g_opt.hitches && us > 60000) g_slow.push_back({last, g_begin, now, draws - last_draws, host[0] - last_host[0], host[1] - last_host[1], hooks_of_frame()});
     }
     last_draws = draws, last_host[0] = host[0], last_host[1] = host[1];

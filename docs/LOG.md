@@ -1053,3 +1053,41 @@ DS3 PC (`ef5e07c5…498c`): `CGDeviceContext::UpdateSubresource` (`0x141920300`)
 | `newgame.sh --hitches` ×3 | `todo bien` las tres |
 
 Registros y hojas: `~/bb-work/respaldo/hitches36-1208`.
+
+### 2026-12-08 — Los tirones de los fundidos (#38)
+
+`--profile` ahora apunta también, en cada fotograma de más de `60` ms, todos los hilos del proceso, también los que esperan y los del controlador (`profile.py --slow --at S`). En la entrada al creador no trabajaba nadie: todo eran esperas.
+
+| Tramo del fundido de entrada al creador | ms | Qué es |
+|---|---|---|
+| `zero_new()`: poner a cero `64` texturas nuevas de `784×784` subiendo ceros (unos `200` MB) | `49` | Del host. También `45` ms al acabar el logo |
+| `sceAvPlayerClose` esperaba a que acabara el hilo que decodifica | `26`–`31` | Del host |
+| El juego espera a que su hilo de audio del vídeo termine de sonar lo que tiene en cola | `41`–`66` | Del juego: igual en DS3 PS4 (`0x800456e60`; en BB 1.09 `941f887a…5ae7`, `0x8029002d0`) |
+| Crear las texturas del creador (`CreateTexture2D` de D3D11) | `8`–`10` | De D3D11 |
+
+| Cambio | Por qué |
+|---|---|
+| Lo nuevo que puede ser destino de dibujo se pone a cero en la GPU (`ClearRenderTargetView`) | No sube nada |
+| `sceAvPlayerClose` no espera al hilo: el último de los dos (el juego o el hilo) borra el reproductor | El juego cierra en el hilo principal |
+
+Arrancar Media Foundation antes no sirve: cuesta `0,6` ms. Lo que tarda al empezar el vídeo es abrir el archivo (`18,3` ms).
+
+Tres `newgame.sh --hitches`:
+
+| Tirón | Antes (#36) | Ahora |
+|---|---|---|
+| Fin del logo (`18` s) | `60`–`65` ms, en dos de tres | ninguno |
+| Empieza el vídeo (`46` s) | `63`–`65` ms | `62`–`64` ms |
+| Fundido de entrada al creador (`87` s) | `123`–`141` ms | `89`–`96` ms |
+| Principio de la primera carga (`98` s) | `101`–`130` ms | ninguno |
+| Primera escena tras el creador (`135` s): `main` crea las texturas y búferes de YEBIS (`9`–`29` ms) | `104` ms | `98`–`129` ms |
+
+El de `87` s se deja: es en negro, y lo que queda es la espera del juego al audio del vídeo, que es la misma en la PS4. En una de las tres partidas salió un fotograma de `70` ms jugando en la clínica (`280` s, `1.642` dibujos, `60` ms de host en los hilos que dibujan, ocho veces lo normal): va al #42. Y de paso: el audio del vídeo va unos `57` ms por detrás de su reloj (#41).
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien` |
+| `trip.sh` | `todo bien` |
+| `newgame.sh --hitches` ×3 | `todo bien` las tres; el 99 % por debajo de `36,8`–`37,3` ms |
+
+Registros y hojas: `~/bb-work/respaldo/hitches38-1208`.
