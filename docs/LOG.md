@@ -1248,3 +1248,18 @@ Arreglo: por encima de 1080p, el host agranda esa entrada en lo que crecen los d
 | 1440p, agrandado | nada | `todo bien` |
 
 A 4K falta probarlo con la gráfica, donde la prueba sí llega a la clínica. La tabla de DS3 no se miró.
+
+### 2026-12-09 — Pruebas finales de la rama `18-fps60`
+
+Con todo lo de la noche (#42, #18, #46, #24, #44, #41, #45 y #48):
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw` | `todo bien`, `30,1` fps |
+| `trip.sh`, con la gráfica | `todo bien`, `30,0` fps |
+| `trip.sh --flip-mode 2` | `todo bien`, `60,0` fps; `30,01 s` de juego en `30,00 s` |
+| `newgame.sh --hitches --profile` | `todo bien`: introducción hasta los `40,7` s, un tramo por debajo de 29 fps |
+| `newgame.sh --hitches --flip-mode 2` | `todo bien`: introducción hasta los `40,6` s, ningún tramo lento |
+| `SKIP=1 STOP=contract newgame.sh` | `todo bien` |
+
+Instalado con `install.sh`; lo anterior, en `~/bb-work/respaldo/install-20261209-054057`.
