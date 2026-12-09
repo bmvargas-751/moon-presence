@@ -1179,3 +1179,16 @@ En `sprj_opening.mp4`, `GetAudioData` entregaba cada trozo `54`–`71` ms por de
 | 1000 | `21312` / `21366` | `21312` / `21294` |
 
 El audio sale ahora `17`–`18` ms por delante del reloj, menos de un bloque, en lugar de `55` ms por detrás. `newgame.sh --hitches` da `todo bien`, con los subtítulos en la hoja. `SKIP=1 STOP=contract` da `todo bien`: se para a los `13138` ms. Registros: `~/bb-work/respaldo/movie41-0909`.
+
+### 2026-12-09 — Los interruptores de YEBIS en el posproceso (#44)
+
+`0x8021d5f80` (BB 1.09, `941f887a…5ae7`) llama a siete funciones de YEBIS con un booleano. Todas son envoltorios: toman la instancia global (`0x805465ed0`) y saltan a la de verdad. Ninguna tiene pareja en DS3 PC, que sí da nombre a sus `CPostEffect::Set…Enable` (`0x1416f5970`–`0x1416f6d00`). Por tamaño y orden, `0x800bd31f0` (envoltorio `0x800bb37f0`) sería `SetLensDistortionEnable`, porque va justo antes de la aberración, igual que en DS3 PC; sin confirmar. Se apagaron de uno en uno con `--yebis-off`, en el Sueño a 1080p:
+
+| Interruptor (parámetro) | Al apagarlo |
+|---|---|
+| `0x800bb37a0` (`0x2b`) | Sin aberración cromática (ya en el menú) |
+| `0x800bb3870` | Sin desenfoque de movimiento (ya en el menú) |
+| `0x800bb3600` (global `0x8055409b0`) | Toda la imagen se desenfoca: energía de bordes `8,1` frente a `13`–`14` |
+| `0x800bb34c0`, `0x800bb37f0`, `0x800bb2960`, `0x800bb4160`, `0x800bb31c0` | Nada que se distinga de la niebla, que cambia de una partida a otra (dos bases difieren en `9,3`) |
+
+Las esquinas no cambian de brillo con ninguno: no hay viñeta entre ellos, ni grano. La profundidad de campo no tiene interruptor en esa función, solo parámetros. Capturas: `~/bb-work/respaldo/yebis44-0909`.

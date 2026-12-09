@@ -154,6 +154,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (a == L"--profile") g_opt.profile = true;
         else if (a == L"--flip-mode") g_opt.flip_mode = _wtoi(v.c_str()), i++;
         else if (a == L"--settings") i++;
+        else if (a == L"--yebis-off") g_opt.yebis_off = v, i++;
         else if (a == L"--resolution") {
             if (swscanf(v.c_str(), L"%dx%d", &g_opt.width, &g_opt.height) != 2 || g_opt.width < 640 || g_opt.height < 360 || g_opt.width > 7680 || g_opt.height > 4320)
                 fatal("--resolution: ANCHOxALTO, por ejemplo 2560x1440");

@@ -150,6 +150,33 @@ GUEST u64 h_aberration(ARGS) {
     count("aberración", g_opt.aberration && a1 & 0xFF);
     return o_aberration(a0, g_opt.aberration ? a1 : 0, a2, a3, a4, a5, a6, a7, a8, a9);
 }
+// --yebis-off RVA:N,…: el argumento N de esas funciones, a 0. Para las pruebas: qué efecto de YEBIS enciende cada interruptor.
+struct Off { u32 rva; int arg; Fn orig; };
+Off g_off[6];
+template <int I> GUEST u64 h_off(ARGS) {
+    u64 a[10] = {PASS};
+    a[g_off[I].arg] = 0;
+    static std::atomic<u32> n;
+    if (++n == 100) logf("yebis-off: %x, llamada 100", g_off[I].rva);
+    return g_off[I].orig(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9]);
+}
+void yebis_off() {
+    static void* const detours[] = {reinterpret_cast<void*>(h_off<0>), reinterpret_cast<void*>(h_off<1>), reinterpret_cast<void*>(h_off<2>),
+                                    reinterpret_cast<void*>(h_off<3>), reinterpret_cast<void*>(h_off<4>), reinterpret_cast<void*>(h_off<5>)};
+    std::string list = narrow(g_opt.yebis_off);
+    int i = 0;
+    for (const char* p = list.c_str(); *p && i < 6;) {
+        unsigned rva = 0;
+        int arg = 1;
+        if (sscanf(p, "%x:%d", &rva, &arg) < 1 || arg < 0 || arg > 9) fatal("--yebis-off: RVA:N, por ejemplo bb37f0:1");
+        g_off[i] = {rva, arg, nullptr};
+        g_off[i].orig = reinterpret_cast<Fn>(hook_function(rva, detours[i]));
+        logf("yebis-off: %x, argumento %d a 0", rva, arg);
+        i++;
+        p += strcspn(p, ",");
+        if (*p) p++;
+    }
+}
 }  // namespace
 
 void settings_load() {
@@ -179,6 +206,7 @@ void menu_install() {
     logf("ajustes%s:%s", g_opt.settings.empty() ? " (sin archivo)" : "", line.c_str());
     o_blur = reinterpret_cast<Fn>(hook_function(0xBB3870, reinterpret_cast<void*>(h_blur)));
     o_aberration = reinterpret_cast<Fn>(hook_function(0xBB37A0, reinterpret_cast<void*>(h_aberration)));
+    if (!g_opt.yebis_off.empty()) yebis_off();
 }
 
 // Mando (scePadReadState). Back o Start se retienen 100 ms por si llega el otro: así el juego no ve la mitad de la combinación.

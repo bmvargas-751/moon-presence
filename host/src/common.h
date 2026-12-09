@@ -83,6 +83,7 @@ struct Options {
     int width = 1920, height = 1080;  // a qué tamaño dibuja el juego (--resolution, #45)
     // Ajustes del menú (#44), en settings.ini al jugar (--play) o en el de --settings. La línea de órdenes manda sobre el archivo.
     std::wstring settings;          // settings.ini; vacío: no se guarda nada
+    std::wstring yebis_off;         // --yebis-off RVA:N,…: pruebas; ese argumento de esas funciones, a 0
     int window = 0;                 // al jugar: 0, sin bordes, a toda la pantalla; 1, en una ventana
     int anisotropy = 0;             // filtrado anisótropo: 0, el del juego (4x en el mundo); 8 o 16
     bool motion_blur = true;        // desenfoque de movimiento del posproceso

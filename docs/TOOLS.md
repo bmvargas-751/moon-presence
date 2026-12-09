@@ -99,6 +99,7 @@ host/run.sh --hitches …             # en cada fotograma de más de 60 ms, una 
 host/run.sh --flip-mode 2 …         # el modo de volcado del juego (Game.FlipMode): 2 = 60 fps; sin la opción, el 4 (30 fps)
 host/run.sh --settings RUTA …       # los ajustes del menú del host (Back + Start o F1); con --play, el settings.ini junto al ejecutable. La línea de órdenes manda
 host/run.sh --resolution 2560x1440 … # a qué tamaño dibuja el juego (de 640x360 a 7680x4320; por defecto 1920x1080). 4K aún falla (#48)
+host/run.sh --yebis-off bb37f0:1 …   # pruebas: pone a 0 el argumento N de esas funciones (RVA:N, hasta 6), para ver qué efecto de YEBIS enciende cada interruptor
 host/run.sh --census …              # cada 60 s, la memoria del host por tamaños (montones, zonas y primer puntero de cada bloque) a out/census-N.tsv
 host/run.sh --profile …             # cada 10 ms, dónde está cada hilo del juego que no espera, a out/profile.tsv (cada 30 s y al cerrar),
                                     # con su pila deshecha: las cuatro primeras funciones del host y la primera del juego. En los fotogramas
