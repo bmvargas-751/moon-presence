@@ -1192,3 +1192,30 @@ El audio sale ahora `17`–`18` ms por delante del reloj, menos de un bloque, en
 | `0x800bb34c0`, `0x800bb37f0`, `0x800bb2960`, `0x800bb4160`, `0x800bb31c0` | Nada que se distinga de la niebla, que cambia de una partida a otra (dos bases difieren en `9,3`) |
 
 Las esquinas no cambian de brillo con ninguno: no hay viñeta entre ellos, ni grano. La profundidad de campo no tiene interruptor en esa función, solo parámetros. Capturas: `~/bb-work/respaldo/yebis44-0909`.
+
+### 2026-12-09 — A 60 fps la cámara sigue al personaje como a 30 (#46)
+
+Lo que no era: los 57 `1/30` inmediatos del código pasados a `1/60` no cambian la cámara (`6,68` frente a `6,60`). El acercamiento final de la cámara (`k = 0,1`, tope `0,3`) escalado con el tiempo tampoco (`6,60`). Es el mismo paso en DS3 PS4, sin tiempo.
+
+Cómo se encontró: un vigía temporal con los registros de depuración (no queda en el código) dio quién escribe la posición de la cámara. Es `0x80143ac60` (BB 1.09, `941f887a…5ae7`), de 20 KB, que recibe el tiempo del fotograma en `xmm0` (`0,01667` a 60). Su pareja en DS3 PS4 es `0x800bd8f70` (`74e0d5f3…7318`): mismas constantes y el texto `cam_camPos_Dist`. En DS3 PC es `0x140515790` (`ef5e07c5…498c`).
+
+El hueco entre la cámara y su objetivo era igual a 30 y a 60. Lo que cambiaba era el objetivo: arrancaba y frenaba con un factor de `0,1` por fotograma.
+
+| Paso | BB 1.09 | DS3 PS4 |
+|---|---|---|
+| Suavizar la traslación del personaje | `k[0x198]` por fotograma (`0x80143ba8b`) | `k · dt/(1/30)` (`0x800bd9e3c`) |
+| Acercar `k` a su objetivo | `1/30` por fotograma (`0x80143e2b2`) | `dt` (`0x800bdce7b`) |
+
+Arreglo: con `--flip-mode 2`, esas dos lecturas van a dos flotantes del host, junto a los puentes, que `h_cam` rellena antes de cada llamada, como en DS3. A 30 valen lo mismo que el original.
+
+`s18.sh` en el Sueño, tres tandas a 60 con el arreglo:
+
+| Tramo | A 30 | A 60 antes | A 60 ahora |
+|---|---|---|---|
+| Correr 2 s | `5,89` | `6,60`–`6,68` | `5,88`–`6,01` (media `5,94`) |
+| Parar 1 s | `1,37` | `0,76`–`0,83` | `1,38`–`1,52` (media `1,45`) |
+| Atrás 2 s | `5,58`–`5,70` | `6,43`–`6,56` | `5,80`–`5,86` |
+| Derecha 1,5 s, parar 1 s | `0,84`, `0,55` | `0,72`, `0,32` | `0,77`, `0,63` |
+
+Correr y parar suman `7,26` a 30 y `7,39`–`7,40` a 60, igual que antes del arreglo (`7,43`). Esa diferencia no es de la cámara: el hueco entre la cámara y el objetivo es el mismo. No se ha medido de dónde sale.
+A 30, con el arreglo puesto, sale lo mismo que antes. Capturas: `~/bb-work/respaldo/fps60-0909-fix30`, `fix60`, `fix60b` y `fix60c`.

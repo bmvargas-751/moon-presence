@@ -1771,6 +1771,36 @@ static GUEST u64 h_task_run(ARGS) {
     }
     return o_task_run(PASS);
 }
+// #46: la cámara sigue al personaje suavizando su posición con un factor por fotograma, k (0x80143ba97), que a su vez se acerca a su objetivo
+// 1/30 cada fotograma (0x80143e2b2), en 1.09 (941f887a…5ae7). DS3 PS4 (0x800bd9e3c y 0x800bdce7b, 74e0d5f3…7318) multiplica k por dt/(1/30)
+// y usa dt en lugar del 1/30. A 60 se hace lo mismo: esas dos lecturas van a g_cam, que se rellena antes de cada llamada. A 30 valen lo de siempre.
+typedef GUEST u64 (*CamFn)(u64, u64, u64, u64, u64, u64, float);
+static CamFn o_cam;
+static float* g_cam;  // k y el tiempo, junto a los puentes
+static GUEST u64 h_cam(u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, float dt) {  // 0x80143ac60: rdi la cámara, xmm0 el tiempo
+    bool sixty = g_opt.flip_mode == 2 && dt > 0 && dt < 1.0f / 30;
+    g_cam[0] = sixty ? *PTR(float, a0 + 0x198) * dt * 30 : *PTR(float, a0 + 0x198);
+    g_cam[1] = sixty ? dt : 1.0f / 30;
+    return o_cam(a0, a1, a2, a3, a4, a5, dt);
+}
+static void cam_install() {
+    g_cam = static_cast<float*>(hook_data(8));
+    u8* base = module_by_id(1)->base;
+    auto rel = [&](u64 rva, int len, const float* to) { return i32(reinterpret_cast<const u8*>(to) - (base + rva + len)); };
+    const u8 k_old[9] = {0xC4, 0xC2, 0x79, 0x18, 0x9D, 0x98, 0x01, 0x00, 0x00};  // vbroadcastss 0x198(%r13), %xmm3
+    u8 k_new[9] = {0xC4, 0xE2, 0x79, 0x18, 0x1D};                                // vbroadcastss k(%rip), %xmm3
+    const u8 t_old[8] = {0xC5, 0xFA, 0x10, 0x15, 0xDA, 0x7B, 0x4E, 0x03};        // vmovss 1/30(%rip), %xmm2
+    u8 t_new[8] = {0xC5, 0xFA, 0x10, 0x15};
+    i32 d = rel(0x143BA97, 9, &g_cam[0]);
+    memcpy(k_new + 5, &d, 4);
+    d = rel(0x143E2B2, 8, &g_cam[1]);
+    memcpy(t_new + 4, &d, 4);
+    if (!code_patch(0x143BA97, k_old, k_old, 9) || !code_patch(0x143E2B2, t_old, t_old, 8)) return logf("cámara: el código no es el esperado; sigue el del juego");
+    g_cam[1] = 1.0f / 30;
+    code_patch(0x143BA97, k_old, k_new, 9), code_patch(0x143E2B2, t_old, t_new, 8);
+    o_cam = reinterpret_cast<CamFn>(hook_function(0x143AC60, reinterpret_cast<void*>(h_cam)));
+    logf("cámara: el seguimiento usa el tiempo del fotograma");
+}
 HOOK(Swap_Present) {
     telemetry_present_begin();
     apply_flip_mode();
@@ -1987,6 +2017,7 @@ void cg2_install() {
     o_gnm_dispatch = reinterpret_cast<Fn>(hook_function(0x1074C50, reinterpret_cast<void*>(h_gnm_dispatch)));
     o_movie_draw = reinterpret_cast<Fn>(hook_function(0x28FE7C0, reinterpret_cast<void*>(h_movie_draw)));
     o_task_run = reinterpret_cast<Fn>(hook_function(0x20512A0, reinterpret_cast<void*>(h_task_run)));  // #18
+    cam_install();  // #46
     menu_install();    // los interruptores del posproceso (#44)
     direct_install();  // detrás de los demás: cuenta y sigue con el gancho que haya
     gnm_install();
