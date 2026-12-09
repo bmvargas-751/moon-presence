@@ -2225,17 +2225,36 @@ void cg2_report(double frames) {
     u32 kinds[9]{}, gone[9]{}, destroyed, released;
     size_t retired, entries;
     std::vector<std::tuple<u64, u64, u8>> objs;  // dirección, vtable y tipo: se miran en el juego sin el candado
-    u64 t2 = process_time_us(), t3;
+    u64 t2 = process_time_us(), t3, longest = 0;
+    // Se recorre a trozos de 2.048 cubos, soltando el candado entre uno y otro: de una vez lo tenía 8 a 12 ms, y un
+    // put() que esperaba dejaba detrás a todos los hilos que dibujan; ese fotograma iba de 41 a 45 ms (#53).
+    auto changes = [] {  // lo que mueve las cuentas: si cambia durante el recorrido, no se comparan
+        u64 n = 0;
+        for (u32 i = 0; i < 9; i++) n = n * 1000003 + g_made[i] * 31 + g_kinds[i];
+        return n;
+    };
+    u64 before = changes();
+    size_t buckets;
+    bool whole = true;
     {
         std::shared_lock lock(g_twins_lock);
-        objs.reserve(g_twins.size());
-        for (auto& [p, t] : g_twins)
-            if (t && (kinds[u32(t->kind)]++, t->vtable)) objs.emplace_back(p, t->vtable, u8(t->kind));
+        buckets = g_twins.bucket_count(), entries = g_twins.size();
+        destroyed = g_destroyed, released = g_released, retired = g_retired.size();
+    }
+    objs.reserve(entries);
+    for (size_t from = 0; from < buckets && whole; from += 2048) {
+        u64 held = process_time_us();
+        std::shared_lock lock(g_twins_lock);
+        if (g_twins.bucket_count() != buckets) whole = false;  // ha crecido y se ha repartido de nuevo: esta vez no se cuenta
+        for (size_t b = from; whole && b < std::min(buckets, from + 2048); b++)
+            for (auto it = g_twins.begin(b); it != g_twins.end(b); ++it)
+                if (Twin* t = it->second; t && (kinds[u32(t->kind)]++, t->vtable)) objs.emplace_back(it->first, t->vtable, u8(t->kind));
+        longest = std::max(longest, process_time_us() - held);
+    }
+    if (whole && changes() == before)
         for (u32 i = 1; i < 9; i++)  // la cuenta de la telemetría, comprobada
             if (kinds[i] != g_kinds[i]) complain("D3D: los gemelos de tipo %u no cuadran: %u en g_twins, %u en la cuenta", i, kinds[i], g_kinds[i].load());
-        destroyed = g_destroyed, released = g_released, retired = g_retired.size(), entries = g_twins.size();
-        t3 = process_time_us();
-    }
+    t3 = process_time_us();
     for (auto [p, vtable, kind] : objs) {  // sin VirtualQuery: mide toda la zona, de varios GB en la memoria del juego, y tarda ms (#50)
         u64 first = 0;
         SIZE_T got = 0;
@@ -2253,6 +2272,6 @@ void cg2_report(double frames) {
     logf("D3D: visibilidad: %.1f respuestas por fotograma, %.1f tapadas, %u tardías", g_answered.exchange(0) / std::max(frames, 1.0),
          g_hidden.exchange(0) / std::max(frames, 1.0), g_late.exchange(0));
     u64 t5 = process_time_us();
-    logf("D3D: informe en %.1f ms: lecturas de la GPU %.1f, cuentas %.1f, gemelos con el candado %.1f (%zu entradas), repaso %.1f, resto %.1f", (t5 - t0) / 1e3,
-         (t1 - t0) / 1e3, (t2 - t1) / 1e3, (t3 - t2) / 1e3, entries, (t4 - t3) / 1e3, (t5 - t4) / 1e3);
+    logf("D3D: informe en %.1f ms: lecturas de la GPU %.1f, cuentas %.1f, gemelos %.1f (%zu entradas; candado %.2f seguido como mucho%s), repaso %.1f, resto %.1f",
+         (t5 - t0) / 1e3, (t1 - t0) / 1e3, (t2 - t1) / 1e3, (t3 - t2) / 1e3, entries, longest / 1e3, whole ? "" : ", sin terminar", (t4 - t3) / 1e3, (t5 - t4) / 1e3);
 }
