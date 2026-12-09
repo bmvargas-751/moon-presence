@@ -334,8 +334,8 @@ ID3D11Buffer* buffer(Twin* t) {
     if (t->obj) return static_cast<ID3D11Buffer*>(t->obj);
     D3D11_SUBRESOURCE_DATA init{t->initial.data(), 0, 0};
     ID3D11Buffer* b = nullptr;
-    t->initial.resize(t->buf.ByteWidth);
-    init.pSysMem = t->initial.data();
+    if (!t->own) t->initial.resize(t->buf.ByteWidth);
+    init.pSysMem = t->own ? t->own : t->initial.data();
     if (t->ring) t->buf.Usage = D3D11_USAGE_DYNAMIC, t->buf.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     HRESULT hr = g_dev->CreateBuffer(&t->buf, &init, &b);
     if (FAILED(hr)) logf("D3D: búfer de %u bytes, bind %x, misc %x: error %08lx", t->buf.ByteWidth, t->buf.BindFlags, t->buf.MiscFlags, hr);
@@ -350,8 +350,12 @@ HOOK(Dev_CreateBuffer) {
     Twin* t = put(*PTR(u64, a1), Kind::Buffer, nullptr);
     t->buf = buffer_desc(d);
     if (a3) {
+        // Lo inmutable (las mallas) el juego ya lo copia a su memoria: el puntero está en +0x20 del objeto (BB 1.09,
+        // 941f887a…5ae7). Se lee de ahí al usarlo; copiarlo eran unos 850 MB de mallas que el juego no llega a dibujar (#49).
         const u8* src = *PTR(const u8*, a3);
-        t->initial.assign(src, src + d[0]);
+        u64 own = d[1] == 1 && t->buf.ByteWidth == d[0] ? *PTR(u64, *PTR(u64, a1) + 0x20) : 0;
+        if (own - 0x1000000000 < 0x1000000000 && own != u64(src) && !memcmp(reinterpret_cast<const void*>(own), src, d[0])) t->own = reinterpret_cast<const u8*>(own);
+        else t->initial.assign(src, src + d[0]);
     }
     return 0;
 }

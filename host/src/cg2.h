@@ -17,6 +17,7 @@ struct Twin {
     D3D11_BUFFER_DESC buf{};        // Buffer
     D3D11_TEXTURE2D_DESC tex{};     // Texture
     std::vector<u8> initial;        // Buffer: datos iniciales hasta que se use por primera vez
+    const u8* own = nullptr;        // Buffer inmutable: sus datos, en la memoria del objeto del juego, en lugar de initial
     const std::vector<u8>* code = nullptr;        // Shader: DXBC
     std::vector<D3D11_INPUT_ELEMENT_DESC> elems;  // Layout
     std::vector<std::string> names;

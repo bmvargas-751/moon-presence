@@ -1280,3 +1280,19 @@ Instalado con `install.sh`; lo anterior, en `~/bb-work/respaldo/install-20261209
 Los `95 MB` no son del código del host: lo que sube en los montones es hueco libre, no memoria viva, y la privada de la NVIDIA oscila `±400 MB` con las zonas de subida del controlador (`0x404`).
 
 Efectos de las invocaciones (#22): `0x801a50cc0` lanza `20001`–`20003` en el punto `0x53` si el tipo de personaje (`chr+0x78`) es `3`, `4`, `10` u `11` (tabla `0x8047348a0`).
+
+### 2026-12-09 — Mallas: sin copia en el host (#49)
+
+Con una sonda temporal en `Dev_CreateBuffer` (BB 1.09, `941f887a…5ae7`), el original ya copia los datos a la memoria del juego, con el puntero en `+0x20` del objeto. Así salió en `1001` de `1001` búferes de 4 KB o más, todos inmutables (`Usage 1`). Al primer uso esa copia era igual a la del host en `201` de `201`. Ahora, en los inmutables cuya copia del juego coincide entera al crearlos, el host apunta a ella en lugar de guardar `initial`.
+
+`deaths.sh 6 --census` con la NVIDIA, muerte 6, antes y después:
+
+| | Antes | Después |
+|---|---|---|
+| `private_mb` | `9920` | `8958` |
+| `heaps_mb` | `2171` | `1252` |
+| `ws_mb` | `5672` | `4742` |
+| `gpu_mb` | `1464` | `1465` |
+
+`trip.sh --check --warp --no-draw` y `trip.sh`, `todo bien`. `newgame.sh --hitches`, `todo bien`: la introducción acaba a los `40,7` s, con un tramo por debajo de 29 fps, como antes, y las capturas son iguales.
+También `trip.sh --flip-mode 2` (`59,9` fps), `newgame.sh --hitches --flip-mode 2` y `SKIP=1 STOP=contract newgame.sh`, `todo bien`.
