@@ -75,6 +75,7 @@ Twin* texture_at(u64 base, u32 width, u32 height) {
 static std::atomic<u32> g_presents;
 static std::deque<std::pair<u32, Twin*>> g_retired, g_dead;  // con g_twins_lock
 static std::deque<std::pair<u32, Twin*>> g_doomed;  // destruidos por el juego, aún en g_twins; con g_twins_lock
+static std::unordered_set<Twin*> g_layouts;  // los formatos que hay en g_twins; con g_twins_lock
 static std::atomic<u32> g_live;
 static std::atomic<u32> g_kinds[9], g_made[9];  // gemelos en g_twins por tipo, y los creados desde el arranque; se cambian con g_twins_lock
 static ID3D11InfoQueue* g_info;
@@ -101,7 +102,24 @@ static void release_retired() {
         for (; !g_doomed.empty() && now - g_doomed.front().first > 60; g_doomed.pop_front()) {
             Twin* t = g_doomed.front().second;  // si la dirección ya es de otro objeto, put() lo ha retirado (se borra a los 600)
             if (auto it = g_twins.find(t->guest); it != g_twins.end() && it->second == t)
-                it->second = nullptr, g_live--, g_kinds[u32(t->kind)]--, g_engine_textures.erase(t), g_retired.emplace_back(now, t);
+                it->second = nullptr, g_live--, g_kinds[u32(t->kind)]--, g_engine_textures.erase(t), g_layouts.erase(t), g_retired.emplace_back(now, t);
+        }
+        // Los formatos no tienen vtable ni pasan por un Release: el juego los devuelve a su reserva y lo primero del objeto
+        // cambia (BB 1.09, 941f887a…5ae7). Cada 300 fotogramas se retiran los que ya no lo tienen (#50).
+        if (now % 300 == 0) {
+            u64 from = 0, to = 0;
+            bool ok = false;
+            std::vector<Twin*> all(g_layouts.begin(), g_layouts.end());
+            std::sort(all.begin(), all.end(), [](Twin* a, Twin* b) { return a->guest < b->guest; });
+            for (Twin* t : all) {
+                if (t->guest < from || t->guest + 8 > to) {
+                    MEMORY_BASIC_INFORMATION m{};
+                    if (VirtualQuery(reinterpret_cast<void*>(t->guest), &m, sizeof m)) from = u64(m.BaseAddress), to = from + m.RegionSize;
+                    else from = t->guest, to = t->guest + 8;
+                    ok = m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+                }
+                if (!ok || *reinterpret_cast<u64*>(t->guest) != t->vtable) g_layouts.erase(t), g_doomed.emplace_back(now, t);
+            }
         }
         for (; !g_retired.empty() && now - g_retired.front().first > 8 && n++ < 1000; g_retired.pop_front()) {
             Twin* t = g_retired.front().second;
@@ -193,9 +211,10 @@ Twin* put(u64 p, Kind kind, IUnknown* obj, bool visible) {
         if (!g_opt.keep_destroyed && (kind == Kind::Buffer || kind == Kind::Texture || kind == Kind::View)) visible ? watch_destroy(p) : watch_release(p);
         if (!t) g_live++;
         if (t && t->kind == Kind::List) old_list = std::exchange(t->obj, nullptr);
-        if (t) g_kinds[u32(t->kind)]--, g_engine_textures.erase(t), g_retired.emplace_back(g_presents, t);
+        if (t) g_kinds[u32(t->kind)]--, g_engine_textures.erase(t), g_layouts.erase(t), g_retired.emplace_back(g_presents, t);
         t = n;
         if (kind == Kind::Texture && visible) g_engine_textures.insert(n);
+        if (kind == Kind::Layout && p) g_layouts.insert(n);
         g_kinds[u32(kind)]++, g_made[u32(kind)]++;
     }
     if (old_list) old_list->Release();
@@ -689,12 +708,25 @@ HOOK(Dev_CreateGeometryShaderWithStreamOutput) {
     return 0;
 }
 
+// El juego crea sus formatos de nuevo en cada carga, iguales a los de antes (#50): el formato de D3D11 se comparte por
+// contenido, y el gemelo se retira cuando el juego destruye el suyo.
 static void keep_layout(u64 p, u64 elems, u32 n) {
+    static std::mutex lock;
+    static std::unordered_set<std::string> sigs;
     Twin* t = put(p, Kind::Layout, nullptr);
     const auto* e = PTR(const D3D11_INPUT_ELEMENT_DESC, elems);
     t->elems.assign(e, e + n);
-    for (u32 i = 0; i < n; i++) t->names.push_back(e[i].SemanticName);
+    std::string sig;
+    for (u32 i = 0; i < n; i++) {
+        t->names.push_back(e[i].SemanticName);
+        D3D11_INPUT_ELEMENT_DESC d = e[i];
+        d.SemanticName = nullptr;
+        sig.append(e[i].SemanticName).push_back(0);
+        sig.append(reinterpret_cast<const char*>(&d), sizeof d);
+    }
     for (u32 i = 0; i < n; i++) t->elems[i].SemanticName = t->names[i].c_str();
+    std::lock_guard g(lock);
+    t->sig = &*sigs.insert(std::move(sig)).first;
 }
 HOOK(Dev_CreateInputLayout) {
     u64 r = o_Dev_CreateInputLayout(PASS);
@@ -818,9 +850,9 @@ static Ctx* ctx(u64 p) {  // con un Use vivo
 }
 ID3D11InputLayout* layout_for(Twin* l, Twin* v) {
     static SharedLock lock;
-    static std::map<std::pair<u64, const void*>, ID3D11InputLayout*> cache;
-    if (!l || !v || !v->code || l->kind != Kind::Layout) return nullptr;
-    auto key = std::make_pair(l->serial, static_cast<const void*>(v->code));
+    static std::map<std::pair<const void*, const void*>, ID3D11InputLayout*> cache;
+    if (!l || !v || !v->code || l->kind != Kind::Layout || !l->sig) return nullptr;
+    auto key = std::make_pair(static_cast<const void*>(l->sig), static_cast<const void*>(v->code));
     {
         std::shared_lock s(lock);
         auto it = cache.find(key);

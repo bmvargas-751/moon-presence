@@ -1296,3 +1296,20 @@ Con una sonda temporal en `Dev_CreateBuffer` (BB 1.09, `941f887a…5ae7`), el or
 
 `trip.sh --check --warp --no-draw` y `trip.sh`, `todo bien`. `newgame.sh --hitches`, `todo bien`: la introducción acaba a los `40,7` s, con un tramo por debajo de 29 fps, como antes, y las capturas son iguales.
 También `trip.sh --flip-mode 2` (`59,9` fps), `newgame.sh --hitches --flip-mode 2` y `SKIP=1 STOP=contract newgame.sh`, `todo bien`.
+
+### 2026-12-09 — Formatos de vértice que no se retiraban (#50)
+
+BB crea los formatos con `CGDevice::CreateInputLayout` (`0x802165650`, BB 1.09 `941f887a…5ae7`; en DS3 PC, `0x1419250a0`, `ef5e07c5…498c`). En cada carga crea unos `50` iguales a los anteriores y devuelve los viejos a su reserva. No tienen vtable: lo primero del objeto apunta a datos (`0x805699e68`), y al soltarlos cambia. Antes, de `1884` gemelos de formato, `413` ya no tenían su objeto en el juego.
+
+Cambios:
+- El formato de D3D11 se comparte por contenido (elementos y shader), no por gemelo. En 6 muertes no pasa de `150`.
+- Cada 300 fotogramas se retiran los gemelos de formato cuyo objeto ha cambiado.
+
+| `deaths.sh 6`, columna `layouts` | Muerte 1 | Muerte 6 |
+|---|---|---|
+| Antes | `1605` | `1884` |
+| Después | `1450` | `1450` |
+
+Sin su objeto al final: `5` formatos (antes `413`). `trip.sh --check --warp --no-draw` y `trip.sh`, `todo bien`. `newgame.sh --hitches`, `todo bien`: la introducción acaba a los `40,7` s, con un tramo por debajo de 29 fps, como antes.
+
+`host/test/live.sh zone`: arranca con una copia de una partida más avanzada del usuario (`~/bb-work/host/user-zone`, hecha con `cp`; el original no se toca).
