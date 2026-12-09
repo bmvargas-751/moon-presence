@@ -1,9 +1,10 @@
 #!/bin/bash
 # Abre una prueba en vivo y espera a estar dentro. Se maneja con step.sh y se cierra con close.sh.
-# Uso: host/test/live.sh dream|new|same SEGUNDOS [opciones de bbnative]
+# Uso: host/test/live.sh dream|zone|new|same SEGUNDOS [opciones de bbnative]
 # Freno: tras una caída de la gráfica solo abre con --warp, hasta que pase «trip.sh --check --warp --no-draw».
 # Con 3 caídas en un día, ni así: rodeo, anotarlo en el issue y seguir. BRAKE=off, solo si lo pide el usuario.
-#   dream: copia de la partida del Sueño; new: sin datos de guardado, parado en el arranque; same: la copia que haya
+#   dream: copia de la partida del Sueño; zone: copia de una partida del usuario más avanzada (user-zone, la hace él o
+#   el agente con cp); new: sin datos de guardado, parado en el arranque; same: la copia que haya
 # La ventana se abre en el segundo monitor, si lo hay (MONITOR=1, en el principal)
 . "$(dirname "$0")/env.sh"
 save=$1 secs=$2; shift 2 || exit 1
@@ -20,6 +21,7 @@ esac
 input=(--input "$keys") until=4
 case $save in
     dream) rm -rf "$BB_USER"; cp -r "$work/user-dream" "$BB_USER" ;;
+    zone) rm -rf "$BB_USER"; cp -r "$work/user-zone" "$BB_USER" ;;
     new) rm -rf "$BB_USER"; mkdir "$BB_USER"; input=() until=1 ;;
     same) ;;
     *) echo "partida desconocida: $save" >&2; exit 1 ;;

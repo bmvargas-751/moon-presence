@@ -21,6 +21,7 @@ struct Twin {
     const std::vector<u8>* code = nullptr;        // Shader: DXBC
     std::vector<D3D11_INPUT_ELEMENT_DESC> elems;  // Layout
     std::vector<std::string> names;
+    const std::string* sig = nullptr;  // Layout: sus elementos en bytes, uno por contenido; los iguales comparten formato de D3D11
     bool ring = false;              // Buffer: dinámico, repartido en trozos (h_ring)
     u64 guest = 0;
     u64 vtable = 0;                 // la del objeto del juego al crearlo; si cambia, el juego lo ha soltado sin pasar por la ranura 0

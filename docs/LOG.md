@@ -1296,3 +1296,37 @@ Con una sonda temporal en `Dev_CreateBuffer` (BB 1.09, `941f887a…5ae7`), el or
 
 `trip.sh --check --warp --no-draw` y `trip.sh`, `todo bien`. `newgame.sh --hitches`, `todo bien`: la introducción acaba a los `40,7` s, con un tramo por debajo de 29 fps, como antes, y las capturas son iguales.
 También `trip.sh --flip-mode 2` (`59,9` fps), `newgame.sh --hitches --flip-mode 2` y `SKIP=1 STOP=contract newgame.sh`, `todo bien`.
+
+### 2026-12-09 — Formatos de vértice que no se retiraban (#50)
+
+BB crea los formatos con `CGDevice::CreateInputLayout` (`0x802165650`, BB 1.09 `941f887a…5ae7`; en DS3 PC, `0x1419250a0`, `ef5e07c5…498c`). En cada carga crea unos `50` iguales a los anteriores y devuelve los viejos a su reserva. No tienen vtable: lo primero del objeto apunta a datos (`0x805699e68`), y al soltarlos cambia. Antes, de `1884` gemelos de formato, `413` ya no tenían su objeto en el juego.
+
+Cambios:
+- El formato de D3D11 se comparte por contenido (elementos y shader), no por gemelo. En 6 muertes no pasa de `150`.
+- Cada 300 fotogramas se retiran los gemelos de formato cuyo objeto ha cambiado.
+
+| `deaths.sh 6`, columna `layouts` | Muerte 1 | Muerte 6 |
+|---|---|---|
+| Antes | `1605` | `1884` |
+| Después | `1450` | `1450` |
+
+Sin su objeto al final: `5` formatos (antes `413`). `trip.sh --check --warp --no-draw` y `trip.sh`, `todo bien`. `newgame.sh --hitches`, `todo bien`: la introducción acaba a los `40,7` s, con un tramo por debajo de 29 fps, como antes.
+
+`host/test/live.sh zone`: arranca con una copia de una partida más avanzada del usuario (`~/bb-work/host/user-zone`, hecha con `cp`; el original no se toca).
+
+El primer repaso de los formatos, todos de golpe cada 300 fotogramas, daba un fotograma de `60` ms cada `10,000` s. Repasar 8 por fotograma con `VirtualQuery` bajaba el juego a `7,5` fps: en la memoria del juego, de varios GB, cada llamada tarda ms. Queda en 8 por fotograma leídos con `ReadProcessMemory`: `30,0` fps y sin ese tirón.
+
+### 2026-12-09 — 20 minutos en una partida más avanzada (#16, #24)
+
+`live.sh zone 1200 --hitches`, con la NVIDIA a 1080p: copia de la partida del usuario, mapas `m24_01_00_01` y `m27_00_00_01`, el personaje quieto.
+
+| Métrica de la puerta de la fase 7 | Resultado |
+|---|---|
+| Memoria privada, del segundo 300 al 1206 | `8474 → 8475 MB` (`+6 MB/h`); gráfica plana |
+| Shaders creados jugando | `0` (`15363` desde el segundo 60) |
+| Formatos | `1477` todo el rato |
+| Fotogramas | `30,0` por segundo; el 1 % peor, `47,1 ms` de media |
+
+Mallas con consulta (#24): `0` en modo 3 y `0` en modo 4 en las `120` líneas de `Gnm directo`.
+
+Tras el cambio de los formatos, 5 minutos (`live.sh zone 300`): `30,0` fps, y queda un fotograma de 40 a 60 ms cada 30 s (#53).
