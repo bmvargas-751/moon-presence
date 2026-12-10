@@ -1581,7 +1581,7 @@ Datos en `~/bb-work/compare/54-roll`.
 | Mismo modo (`1`–`1`, `1`–`1`, `2`–`2`) | `8,56`, `5,59`, `7,36` | `174.067`, `53.145`, `117.501` |
 | Modo distinto | `4,50` a `5,20` | `29.217` a `44.587` |
 
-El brillo medio sube con el tiempo (`72,0` → `75,2`), sin seguir al modo: es la niebla. En el Sueño, quitar todos los destinos sin salida no cambia nada medible. En `zone2`, igual: mismo modo, `2,70` a `4,23`; modo distinto, `1,99` a `3,01`. Falta la clínica y girando. Regresión con el cambio (por defecto, el mismo rodeo): `trip.sh` sin y con gráfica y `newgame.sh` (introducción en `40657` ms), `todo bien`. Instalado.
+El brillo medio sube con el tiempo (`72,0` → `75,2`), sin seguir al modo: es la niebla. En el Sueño, quitar todos los destinos sin salida no cambia nada medible. En `zone2`, igual: mismo modo, `2,70` a `4,23`; modo distinto, `1,99` a `3,01`. Girando en `zone2` (ráfagas de `3000` ms, una por modo): las dos, `88` fotogramas con brillos, `0` caídas y `0` sospechosos en `flicker.py`. Falta la clínica. Regresión con el cambio (por defecto, el mismo rodeo): `trip.sh` sin y con gráfica y `newgame.sh` (introducción en `40657` ms), `todo bien`. Instalado.
 
 ### 2026-12-10 — Pruebas de cierre de la noche
 
