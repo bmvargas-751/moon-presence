@@ -1451,4 +1451,6 @@ Queda la prueba jugando: el usuario marca un fallo y el agente lo ve con `watch.
 | `--reflect-sky` | `0,9` | `5,4` | — |
 | Ahora, con el rodeo | `1,0` | `5,8` | `6,0` |
 
-`trip.sh --check --warp --no-draw` y `trip.sh`: `todo bien`.
+`trip.sh --check --warp --no-draw` y `trip.sh`: `todo bien`. A 60 fps (`--flip-mode 2`), `zone2` va a `59,9`–`60,0`; el host, `0,9` ms de «main» y `5` de los demás, más la espera dentro del Present (`15` ms).
+
+Dónde actúa el rodeo, en el #59: `6,0` dibujos por fotograma en `user-zone2`, `4,7` en `user-zone` y `0` en `user-patio` y `user-zone-m24`.
