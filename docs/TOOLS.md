@@ -52,6 +52,7 @@ python3 -I tools/rosetta/gxmap.py --mode same --a ~/bb-work/ds3ps4/export --b ~/
 | `tools/inventory/ps4nid.py` | NID de PS4 a partir de un nombre (verificado con 4 NIDs conocidos) |
 | `tools/inventory/ps4elf.py` | SELF en claro → ELF en memoria; imports por biblioteca; `--scan`: SSE4a, TLS, syscall, rdtsc |
 | `tools/inventory/assets.py` | Tipos de archivo de `dvdroot_ps4` por cabecera; anota enlaces rotos |
+| `tools/flow/flow.py` | Flujo del juego (#70): `build` lee eventos, conversaciones, parámetros, mapas, textos y llamadas del código a `~/bb-work/flow`; `text`, `flag`, `entity`, `event`, `lot` y `talk` dicen qué dispara algo y de qué depende |
 | `tools/rosetta/texutil.py` | Empareja los 2.551 shaders de YEBIS de BB y DS3 PC, con controles barajados |
 | `tools/rosetta/anchors.py` | RTTI, cadenas, `.cpp` y binarios de shader compartidos entre los tres ejecutables |
 | `tools/ghidra/ps4flat.py` | ELF de PS4 → ELF corriente para Ghidra (`0x800000000` + vaddr): relocalizaciones aplicadas, imports con nombre, `.eh_frame` |
@@ -78,6 +79,7 @@ tools/shaders/ds3test.sh [filtro]       # examina el traductor: DS3 PS4 traducid
 tools/shaders/all.sh $BB/dvdroot_ps4   # todos los shaders, a los .pak de ~/bb-work/host/modules-test; se reanuda. A modules (con lo que se juega), a mano
 host/build.sh                       # bbnative.exe en ~/bb-work/host (llvm-mingw en ~/tools)
 ~/bb-work/host/bbnative.exe --help  # todas las opciones que acepta, de la tabla de host/src/main.cpp; las de abajo, con ejemplos
+host/run.sh --dlc CARPETA …        # los .pkg de los DLC (licencias de CUSA00900): el juego los ve instalados. run.sh la pone sola con ~/bb-work/bb-dlc; BB_DLC= vacío, sin DLC (#65)
 host/run.sh --seconds 12            # registro en ~/bb-work/host/out/run.log; a los 12 s, volcado de hilos
 host/gate3.sh 40                    # puerta de la fase 3
 host/gate4.sh 31                    # puerta de la fase 4 (continúa la partida de ~/bb-work/host/user)

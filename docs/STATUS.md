@@ -14,7 +14,7 @@ Actualizado: 2026-12-09. Se juega del título al Sueño del Cazador, también co
 | 7 — Resistencia | **En curso** |
 | 8 — Frecuencia de imagen | **En curso**: `60` fps con la misma velocidad de juego (#18) y la misma cámara (#46); falta jugarlo |
 | 9 — Reescritura | Sin empezar |
-| 10 — DLC y actualizaciones | Sin empezar (#65) |
+| 10 — DLC y actualizaciones | En marcha (#65): el juego ve los DLC y da el regalo de los mensajeros; falta jugar la zona de The Old Hunters |
 | 11 — Online | Sin empezar (#66); lo último |
 
 Lo pendiente está en los [issues](https://github.com/bmvargas-751/the-hunters-dream/issues), agrupado por fase en los [milestones](https://github.com/bmvargas-751/the-hunters-dream/milestones). Lo siguiente lleva la etiqueta `siguiente`. Aquí no se repite.

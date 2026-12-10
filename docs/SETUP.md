@@ -28,6 +28,7 @@ En Windows con WSL. Las rutas y las opciones de cada herramienta, en `docs/TOOLS
    ```
 
 7. **Candados de git:** `git config core.hooksPath tools/hooks`.
-8. **Compilar y jugar:** `host/build.sh` y `host/play.sh`. Mando de Xbox o compatible; Alt+F4 cierra. Si el volcado está en otra carpeta, `BB_GAME=/ruta host/play.sh`.
+8. **DLC, si los tienes:** los `.pkg` de The Old Hunters y de los sombreros de los mensajeros, en `~/bb-work/bb-dlc`, tal cual. Son licencias: el contenido ya viene en el volcado 1.09. El host lee su `param.sfo` y el juego los ve instalados. En otra carpeta, `BB_DLC=/ruta`; `BB_DLC=` vacío, sin DLC.
+9. **Compilar y jugar:** `host/build.sh` y `host/play.sh`. Mando de Xbox o compatible; Alt+F4 cierra. Si el volcado está en otra carpeta, `BB_GAME=/ruta host/play.sh`.
 
 Esta guía no se ha seguido todavía en un PC limpio.
