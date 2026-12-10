@@ -1525,6 +1525,7 @@ Siguiendo la tabla anterior, con variantes del agua cargadas con `--shader-pak`.
 - Rodeo: los dibujos con uno de los `40` PS de agua de los pases hacia delante y de G-buffer (`GXFlver_Water*`), con `LESS`/`LESS_EQUAL`, llevan `--water-bias` unidades de D3D11 hacia la cámara. Por defecto `2`; basta `1`. Con `0` se quita.
 - En el registro: «rodeo del agua pegada al suelo (#54): 40 shaders» y «agua adelantada 2 unidades».
 - A `60` fps, girando a `50`: `233` fotogramas con brillos y `0` caídas (antes, `176` y `19`).
+- En `user-zone` (patio de `m24_01`, de noche), la cámara quieta: sin el rodeo, el agua falla la prueba en casi todo el suelo y solo quedan restos punteados y a rayas. Con él se ven los reflejos de las ondas, con bordes rojos y cian de la aberración cromática hacia el borde de la pantalla. Diferencia media `3,3` de 255; `48.448` píxeles cambian más de `20`. La comparación del #59 en ese patio se hizo sin el rodeo.
 - Girando a `60`: `31` fotogramas con brillos y `1` caída sin el rodeo; `28` y `0` con él. Que a esa velocidad haya pocos destellos no es el *z-fighting*: en `4` s la cámara deja de mirar hacia el sol.
 - El volcado enseña el sesgo que pide el juego (`rs … bN,M,K`) y el rango de profundidad del viewport con todas sus cifras.
 
