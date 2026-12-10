@@ -135,6 +135,7 @@ static const Option kOptions[] = {
     {L"--game", Arg::Text, "CARPETA", "carpeta del juego (/app0), solo lectura; obligatoria", [](auto& v) { g_opt.game = v; }},
     {L"--modules", Arg::Text, "CARPETA", "carpeta de los .bbm y los shaders traducidos; obligatoria", [](auto& v) { g_opt.modules = v; }},
     {L"--out", Arg::Text, "CARPETA", "run.log, capturas y volcados; obligatoria", [](auto& v) { g_opt.out = v; }},
+    {L"--dlc", Arg::Text, "CARPETA", "los .pkg de los DLC (licencias de CUSA00900): el juego los ve instalados (#65)", [](auto& v) { g_opt.dlc = v; }},
     {L"--user", Arg::Text, "CARPETA", "donde el juego guarda la partida (por defecto, OUT\\user)", [](auto& v) { g_opt.user = v; }},
     {L"--play", Arg::Flag, nullptr, "para jugar: pantalla completa, sin capturas; los ajustes, en settings.ini junto al ejecutable", [](auto&) { g_opt.play = true; }, true},
     {L"--settings", Arg::Text, "RUTA", "los ajustes del menú del host (Back + Start o F1); manda sobre el de --play", [](auto& v) { g_opt.settings = v; }, true},

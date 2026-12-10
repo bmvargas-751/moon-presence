@@ -78,6 +78,7 @@ tools/shaders/ds3test.sh [filtro]       # examina el traductor: DS3 PS4 traducid
 tools/shaders/all.sh $BB/dvdroot_ps4   # todos los shaders, a los .pak de ~/bb-work/host/modules-test; se reanuda. A modules (con lo que se juega), a mano
 host/build.sh                       # bbnative.exe en ~/bb-work/host (llvm-mingw en ~/tools)
 ~/bb-work/host/bbnative.exe --help  # todas las opciones que acepta, de la tabla de host/src/main.cpp; las de abajo, con ejemplos
+host/run.sh --dlc CARPETA …        # los .pkg de los DLC (licencias de CUSA00900): el juego los ve instalados. run.sh la pone sola con ~/bb-work/bb-dlc; BB_DLC= vacío, sin DLC (#65)
 host/run.sh --seconds 12            # registro en ~/bb-work/host/out/run.log; a los 12 s, volcado de hilos
 host/gate3.sh 40                    # puerta de la fase 3
 host/gate4.sh 31                    # puerta de la fase 4 (continúa la partida de ~/bb-work/host/user)

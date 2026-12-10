@@ -57,6 +57,7 @@ struct Options {
     std::wstring modules;   // carpeta de los .bbm
     std::wstring user;      // carpeta donde el juego puede escribir
     std::wstring out;       // run.log y secuencias
+    std::wstring dlc;       // carpeta con los .pkg de los DLC (#65); vacía: sin DLC
     Trace trace = Trace::First;
     std::string stop_at;    // termina con código 0 al llamar a esta función
     std::wstring shader_pak;  // prueba: un .pak cuyos shaders sustituyen a los de los módulos
