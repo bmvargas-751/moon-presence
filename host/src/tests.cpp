@@ -190,7 +190,7 @@ static void pad() {
 static void icons() {
     D3D11_TEXTURE2D_DESC d{32, 32, 1, 1, DXGI_FORMAT_BC7_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
     u8 zero[1024]{};
-    check(icon_identify(d, 13, 1024, zero) == 0, "iconos: datos a cero no coinciden con ningún KG_*");
+    check(icon_identify(d, 13, 1024, zero, nullptr) == 0, "iconos: datos a cero no coinciden con ningún KG_*");
     int saved = g_opt.buttons;
     g_opt.buttons = 1;
     bool on = icons_use_xbox();

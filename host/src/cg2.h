@@ -72,7 +72,7 @@ bool scaleform_flush();
 void scaleform_frame();
 void scaleform_report(double frames);
 // Iconos de botones de Xbox (icons.cpp, #64).
-u8 icon_identify(const D3D11_TEXTURE2D_DESC& d, u32 mode, u32 total, const u8* src);
+u8 icon_identify(const D3D11_TEXTURE2D_DESC& d, u32 mode, u32 total, const u8* src, const D3D11_SUBRESOURCE_DATA* level0);
 bool icons_use_xbox();
 ID3D11ShaderResourceView* icon_xbox_srv(u8 id, bool srgb);
 // Telemetría (telemetry.cpp): lo que cuenta cg2 y el paso de cada fotograma.

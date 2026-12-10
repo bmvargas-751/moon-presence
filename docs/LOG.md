@@ -1661,3 +1661,18 @@ Prueba, la pregunta del #65: `flow.py text` con el texto de la opción del regal
 | Capturas en `--warp` (`Inventario`, `Sistema`, menú del host y cambio en vivo Xbox ↔ PS4) | `A: Aceptar`, `B: Volver`, `X: Mostrar`, `Y: Alternar estadíst.`, `❐: Controles`, y vuelta instantánea a iconos de PS4 al cambiar en el menú; `settings.ini` guarda `buttons = xbox` / `ps4` |
 
 Pendiente al quedar libre la gráfica: `trip.sh`, `newgame.sh`, `install.sh` y comprobar `buttons = auto` con el mando de Xbox real.
+
+### 2026-12-10 — Iconos de Xbox: el aviso de acción y el candado (#64, revisión del PR #72)
+
+- **Lo que faltaba:** en una marca del usuario, el aviso de acción «Ver notas» seguía con la cruz de PS4. Ese fotograma no usa ninguna textura de `32×32`, así que la cruz no sale de `KG_Cancel`, sino de un atlas. Dos atlas BC7 de `menu/common.tpf.dcx` traen botones dibujados: el de `1024×512` del HUD (círculo, cruz y `L3`) y uno de `1024×1024` (círculo, triángulo y cruz). Se volcaron las `1363` texturas BC7/BC1 de 256 o más que carga el viaje Sueño → clínica y se buscaron discos de 20 a 34 píxeles: no hay ningún otro botón.
+- **Arreglo:** `icons.cpp` reconoce los dos atlas por la huella FNV-1a de su nivel 0 destejido. La primera vez que hacen falta con iconos de Xbox, crea una copia con esos 6 recuadros recodificados en BC7 (modo 6), con el estilo de los originales: disco gris y letra en color, sin aro. Con aro, un bloque de modo 6 no da para tres colores. Medido con el decodificador de Pillow: sin aro, error medio de `0,13` a `0,53`; con aro, error máximo de `206` y manchas en el borde.
+- **Candado:** `build_all()` dibujaba con Direct2D sobre una superficie de `g_dev` fuera de `g_imm_lock`, desde el hilo del juego. Ahora dibuja en un dispositivo WARP propio, que no toca el contexto inmediato. Cada icono se genera cuando se pide, de uno en uno. El aviso «15 de 15» contaba las veces que se veía un icono; ahora cuenta iconos distintos.
+
+| Prueba | Resultado |
+|---|---|
+| `--selftest` | `35` comprobaciones, `0` mal |
+| `trip.sh --check --warp --no-draw` | todo bien: `0` caídas, `894` archivos de la clínica, `30,0` fps; se reconocen los `15` `KG_*` y los `2` atlas |
+| `trip.sh --buttons xbox` | todo bien: `0` caídas, `894` archivos, `29,9` fps, `0` tramos con dibujos saltados; WARP listo en `6` ms y los atlas en `16` y `5` ms; en la lápida, «A» en el aviso de acción |
+| `newgame.sh --buttons xbox` (compilación anterior al círculo del segundo atlas) | todo bien: `362` s, `1` tramo por debajo de 29 fps, `0` con dibujos saltados, ninguna captura negra; en el creador, «A: OK» y «B: Return» |
+
+Pendiente: `buttons = auto` con el mando real y los menús que el viaje no carga, como los `menu_knowledge_*`.
