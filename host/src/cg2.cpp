@@ -1013,6 +1013,7 @@ static bool begin(Ctx* c, bool compute) {  // ¿hay que ponerlo todo?
 // su malla de reflejo se acaba (alcantarillas de m24_01), asoma un cielo de atardecer que PS4 no enseña.
 // El pase del espejo es el que lleva plano de recorte: VC_ClipPlane, cb8[49] del VS (la vista principal, 0 0 0 0|1).
 // El cielo, GXFlver_Col_Fwd y GXFlver_Col_FwdSdw_[A] (BB 1.09, 941f887a…5ae7).
+static bool in_mirror(Ctx* c, const GuestState& w);
 static std::atomic<u32> g_sky_dropped;  // dibujos del cielo quitados del reflejo, desde el último informe
 // Sus códigos se buscan en los .pak una vez; en cada dibujo se compara solo el puntero. Sacar la clave en cada dibujo
 // recorría el .pak entero: unos 11 ms de host por fotograma (#61).
@@ -1026,7 +1027,9 @@ static bool sky_in_mirror(Ctx* c, const GuestState& w) {
         return v;
     }();
     const Twin* ps = w.ps.shader ? twin(w.ps.shader) : nullptr;
-    if (!ps || std::find(sky.begin(), sky.end(), ps->code) == sky.end()) return false;
+    return ps && std::find(sky.begin(), sky.end(), ps->code) != sky.end() && in_mirror(c, w);
+}
+static bool in_mirror(Ctx* c, const GuestState& w) {  // el dibujo va al reflejo plano
     const Twin* t = w.vs.cbs[8] ? twin(w.vs.cbs[8]) : nullptr;
     auto it = t ? c->planes.find(t) : c->planes.end();
     if (it == c->planes.end()) return false;
@@ -1095,6 +1098,8 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
             logf("volcado: aparece el PS %s", g_opt.dump_on.c_str()), g_live_dump = true;
         if (seen & 2) c->d3d == g_imm ? void(g_counted++) : void(c->counted++);
     }
+    static const bool mirror = g_opt.count_ps == "espejo";  // --count-ps espejo: los dibujos del reflejo plano, con cualquier PS
+    if (ok && mirror && in_mirror(c, w)) c->d3d == g_imm ? void(g_counted++) : void(c->counted++);
     return ok ? (c->draws++, c->sent++, true) : (c->skipped++, c->lost++, false);
 }
 template <class T> static T* view(u64 p) { return object<T>(p, Kind::View); }
@@ -2109,7 +2114,7 @@ HOOK(Swap_Present) {
         std::lock_guard lock(g_trace_lock);
         g_trace.clear();
     } else if (g_tracing) {
-        trace(0, "Present");
+        trace(0, "Present %u", g_presents.load() + 1);  // el número de la captura de ese fotograma (burst)
         if (++frames == 2) {
             g_tracing = false;
             dump_targets();
@@ -2149,13 +2154,18 @@ HOOK(Swap_Present) {
         if (scaled && swap) shot_later(swap, "live-out", false);  // la imagen escalada, tal cual sale (#44)
     }
     if (back && n % 300 == 0 && !g_opt.play) shot_later(back, "shot" + std::to_string(n / 300), false);
+    static bool bursting;
     if (back && g_live_burst) {  // pad.sh … burst: cada fotograma de la orden, numerado desde el arranque
-        static bool made = CreateDirectoryW(out_path("burst").c_str(), nullptr) || true;
-        (void)made;
+        if (!bursting) CreateDirectoryW(out_path("burst").c_str(), nullptr);  // en cada orden: la carpeta se puede borrar entre dos
         char b[32];
         snprintf(b, sizeof b, "burst\\%06u", n);
         shot_later(back, b, false);
+        static u64 last;  // lo que ha durado cada fotograma, de Present a Present: para cruzarlo con las capturas
+        u64 now = process_time_us();
+        if (bursting) logf("ráfaga %06u: %.1f ms", n, (now - last) / 1000.0);
+        last = now;
     }
+    bursting = back && g_live_burst;
     // #58: con --live, una miniatura por segundo, en memoria (las 10 últimas). Back + LB (mark_fault) las guarda en
     // out/marks/HHMMSS con la captura entera, la hora y la cámara (mark.txt), y el volcado de los dos fotogramas siguientes.
     static u64 g_next_recent;

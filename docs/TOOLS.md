@@ -92,6 +92,7 @@ host/run.sh --seconds 70 --dump-at 64 --input …  # lo que recibe D3D11 en 2 fo
 host/run.sh --seconds 600 --live --input …   # mando por órdenes: host/pad.sh [w|a|s|d|-] [botones|-] [ms] [giro x] [giro y]; deja out/live.bmp
 host/pad.sh - dump 1500             # con --live: vuelca el fotograma siguiente
 host/pad.sh - mid 400 127 0         # con --live: la captura a mitad de la orden, con el mando aún movido (el desenfoque al girar)
+host/pad.sh - dump,mid,burst 5000 50 0   # el volcado también a mitad de la orden: dos fotogramas girando; frame.txt marca «Present N», el número de su captura en out/burst
 host/run.sh --gpu-marks …           # si la GPU se cae, dice por qué dibujo iba; --debug-layer, la capa de D3D11
 host/run.sh --counts …              # valor de cada contador de partículas en cada paso, a out/counts.txt
 host/run.sh --all-visible …         # las consultas de visibilidad dicen siempre «visible» (prueba)
@@ -99,8 +100,9 @@ host/run.sh --snap-ps CLAVE …       # en el volcado, constantes del PS y del V
 host/run.sh --null-srv 30,31 …      # esas ranuras de textura, vacías en todas las etapas (prueba)
 host/run.sh --dump-on CLAVE …       # vuelca el primer fotograma en que se dibuja con ese PS, pasado el segundo 45. Con --snap-ps, además, los
                                     # vértices en la memoria del juego al dibujar y al cerrar la lista (líneas «JUEGO vb» de frame.txt)
-host/run.sh --count-ps CLAVE …      # cuántos dibujos con ese PS ejecuta cada fotograma; una línea «cuenta PS» en el registro cuando cambia
-host/pad.sh - burst 1500            # con --live: cada fotograma de la orden, a 480x270, en out/burst (se junta con host/test/sheet.py)
+host/run.sh --count-ps CLAVE …      # cuántos dibujos con ese PS ejecuta cada fotograma; una línea «cuenta PS» en el registro cuando cambia. «espejo»: los del reflejo plano, con cualquier PS
+host/pad.sh - burst 1500            # con --live: cada fotograma de la orden, a 480x270, en out/burst (se junta con host/test/sheet.py); en el registro, «ráfaga N: X ms», lo que duró cada uno
+python3 -I host/test/flicker.py out-test/burst   # fotogramas sueltos que no se parecen a sus vecinos (A B A), en la mitad de abajo
 host/run.sh --reflect-sky …         # el cielo vuelve al reflejo plano del agua; sin la opción no se dibuja (rodeo del #54)
 host/run.sh --check --warp --no-draw …   # valida cada dibujo como la capa de depuración, por software y a 30 fps. Con --live, «host/pad.sh - look 9000» dibuja solo para esa captura
 host/run.sh --keep-destroyed …      # no suelta lo que el juego destruye ni lo que suelta YEBIS (prueba)

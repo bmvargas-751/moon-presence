@@ -155,10 +155,10 @@ static DWORD WINAPI live_thread(void*) {
         g_live_burst = buttons >> 27 & 1;  // cada fotograma de la orden, reducido, a out/burst
         g_live_pad = u64(buttons & 0x07FFFFFF) << 32 | (s[0] & 255) | (s[1] & 255) << 8 | (s[2] & 255) << 16 | (s[3] & 255) << 24;
         ms = std::clamp(ms, 0, 20000);
-        if (mid) Sleep(ms / 2), g_live_shot = true, ms -= ms / 2;
+        if (mid) Sleep(ms / 2), g_live_shot = true, g_live_dump = buttons >> 31, ms -= ms / 2;  // con mid, también el volcado
         Sleep(ms);
         g_live_pad = 0x80808080, g_live_burst = false;
-        if (buttons >> 31) g_live_dump = true;  // volcar el siguiente fotograma
+        if (buttons >> 31 && !mid) g_live_dump = true;  // volcar el siguiente fotograma
         if (!mid) g_live_shot = true;
         while (look && g_live_shot) Sleep(5);
         if (look) g_opt.no_draw = true;

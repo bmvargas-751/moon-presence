@@ -1458,3 +1458,20 @@ Dónde actúa el rodeo, en el #59: `6,0` dibujos por fotograma en `user-zone2`, 
 ### 2026-12-10 — `flicker.py`, probado (#54)
 
 Miraba la mitad de arriba: las capturas del host van de arriba abajo (alto negativo en el BMP). Corregido. Con un parpadeo puesto a mano (el fotograma 6 de 12 cambiado por el 85 de la ráfaga) lo marca con `18,09`; el siguiente da `-1,01`. Una ráfaga de `90` fotogramas en `zone2`, el personaje quieto y con la gráfica: `0` sospechosos.
+
+### 2026-12-10 — Parpadeo del agua: reproducido girando la cámara (#54, sin causa)
+
+Los destellos dorados del suelo mojado de `zone2` desaparecen en fotogramas sueltos al girar la cámara. Medido con `pad.sh - burst 4000 GIRO 0`, NVIDIA, contando con `flicker.py` los píxeles casi blancos de la mitad de abajo. Caída suelta: menos de 1/2,5 de sus dos vecinos.
+
+| Giro (de `127`) | 30 fps: con brillos / caídas | 60 fps | 30 fps, sin desenfoque |
+|---|---|---|---|
+| `40` | `118` / `0` | `238` / `0` | `118` / `0` |
+| `45` | `118` / `0` | — | — |
+| `50` | `61`–`66` / `11`–`12` | `176` / `19` | `94` / `10` |
+| `55`–`60` | `11`–`16` / `1` (casi sin brillos) | `72` / `1` | `16` / `0` |
+
+- El corte va por velocidad de giro, no por fotograma: a 60 fps sale igual. Por debajo de `45` los brillos están siempre; desde `55` casi nunca; en `50` van y vienen.
+- No es el desenfoque de movimiento (ajuste a `0`), ni las consultas de visibilidad (`--all-visible`), ni el agua (`03090c00621002e3`, mismos dibujos en las caídas), ni el reflejo plano (`--count-ps espejo`: `18` dibujos en todos los fotogramas). Tampoco el ritmo del host: los fotogramas de las caídas duran lo mismo que los demás (`32`–`35` ms).
+- Por ver: si en PS4 pasa igual al girar a media velocidad. Si es cosa del juego (un efecto que se apaga con la cámara rápida), saldría también allí.
+
+Herramientas: `pad.sh - dump,mid,burst` vuelca a mitad del giro y `frame.txt` lleva el número de cada Present. En el registro, «ráfaga N: X ms». `--count-ps espejo`. La carpeta `burst` se crea en cada orden. `flicker.py` cuenta las caídas de brillo. Los dos fotogramas de un volcado no se separan limpios en `frame.txt`: las listas del siguiente se graban antes del Present. `trip.sh --check --warp --no-draw`: `todo bien`.
