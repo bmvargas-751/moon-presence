@@ -698,6 +698,31 @@ static ID3D11SamplerState* engine_sampler(u16 at) {
     u64 g = *PTR(u64, 0x8055406C8), table = g ? *PTR(u64, g + 0x250) : 0;
     return table ? sampler_state(*PTR(u64, table + at)) : nullptr;
 }
+// Destinos a los que escribe un PS: los SV_TargetN de su firma de salida (OSGN). GCN no toca un destino al que el shader
+// no exporta; D3D11 lo deja sin definir y NVIDIA escribe en él (#54). Sin firma legible, todos.
+static u8 written_targets(const std::vector<u8>* code) {
+    if (!code || code->size() < 32 || memcmp(code->data(), "DXBC", 4)) return 0xFF;
+    const u8* d = code->data();
+    const size_t size = code->size();
+    u32 chunks;
+    memcpy(&chunks, d + 28, 4);
+    for (u32 i = 0; i < chunks && 32 + 4 * (i + 1) <= size; i++) {
+        u32 at, len, count;
+        memcpy(&at, d + 32 + 4 * i, 4);
+        if (size_t(at) + 16 > size || memcmp(d + at, "OSGN", 4)) continue;
+        memcpy(&len, d + at + 4, 4), memcpy(&count, d + at + 8, 4);
+        const u8* c = d + at + 8;
+        u8 m = 0;
+        const size_t end = std::min(size, size_t(at) + 8 + len);
+        for (u32 k = 0; k < count && size_t(at) + 8 + 8 + 24 * (k + 1) <= end; k++) {
+            u32 name, reg;  // en el binario, SV_Target no lleva valor de sistema: se reconoce por el nombre
+            memcpy(&name, c + 8 + 24 * k, 4), memcpy(&reg, c + 8 + 24 * k + 16, 4);
+            if (size_t(at) + 8 + name + 10 <= end && !_strnicmp(reinterpret_cast<const char*>(c + name), "SV_Target", 10) && reg < 8) m |= u8(1u << reg);
+        }
+        return m;
+    }
+    return 0xFF;
+}
 #define SHADER(name, Iface)                                                                            \
     HOOK(Dev_Create##name) {                                                                           \
         u64 r = o_Dev_Create##name(PASS);                                                              \
@@ -709,6 +734,7 @@ static ID3D11SamplerState* engine_sampler(u16 at) {
         Twin* t = put(*PTR(u64, a1), Kind::Shader, s);                                                 \
         t->code = code, check_shader(s, code), named_samplers(t, a2, a3);                              \
         t->watched = !strcmp(#name, "PixelShader") ? watched_code(code) : 0;                          \
+        if (!strcmp(#name, "PixelShader")) t->targets = written_targets(code);                         \
         if (!strcmp(#name, "HullShader")) t->patch = std::clamp(*PTR(const u32, a2 + 0x58), 1u, 32u);  \
         return 0;                                                                                      \
     }
@@ -829,6 +855,9 @@ struct Ctx {
     std::vector<Piece> written; // por el juego, desde el último dibujo
     std::unordered_map<const Twin*, std::array<float, 3>> planes;  // --no-reflect-sky: el plano de recorte de cada cbSceneParam
     std::unordered_map<const Twin*, const u8*> ring_base;  // --snap-ps: dónde escribe el juego cada anillo en este contexto
+    std::unordered_set<const Twin*> ring_open;  // anillos ya escritos en la lista que se graba (#54)
+    u8 kept = 0xFF;            // destinos que dejó puestos el último dibujo (written_targets)
+    bool dropped = false;      // y si quitó alguno del juego
     u32 draws = 0, skipped = 0;
     u32 counted = 0;           // --count-ps: dibujos con ese PS en la lista que se está grabando
     u64 sent = 0, lost = 0;    // lo mismo, sin volver a 0: lo miran las consultas de visibilidad
@@ -938,6 +967,8 @@ static void update(Ctx* c, Twin* t, u32 sub, const D3D11_BOX* box, const void* s
     c->d3d->UpdateSubresource(res, sub, t->kind == Kind::Buffer && t->buf.BindFlags & 4 ? nullptr : box, src, row, slice);
     if (g_opt.live && t->kind == Kind::Buffer && t->buf.BindFlags & 4 && t->buf.ByteWidth == 864) read_camera(static_cast<const float*>(src));
 }
+static std::atomic<u32> g_targets_dropped;  // #54: dibujos con algún destino del juego quitado (el PS no escribe en él)
+static std::atomic<u32> g_ring_lists, g_ring_cold;  // #54: listas que escriben en un anillo, y las que empiezan sin descartar
 static void flush_maps(Ctx* c) {
     for (const Piece& p : c->written) {
         if (!p.t->ring) {
@@ -946,9 +977,13 @@ static void flush_maps(Ctx* c) {
         }
         // Como DS3 en PC: descartar al empezar cada vuelta o lista, y añadir sin pisar.
         if (!g_opt.snap_ps.empty()) c->ring_base[p.t] = p.data;
+        // En un contexto diferido, D3D11 pide descartar antes de añadir sin pisar; si no, la memoria que toca no está definida.
+        const bool first = c->d3d != g_imm && c->ring_open.insert(p.t).second;
+        if (first) g_ring_lists++, g_ring_cold += !p.discard;
+        const bool discard = p.discard || (first && g_opt.ring_discard);
         ID3D11Buffer* b = buffer(p.t);
         D3D11_MAPPED_SUBRESOURCE m;
-        HRESULT hr = b ? c->d3d->Map(b, 0, p.discard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m) : E_FAIL;
+        HRESULT hr = b ? c->d3d->Map(b, 0, discard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m) : E_FAIL;
         if (FAILED(hr)) complain("anillo de %u bytes, bind %x, descarte %d: %08lx", p.t->buf.ByteWidth, p.t->buf.BindFlags, p.discard, hr);
         else memcpy(static_cast<u8*>(m.pData) + p.from, p.data + p.from, p.to - p.from), c->d3d->Unmap(b, 0);
     }
@@ -1076,13 +1111,37 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
     SECTION(time, "·preparar el dibujo");
     const GuestState& w = *PTR(const GuestState, st);
     GuestState& n = c->now;
-    bool all = begin(c, false), targets = all || memcmp(n.rtvs, w.rtvs, sizeof n.rtvs + 8);
+    // Rodeo del #54: sin poner un destino al que el PS no escribe y que no mide lo mismo que los que escribe (--all-targets
+    // lo deja). Las partículas de agua dibujan a 960x540 con un segundo destino de 1920x1080 puesto: NVIDIA escribe en él
+    // y el anillo sale en la cuarta parte de arriba a la izquierda. Quitar todos los destinos sin salida (unos 400 dibujos
+    // por fotograma) no está comprobado: el Sueño cambia tanto entre arranques que no se ve si lo estropea.
+    u8 keep = 0xFF;
+    if (const Twin* pt = !g_opt.all_targets && w.ps.shader ? twin(w.ps.shader) : nullptr; pt && pt->targets) {
+        u8 bound = 0;
+        for (u32 i = 0; i < 8; i++) bound |= u8(w.rtvs[i] + 1 > 1) << i;
+        if (u8 idle = bound & ~pt->targets; idle && bound & pt->targets) {
+            auto size = [](u64 v) {
+                const Twin* t = twin(v);
+                const Twin* r = t && t->kind == Kind::View ? twin(t->of) : nullptr;
+                return r && r->kind == Kind::Texture ? u64(r->tex.Width) << 32 | r->tex.Height : 0;
+            };
+            const u64 want = size(w.rtvs[std::countr_zero(u32(bound & pt->targets))]);
+            for (u32 i = 0; i < 8; i++) if (idle >> i & 1 && want && size(w.rtvs[i]) != want) keep &= u8(~(1u << i));
+        }
+    }
+    bool all = begin(c, false), targets = all || memcmp(n.rtvs, w.rtvs, sizeof n.rtvs + 8) || c->kept != keep;
     if (targets) {
         ID3D11RenderTargetView* v[8];
-        for (u32 i = 0; i < 8; i++) v[i] = object<ID3D11RenderTargetView>(w.rtvs[i], Kind::View);
+        u32 dropped = 0;
+        for (u32 i = 0; i < 8; i++) {
+            v[i] = keep >> i & 1 ? object<ID3D11RenderTargetView>(w.rtvs[i], Kind::View) : nullptr;
+            dropped += w.rtvs[i] && !(keep >> i & 1);
+        }
         c->d3d->OMSetRenderTargets(8, v, object<ID3D11DepthStencilView>(w.dsv, Kind::View));
         memcpy(n.rtvs, w.rtvs, sizeof n.rtvs + 8);
+        c->kept = keep, c->dropped = dropped != 0;
     }
+    if (c->dropped) g_targets_dropped++;
     u64 old_vs = n.vs.shader;
     // Al cambiar de destinos D3D11 suelta las texturas que pasan a ser destino: se vuelven a poner todas.
     if (all || targets || memcmp(&n.vs, &w.vs, sizeof(Stage))) bind_VS(c, w.vs, all, targets);
@@ -1227,11 +1286,11 @@ static void trace_draw(u64 a0, u64 st, const char* what, u64 a, u64 b, u64 c) {
     float bias[3] = {};  // el desplazamiento de profundidad tal como lo pide el juego
     if (w.raster + 1 > 1) memcpy(bias, PTR(const u8, w.raster) + 8, sizeof bias);
     Twin* l = w.layout ? twin(w.layout) : nullptr;
-    trace(a0, "%s %llu %llu %llu | rt %s| ds %s z%d%d f%d s%d | vs %s ps %s hs %s gs %s | top %u lay %s%zu vb %s/%u+%u ib %s f%u+%u | vp %.0f,%.0f %.0fx%.0f %.9g-%.9g sc%d %ld,%ld-%ld,%ld | rs f%d c%d ccw%d clip%d b%g,%g,%g | bl %d m%x | vscb %s| pssr %s",
+    trace(a0, "%s %llu %llu %llu | rt %s| ds %s z%d%d f%d s%d | vs %s ps %s hs %s gs %s | top %u lay %s%zu vb %s/%u+%u ib %s f%u+%u | vp %.0f,%.0f %.0fx%.0f %.9g-%.9g sc%d %ld,%ld-%ld,%ld | rs f%d c%d ccw%d clip%d b%g,%g,%g | bl %d m%x ind%d m1%x | vscb %s| pssr %s",
           what, a, b, c, rt.c_str(), shown(w.dsv).c_str(), dd.DepthEnable, dd.DepthWriteMask, dd.DepthFunc, dd.StencilEnable, shader_key(w.vs.shader).c_str(), shader_key(w.ps.shader).c_str(), shader_key(w.hs.shader).c_str(), shader_key(w.gs.shader).c_str(),
           w.topology, l && layout_for(l, twin(w.vs.shader)) ? "" : "NO", l ? l->elems.size() : 0, shown(w.vbs[0]).c_str(), w.strides[0], w.offsets[0], shown(w.ib).c_str(), w.ib_format, w.ib_offset,
           w.viewports[0].TopLeftX, w.viewports[0].TopLeftY, w.viewports[0].Width, w.viewports[0].Height, w.viewports[0].MinDepth, w.viewports[0].MaxDepth, rd.ScissorEnable, w.scissors[0].left, w.scissors[0].top, w.scissors[0].right, w.scissors[0].bottom,
-          rd.FillMode, rd.CullMode, rd.FrontCounterClockwise, rd.DepthClipEnable, bias[0], bias[1], bias[2], bd.RenderTarget[0].BlendEnable, bd.RenderTarget[0].RenderTargetWriteMask, cb.c_str(), sr.c_str());
+          rd.FillMode, rd.CullMode, rd.FrontCounterClockwise, rd.DepthClipEnable, bias[0], bias[1], bias[2], bd.RenderTarget[0].BlendEnable, bd.RenderTarget[0].RenderTargetWriteMask, bd.IndependentBlendEnable, bd.RenderTarget[1].RenderTargetWriteMask, cb.c_str(), sr.c_str());
 }
 static void mark(Ctx* c, const char* name, const GuestState& w, u32 n, u32 m) {
     if (!g_opt.gpu_marks) return;
@@ -1596,6 +1655,7 @@ HOOK(Ctx_FinishCommandList) {
     if (FAILED(hr)) complain("FinishCommandList: %08lx", hr);
     c->valid[0] = c->valid[1] = false;
     c->planes.clear();  // cada lista vuelve a escribir sus constantes; así no queda ningún gemelo ya suelto
+    c->ring_open.clear();
     if (!c->marks.empty()) {
         std::lock_guard lock(g_mark_lock);
         g_list_marks[l] = std::move(c->marks), c->marks.clear();
@@ -2557,6 +2617,9 @@ void cg2_report(double frames) {
     logf("D3D: visibilidad: %.1f respuestas por fotograma, %.1f tapadas, %u tardías", g_answered.exchange(0) / std::max(frames, 1.0),
          g_hidden.exchange(0) / std::max(frames, 1.0), g_late.exchange(0));
     if (u32 sky = g_sky_dropped.exchange(0)) logf("D3D: cielo quitado del reflejo plano (#54): %.1f dibujos por fotograma", sky / std::max(frames, 1.0));
+    if (u32 lists = g_ring_lists.exchange(0)) logf("D3D: anillos en listas diferidas (#54): %.1f por fotograma, %.1f sin descartar al empezar%s", lists / std::max(frames, 1.0),
+                                                  g_ring_cold.exchange(0) / std::max(frames, 1.0), g_opt.ring_discard ? " (--ring-discard: descartados)" : "");
+    if (u32 drop = g_targets_dropped.exchange(0)) logf("D3D: destinos sin escribir quitados (#54): %.1f dibujos por fotograma", drop / std::max(frames, 1.0));
     if (u32 water = g_water_nudged.exchange(0)) logf("D3D: agua adelantada %d unidades (#54): %.1f dibujos por fotograma", g_opt.water_bias, water / std::max(frames, 1.0));
     u64 t5 = process_time_us();
     logf("D3D: informe en %.1f ms: lecturas de la GPU %.1f, cuentas %.1f, gemelos %.1f (%zu entradas; candado %.2f seguido como mucho%s), repaso %.1f, resto %.1f",

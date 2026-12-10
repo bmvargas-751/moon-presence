@@ -1544,7 +1544,31 @@ En `live.sh zone2`: `s circle,tap 1500`, `a circle,tap 1500` y `d circle,tap,mid
 | Que los vértices del juego pongan el anillo en el aire | Proyectados con la ViewProj de su `vsb0` (`GXFfxtessellateSoftTexture`, `GXFfxtessellateTexture`, `GXFfxsoftTexture`, `GXFfxtexture`, `GXFfxsoftTextureGlowD`): ninguno cae sobre el anillo |
 | `GXFlver_Col_Fwd_[A]` y `GXFlver_Col_FwdSSdw` | Teñidos con `--shader-pak`: el anillo sigue blanco |
 
-Lo pinta `GXFfxtexture` (PS `00050c008ddf2c83`, VS `02030c001134804d`): teñido de cian solo ese PS, el anillo sale como un disco plano de ocho lados, a media altura delante de la pared. En el volcado, los vértices copiados de sus `12` dibujos (tiras de `4` u `8`, de `56` bytes) proyectan junto a los pies, sobre el agua, donde debería estar. Sin medir: por qué la GPU lo dibuja en otro sitio (qué vértices lee el VS, o qué más suma a la posición).
+Lo pinta `GXFfxtexture` (PS `00050c008ddf2c83`, VS `02030c001134804d`): teñido de cian solo ese PS, el anillo sale como un disco plano de ocho lados, a media altura delante de la pared. En el volcado, los vértices copiados de sus `12` dibujos (tiras de `4` u `8`, de `56` bytes) proyectan junto a los pies, sobre el agua, donde debería estar. Por qué sale en otro sitio, medido:
+
+| Medido | Resultado |
+|---|---|
+| Anillos de vértices en listas diferidas | Todas las listas empiezan descartando: `0,0` sin descarte por fotograma (`8,3` listas). No es eso |
+| Vértices que lee la GPU (copia en la propia lista al dibujar) | Los mismos que proyectan en los pies. El VS solo multiplica por las filas `0`–`3` de `cb0` |
+| Destinos de esos dibujos | `13` de `18`: el `R16G16` de `960x540` (las ondas) y, en la ranura `1`, el RGBA de `1920x1080` del pase hacia delante. Viewport `960x540` |
+| PS y mezcla | El PS solo escribe `SV_Target0`. Mezcla sin independencia (`ind0`) y máscara completa |
+| Color del anillo con el PS teñido de cian | `(75, 249, 241)`: lleva azul, así que no viene del `R16G16` |
+| Posición | La mitad exacta de la de sus vértices: pies hacia `(1000, 950)`, anillo hacia `(500, 475)` |
+
+GCN no toca un destino al que el shader no exporta. En D3D11 queda sin definir, y la NVIDIA escribe en él. Con el viewport de `960x540`, lo escrito en el destino de `1920x1080` cae en la cuarta parte de arriba a la izquierda: el anillo en el aire.
+
+Rodeo (por defecto; `--all-targets` lo quita): no se pone un destino al que el PS no escribe y que no mide lo mismo que el primero en que escribe. Las salidas de cada PS se leen de su firma (`OSGN`, por el nombre `SV_Target`: en el binario no lleva valor de sistema). Actúa en `0,2` dibujos por fotograma en `zone2`.
+
+| Receta del anillo, mismo ejecutable | Fotogramas con píxeles blancos en la mitad de arriba |
+|---|---|
+| `--all-targets` | `8` de `45` |
+| Con el rodeo | `0` de `45` |
+
+Probado y descartado: quitar todos los destinos sin salida. Actuaba en unos `400` dibujos por fotograma y no está comprobado que no estropee nada: el Sueño cambia tanto entre arranques (`11,6` de media entre dos arranques iguales) que la comparación no sirve.
+
+Regresión con el rodeo: `trip.sh --check --warp --no-draw`, `trip.sh` y `newgame.sh` (introducción en `40684` ms), `todo bien`. Instalado (respaldo `install-20261210-082448`).
+
+Herramientas: `pad.sh … tap`; `--ring-discard` (prueba: descartar el anillo al empezar cada lista); la traza del dibujo lleva `ind` y `m1` (mezcla independiente y máscara del destino `1`); el informe, «anillos en listas diferidas» y «destinos sin escribir quitados».
 
 Datos en `~/bb-work/compare/54-roll`.
 

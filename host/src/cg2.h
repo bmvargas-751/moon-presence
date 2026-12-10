@@ -30,6 +30,7 @@ struct Twin {
     u64 of = 0;                     // View: recurso del juego. En YEBIS, textura del motor envuelta
     u32 wanted = 0;                 // YEBIS: formato con que la envuelve
     u32 patch = 1;                  // Shader: puntos de entrada, si es un HS
+    u8 targets = 0xFF;              // PixelShader: destinos a los que escribe (SV_TargetN de su firma de salida)
     u8 watched = 0;                 // Shader: su clave empieza por la de --dump-on (1) o la de --count-ps (2)
     u32 counted = 0;                // List: dibujos con el PS de --count-ps
     u16 named[16]{};                // Shader: muestreador del motor que declara From en cada ranura (named_samplers)
