@@ -1454,3 +1454,7 @@ Queda la prueba jugando: el usuario marca un fallo y el agente lo ve con `watch.
 `trip.sh --check --warp --no-draw` y `trip.sh`: `todo bien`. A 60 fps (`--flip-mode 2`), `zone2` va a `59,9`–`60,0`; el host, `0,9` ms de «main» y `5` de los demás, más la espera dentro del Present (`15` ms).
 
 Dónde actúa el rodeo, en el #59: `6,0` dibujos por fotograma en `user-zone2`, `4,7` en `user-zone` y `0` en `user-patio` y `user-zone-m24`.
+
+### 2026-12-10 — `flicker.py`, probado (#54)
+
+Miraba la mitad de arriba: las capturas del host van de arriba abajo (alto negativo en el BMP). Corregido. Con un parpadeo puesto a mano (el fotograma 6 de 12 cambiado por el 85 de la ráfaga) lo marca con `18,09`; el siguiente da `-1,01`. Una ráfaga de `90` fotogramas en `zone2`, el personaje quieto y con la gráfica: `0` sospechosos.

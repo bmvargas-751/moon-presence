@@ -3,8 +3,9 @@ Uso: flicker.py carpeta [cuántos]     (carpeta: out-test/burst, de «pad.sh …
 Puntuación: lo que se aleja el fotograma de sus dos vecinos menos lo que se alejan ellos entre sí. Por encima de 0, sospechoso."""
 import os, struct, sys
 def gray(p):
-    d = open(p, 'rb').read(); w, h = struct.unpack_from('<ii', d, 18); h = abs(h); px = d[54:]
-    return [sum(px[(y * w + x) * 4:(y * w + x) * 4 + 3]) for y in range(0, h // 2, 4) for x in range(0, w, 4)]
+    d = open(p, 'rb').read(); w, h = struct.unpack_from('<ii', d, 18); px = d[54:]
+    rows = range(-h // 2, -h, 4) if h < 0 else range(0, h // 2, 4)  # las del host van de arriba abajo (alto negativo)
+    return [sum(px[(y * w + x) * 4:(y * w + x) * 4 + 3]) for y in rows for x in range(0, w, 4)]
 def dist(a, b): return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
 folder = sys.argv[1]
 names = sorted(f for f in os.listdir(folder) if f.endswith('.bmp'))
