@@ -1533,6 +1533,19 @@ Siguiendo la tabla anterior, con variantes del agua cargadas con `--shader-pak`.
 
 `live.sh dream`: `720` fotogramas en seis ráfagas, girando, andando y quieto, junto a velas, flores y el farol. `flicker.py` no marca ninguno suelto. Píxeles que se encienden un solo fotograma (más de `120` niveles sobre los dos vecinos): `0` con la cámara quieta; girando, cielo entre ramas y flores, y el halo del farol al desplazarse. Ningún destello rojo ni amarillo. Falta la media hora jugando.
 
+### 2026-12-10 — Anillos del agua: se reproducen rodando (#54)
+
+Pista del usuario: rodando por el agua también salen gotas donde no deben. `pad.sh` no hacía rodar: el juego rueda al soltar el círculo con la palanca aún empujada, y `pad.sh` soltaba los dos a la vez. Nuevo botón falso `tap`: los botones solo los primeros `150` ms y la palanca toda la orden.
+
+En `live.sh zone2`: `s circle,tap 1500`, `a circle,tap 1500` y `d circle,tap,mid 1100`. En la tercera voltereta sale, en `3` de `3` arranques, un anillo blanco tumbado a media altura delante de la pared, lejos del personaje (fotogramas `1418`–`1424`). Es el de `1.png`. Las salpicaduras de los pies salen donde tocan.
+
+| Descartado | Cómo |
+|---|---|
+| Partículas con vértices copiados (`GXFfxtessellateSoftTexture`, `GXFfxtessellateTexture`, `GXFfxsoftTexture`, `GXFfxtexture`, `GXFfxsoftTextureGlowD`) | Proyectadas con la ViewProj de su `vsb0`: ninguna cae sobre el anillo. Las salpicaduras sí caen en los pies |
+| `GXFlver_Col_Fwd_[A]` y `GXFlver_Col_FwdSSdw` | Teñidos con `--shader-pak`: el anillo sigue blanco |
+
+Datos en `~/bb-work/compare/54-roll`.
+
 ### 2026-12-10 — Pruebas de cierre de la noche
 
 Con todo lo de la rama: `trip.sh --check --warp --no-draw`, `trip.sh` y `newgame.sh` (introducción a `40,6` s, un tramo por debajo de 29 fps, sin capturas negras), `todo bien`. Instalado para jugar con `install.sh`. Repetidas con el rodeo del agua: las mismas cifras, `todo bien`; instalado otra vez.

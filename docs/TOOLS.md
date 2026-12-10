@@ -103,6 +103,7 @@ host/run.sh --dump-on CLAVE …       # vuelca el primer fotograma en que se dib
                                     # vértices en la memoria del juego al dibujar y al cerrar la lista (líneas «JUEGO vb» de frame.txt)
 host/run.sh --count-ps CLAVE …      # cuántos dibujos con ese PS ejecuta cada fotograma; una línea «cuenta PS» en el registro cuando cambia. «espejo»: los del reflejo plano, con cualquier PS
 host/pad.sh - burst 1500            # con --live: cada fotograma de la orden, a 480x270, en out/burst (se junta con host/test/sheet.py); en el registro, «ráfaga N: X ms», lo que duró cada uno
+host/pad.sh w circle,tap,burst 1500 # tap: los botones, solo los primeros 150 ms, y la palanca toda la orden. Así rueda: el juego pide soltar el círculo con la palanca empujada
 python3 -I host/test/flicker.py out-test/burst   # fotogramas sueltos que no se parecen a sus vecinos (A B A), en la mitad de abajo
 host/run.sh --water-bias N …      # unidades de profundidad que se adelanta el agua pegada al suelo (rodeo del #54; por defecto 2, 0 lo quita)
 host/run.sh --reflect-sky …         # el cielo vuelve al reflejo plano del agua; sin la opción no se dibuja (rodeo del #54)
