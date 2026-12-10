@@ -175,9 +175,9 @@ DWORD WINAPI telemetry_thread(void*) {
         double t = double(process_time_us()) / 1e6, ws = double(m.WorkingSetSize) / 1048576, priv = double(m.PrivateUsage) / 1048576, gpu = double(c.gpu) / 1048576;
         g_samples.push_back({t, ws, priv, gpu});
         g_last = c;
-        fprintf(g_csv, "%llu,%llu,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%llu,%.0f,%s\n", second, count, count ? sum / 1000.0 / double(count) : 0.0,
+        fprintf(g_csv, "%llu,%llu,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%llu,%.0f,%s,%llu\n", second, count, count ? sum / 1000.0 / double(count) : 0.0,
                 max / 1000.0, ws, priv, gpu, double(c.gpu_shared) / 1048576, c.kinds[1], c.kinds[2], c.kinds[3], c.kinds[4], c.kinds[5], c.kinds[6],
-                c.kinds[7], c.kinds[8], c.made[5], handles, late, guest, heaps.c_str());
+                c.kinds[7], c.kinds[8], c.made[5], handles, late, guest, heaps.c_str(), c.entries);
         fflush(g_csv);
         if (second % 10 == 0) write_summary(nullptr);
         if (g_opt.census && second % 60 == 0) write_census(second);
@@ -197,13 +197,13 @@ DWORD WINAPI telemetry_thread(void*) {
     }
 }
 // --hitches: mientras un fotograma va tarde (más de 40 ms desde el último Present), dónde está el hilo que presenta,
-// cada 4 ms. Si el fotograma pasa de 60 ms, una línea con los tres sitios más vistos.
+// cada 4 ms. Si el fotograma pasa de 60 ms, una línea con los tres sitios más vistos; de 40 a 60 ms, una corta.
 // También los demás hilos del juego: los que en el tirón no están esperando, y «main» siempre, con su sitio más visto.
 DWORD WINAPI hitch_thread(void*) {
     std::vector<std::pair<u64, std::string>> samples;  // cuándo y dónde
     struct Busy { u64 t; std::string thread, place; };
     std::vector<Busy> busy;                            // los demás hilos, cuando no esperan
-    u32 told = 0;
+    u32 told = 0, told_short = 0;
     for (;;) {
         Sleep(4);
         u64 end = g_end;
@@ -238,7 +238,9 @@ DWORD WINAPI hitch_thread(void*) {
                 for (auto& [m, k] : modules) by += (by.empty() ? "" : ", ") + m + " " + std::to_string(k);
                 if (total >= 3) rest += " | «" + thread + "» " + std::to_string(total) + "× (" + by + "), " + std::to_string(most->second) + "× " + most->first;
             }
-            if (told++ < 400)
+            if (s.end - s.from <= 60000) {  // de 40 a 60 ms: solo cuándo y dónde estaba el que presenta (#53)
+                if (told_short++ < 400) logf("tirón corto: %.1f ms al %.1f s; %u muestras%s", double(s.end - s.from) / 1000, double(s.end) / 1e6, n, line.c_str());
+            } else if (told++ < 400)
                 logf("tirón: %.1f ms al %.1f s, %.1f dentro del Present, %llu dibujos; en el host, %.1f ms de «main» y %.1f de los demás (ms de main/demás:%s); %u muestras%s; ocupados:%s",
                      double(s.end - s.from) / 1000, double(s.end) / 1e6, double(s.end - s.begin) / 1000, s.draws, double(s.host_main) / g_ticks_per_us / 1000,
                      double(s.host_other) / g_ticks_per_us / 1000, s.hooks.c_str(), n, line.c_str(), rest.empty() ? " ninguno" : rest.c_str());
@@ -324,7 +326,7 @@ void telemetry_frame() {  // en cada Present, siempre desde el mismo hilo
         g_hist[std::min<u64>(us / 100, kBuckets - 1)]++;
         g_second_us += us, g_second_n++, g_second_max = std::max(g_second_max, us), g_second_late += us > 40000, g_worst = std::max(g_worst, us);
         if (g_opt.profile && us > 60000) profile_slow(last, now);
-        if (g_opt.hitches && us > 60000) g_slow.push_back({last, g_begin, now, draws - last_draws, host[0] - last_host[0], host[1] - last_host[1], hooks_of_frame()});
+        if (g_opt.hitches && us > 40000) g_slow.push_back({last, g_begin, now, draws - last_draws, host[0] - last_host[0], host[1] - last_host[1], hooks_of_frame()});
     }
     last_draws = draws, last_host[0] = host[0], last_host[1] = host[1];
     if (g_opt.hitches) hooks_of_frame();  // el punto de partida del siguiente
@@ -343,7 +345,7 @@ void telemetry_start() {
     g_csv = _wfopen((g_opt.out + L"\\telemetry.csv").c_str(), L"wb");
     if (!g_csv) return logf("telemetría: no se puede escribir telemetry.csv");
     fputs("t_s,frames,frame_ms_avg,frame_ms_max,ws_mb,private_mb,gpu_mb,gpu_shared_mb,buffers,textures,views,states,shaders,layouts,lists,queries,"
-          "shaders_created,handles,frames_over_40ms,guest_mb,heaps_mb\n", g_csv);
+          "shaders_created,handles,frames_over_40ms,guest_mb,heaps_mb,twin_entries\n", g_csv);
     g_started = true;
     CloseHandle(CreateThread(nullptr, 0, telemetry_thread, nullptr, 0, nullptr));
     if (g_opt.hitches) {

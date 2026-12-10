@@ -59,12 +59,16 @@ struct Options {
     std::wstring out;       // run.log y secuencias
     Trace trace = Trace::First;
     std::string stop_at;    // termina con código 0 al llamar a esta función
+    std::string snap_ps;    // depuración: en el volcado, las constantes de los dibujos con este PS (principio de su clave), en el momento de dibujar
     std::string input;      // pulsaciones de prueba: «40:cross,45:options»
     bool keep_destroyed = false;  // prueba: no soltar lo que el juego destruye
     double dump_at = 0;         // segundo en que se guardan todos los destinos de dibujo (depuración)
     bool check = false;        // compara lo enlazado con lo que declaran los shaders (check.cpp)
     bool warp = false;         // D3D11 por software: no toca la gráfica
     bool no_draw = false;      // prepara cada dibujo, pero no lo manda
+    bool all_visible = false;  // depuración: las consultas de visibilidad siempre dicen «visible»
+    bool no_reflect_sky = true;   // rodeo del #54: sin cielo en el reflejo plano del agua; --reflect-sky lo devuelve
+    unsigned long long null_srvs = 0;  // depuración: estas ranuras de textura (0 a 63) se enlazan vacías, en todas las etapas
     bool counts = false;       // depuración: valor de cada contador de partículas en cada paso, a out/counts.txt
     bool twins = false;        // depuración: al cerrar, los gemelos vivos a out/twins.tsv
     bool census = false;       // depuración: cada 60 s, la memoria del host por tamaños a out/census-N.tsv

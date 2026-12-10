@@ -150,7 +150,8 @@ static DWORD WINAPI live_thread(void*) {
         const bool look = g_opt.no_draw && buttons >> 30 & 1;  // con --no-draw: dibuja solo durante esta orden
         if (look) g_opt.no_draw = false;
         const bool mid = buttons >> 29 & 1;  // la captura, a mitad de la orden: con el mando aún movido
-        g_live_pad = u64(buttons & 0x1FFFFFFF) << 32 | (s[0] & 255) | (s[1] & 255) << 8 | (s[2] & 255) << 16 | (s[3] & 255) << 24;
+        if (buttons >> 28 & 1) g_opt.all_visible = !g_opt.all_visible, logf("live: consultas de visibilidad %s", g_opt.all_visible ? "siempre «visible»" : "a D3D11");
+        g_live_pad = u64(buttons & 0x0FFFFFFF) << 32 | (s[0] & 255) | (s[1] & 255) << 8 | (s[2] & 255) << 16 | (s[3] & 255) << 24;
         ms = std::clamp(ms, 0, 20000);
         if (mid) Sleep(ms / 2), g_live_shot = true, ms -= ms / 2;
         Sleep(ms);

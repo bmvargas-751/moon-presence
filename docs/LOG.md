@@ -1330,3 +1330,52 @@ El primer repaso de los formatos, todos de golpe cada 300 fotogramas, daba un fo
 Mallas con consulta (#24): `0` en modo 3 y `0` en modo 4 en las `120` líneas de `Gnm directo`.
 
 Tras el cambio de los formatos, 5 minutos (`live.sh zone 300`): `30,0` fps, y queda un fotograma de 40 a 60 ms cada 30 s (#53).
+
+### 2026-12-09 — El tirón del informe de salud (#53) y las entradas vacías de `g_twins` (#51)
+
+`cg2_report` (desde `health()`, cada 10 s) apunta ahora lo que tarda cada parte, y `--hitches` da una línea corta por cada fotograma de 40 a 60 ms. `live.sh zone 300 --hitches` con la NVIDIA a 1080p, en una copia nueva de la partida del usuario (`m24_01_00_01`, BB 1.09 `941f887a…5ae7`):
+
+| Del segundo 60 al 300 | A: solo la medición | B: con los cambios |
+|---|---|---|
+| Fotogramas de más de 40 ms | `11` | `3` |
+| De ellos, en los 60 ms tras el inicio del informe | `6` (`41`–`46 ms`) | `2` (`40,5` y `41,2 ms`) |
+| El peor segundo | `68,8 ms` | `41,2 ms` |
+| `g_twins` con el candado puesto seguido | `7,7`–`11,9 ms` | `0,11 ms` como mucho |
+| Lecturas de la GPU en el informe | hasta `11,1 ms` | `0,0 ms` |
+| Fotogramas por segundo | `29,9` | `29,9` |
+
+En A, el fotograma lento acaba justo tras el tramo con el candado: en el segundo 81, el informe empieza en `81,311`, el candado va de `81,312` a `81,320` y el fotograma de `41,3 ms` acaba en `81,327`. Un `put()` que espera el candado deja detrás a todos los hilos que dibujan (`twin()`).
+
+Cambios:
+- `g_twins` se recorre a trozos de 2.048 cubos, soltando el candado entre uno y otro.
+- Los argumentos indirectos se leen de la copia del informe anterior, sin esperar a la GPU con el candado del contexto inmediato puesto.
+- El repaso de gemelos sin su objeto usa `ReadProcessMemory`, no `VirtualQuery`: `20`–`50 ms` en el hilo de la salud, sin candados.
+- #51: las direcciones sin gemelo se borran a los 600 fotogramas, de 1.000 en 1.000 cada 60, subiendo `g_generation`. Solo hacían falta un fotograma: cada contexto vuelve a ponerlo todo en cada `FinishCommandList` o `ExecuteCommandList`. Nueva columna `twin_entries` en `telemetry.csv`.
+
+| `deaths.sh 6 --hitches`, NVIDIA | Muerte 2 | Muerte 6 |
+|---|---|---|
+| `twin_entries` | `115064` | `114528` |
+| `private_mb` | `8689` | `8930` (en el #49, `8958`) |
+
+`trip.sh --check --warp --no-draw` y `trip.sh`, `todo bien`. `newgame.sh --hitches`, `todo bien`: la introducción acaba a los `40,6` s, con un tramo por debajo de 29 fps, como antes. `bbtest.exe` enlazaba un `gpu.o` de un `gpu.cpp` ya borrado (#55); quitado de `next/obj`, las pruebas van sin él.
+
+Sin medir: los dos fotogramas de B junto al informe, `0,5` y `1,2 ms` por encima de 40.
+Instalado con `install.sh`; lo anterior, en `~/bb-work/respaldo/install-20261209-154830`.
+
+### 2026-12-09 — La mancha de atardecer del agua de las alcantarillas (#54, rodeo)
+
+BB 1.09 (`941f887a…5ae7`), `live.sh zone2`. El reflejo plano del agua solo dibuja las piezas que el MSB marca para él: 24 de las 4.056 de `m24_01_00_01`, entre ellas el cielo. Para esta alcantarilla son mallas hechas para el reflejo (`m060068`, paredes y techo). Donde esa malla se acaba, el reflejo enseña el cielo de atardecer, cuya niebla es débil por datos (`FC_ExtFogParam.x = 0,034`). Eso es la mancha, y también los cambios de oscuro a naranja del fondo al girar la cámara.
+
+| Comprobado | Resultado |
+|---|---|
+| Plano de recorte del espejo (`cb8[49]`) | Correcto: conserva lo que está por encima del agua (`-60,278`) |
+| Proyección de `m060068` desde su FLVER con la matriz copiada | Igual que la profundidad y el G-buffer del reflejo |
+| Sin recorte de caras | Sin cambio |
+| Shaders del cielo, VS y PS | `examen: igual` frente a DS3 PC |
+| Vídeo de PS4 de la zona | Sin mancha |
+
+No se ha encontrado qué hace distinto PS4. Rodeo: en el pase del espejo (`VC_ClipPlane` distinto de cero en `cbSceneParam`, copiado al hacer `UpdateSubresource`), no se dibujan `GXFlver_Col_Fwd` ni `GXFlver_Col_FwdSdw_[A]`. Va por defecto; `--reflect-sky` lo quita. Con el rodeo, la textura del reflejo queda sin cielo y el usuario, moviendo la cámara en el sitio, ya no ve ni la mancha ni los cambios a naranja.
+
+`trip.sh --check --warp --no-draw` y `trip.sh`, `todo bien`: `1.394` dibujos por fotograma en la clínica, `0` saltados.
+
+Sin medir: el agua al aire libre, que ahora tampoco refleja el cielo (#59). Instalado con `install.sh`; lo anterior, en `~/bb-work/respaldo/install-20261209-223924`.

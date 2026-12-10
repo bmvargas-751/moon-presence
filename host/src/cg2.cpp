@@ -75,6 +75,7 @@ Twin* texture_at(u64 base, u32 width, u32 height) {
 static std::atomic<u32> g_presents;
 static std::deque<std::pair<u32, Twin*>> g_retired, g_dead;  // con g_twins_lock
 static std::deque<std::pair<u32, Twin*>> g_doomed;  // destruidos por el juego, aún en g_twins; con g_twins_lock
+static std::deque<std::pair<u32, u64>> g_empty;  // direcciones que se han quedado sin gemelo en g_twins; con g_twins_lock
 static std::unordered_set<Twin*> g_layouts;  // los formatos que hay en g_twins; con g_twins_lock
 static std::deque<Twin*> g_layout_turn;  // los mismos, en el orden en que se repasan; con g_twins_lock
 static std::atomic<u32> g_live;
@@ -103,7 +104,19 @@ static void release_retired() {
         for (; !g_doomed.empty() && now - g_doomed.front().first > 60; g_doomed.pop_front()) {
             Twin* t = g_doomed.front().second;  // si la dirección ya es de otro objeto, put() lo ha retirado (se borra a los 600)
             if (auto it = g_twins.find(t->guest); it != g_twins.end() && it->second == t)
-                it->second = nullptr, g_live--, g_kinds[u32(t->kind)]--, g_engine_textures.erase(t), g_layouts.erase(t), g_retired.emplace_back(now, t);
+                it->second = nullptr, g_live--, g_kinds[u32(t->kind)]--, g_engine_textures.erase(t), g_layouts.erase(t), g_retired.emplace_back(now, t), g_empty.emplace_back(now, t->guest);
+        }
+        // La dirección sin gemelo dice que el juego la ha reutilizado (g_generation). Hace falta poco: cada contexto lo vuelve
+        // a poner todo en cada FinishCommandList o ExecuteCommandList. Se borra a los 600 y, por si algún contexto lleva
+        // tiempo sin pasar por ahí, sube g_generation. Antes se quedaban siempre: unas 30.000 en 5 minutos de muertes (#51).
+        // De 1.000 en 1.000, cada 60 fotogramas: el candado, en exclusiva, para a los hilos que dibujan.
+        static u32 swept;
+        if (now - swept >= 60) {
+            u32 seen = 0, erased = 0;
+            swept = now;
+            for (; !g_empty.empty() && now - g_empty.front().first > 600 && seen++ < 1000; g_empty.pop_front())
+                if (auto it = g_twins.find(g_empty.front().second); it != g_twins.end() && !it->second) g_twins.erase(it), erased++;
+            if (erased) g_generation++;
         }
         // Los formatos no tienen vtable ni pasan por un Release: el juego los devuelve a su reserva y lo primero del objeto
         // cambia (BB 1.09, 941f887a…5ae7). Se retiran los que ya no lo tienen (#50), 8 por fotograma: todos de golpe,
@@ -221,6 +234,7 @@ static std::mutex g_once_lock;
 static HookStat g_original_stat{"·método original de CG2"};  // --hitches: lo que tarda el juego dentro de un gancho (escribe PM4, #26)
 static std::map<std::string, u32> g_once;
 static std::map<std::string, ID3D11Buffer*> g_ps_constants;  // --dump-at, con g_once_lock
+static std::vector<std::pair<std::string, ID3D11Buffer*>> g_ps_snaps;  // --snap-ps: copias en el momento del dibujo, con g_once_lock
 void complain(const char* fmt, ...) {
     char buf[300];
     va_list ap;
@@ -258,7 +272,7 @@ std::atomic<bool> g_tracing;
 static std::mutex g_trace_lock;
 static std::string g_trace;
 void trace(u64 ctx, const char* fmt, ...) {
-    char buf[1200];
+    char buf[4096];  // las copias de --snap-ps, hasta 256 números
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
@@ -793,6 +807,7 @@ struct Ctx {
     bool valid[2]{};           // false: volver a ponerlo todo. Dibujo y cómputo van por separado: poner uno no pone el otro
     u32 generation[2]{};
     std::vector<Piece> written; // por el juego, desde el último dibujo
+    std::unordered_map<const Twin*, std::array<float, 3>> planes;  // --no-reflect-sky: el plano de recorte de cada cbSceneParam
     u32 draws = 0, skipped = 0;
     u64 sent = 0, lost = 0;    // lo mismo, sin volver a 0: lo miran las consultas de visibilidad
     std::vector<Mark> marks;   // depuración (--gpu-marks)
@@ -944,6 +959,7 @@ static u32 unbound_named(const Twin* t, const Stage& want) {
         if (changed(now.srvs, want.srvs, all || srvs, a, b)) {                                                                \
             ID3D11ShaderResourceView* v[128];                                                                                 \
             for (u32 i = a; i < b; i++) v[i] = object<ID3D11ShaderResourceView>(want.srvs[i], Kind::View);                    \
+            if (g_opt.null_srvs) for (u32 i = a; i < std::min(b, 64u); i++) if (g_opt.null_srvs >> i & 1) v[i] = nullptr;      \
             c->d3d->X##SetShaderResources(a, b - a, v + a);                                                                   \
         }                                                                                                                     \
         bool moved = changed(now.samplers, want.samplers, all, a, b);                                                         \
@@ -973,6 +989,19 @@ static bool begin(Ctx* c, bool compute) {  // ¿hay que ponerlo todo?
     bool all = !c->valid[compute] || c->generation[compute] != g;
     c->valid[compute] = true, c->generation[compute] = g;
     return all;
+}
+// #54, rodeo: el cielo dentro del reflejo plano. El reflejo solo dibuja las piezas que el MSB marca para él; donde
+// su malla de reflejo se acaba (alcantarillas de m24_01), asoma un cielo de atardecer que PS4 no enseña.
+// El pase del espejo es el que lleva plano de recorte: VC_ClipPlane, cb8[49] del VS (la vista principal, 0 0 0 0|1).
+// El cielo, GXFlver_Col_Fwd y GXFlver_Col_FwdSdw_[A] (BB 1.09, 941f887a…5ae7).
+static bool sky_in_mirror(Ctx* c, const GuestState& w) {
+    std::string ps = shader_key(w.ps.shader);
+    if (!ps.starts_with("00070c00899ea4dd") && !ps.starts_with("010a0c00df505476")) return false;
+    const Twin* t = w.vs.cbs[8] ? twin(w.vs.cbs[8]) : nullptr;
+    auto it = t ? c->planes.find(t) : c->planes.end();
+    if (it == c->planes.end()) return false;
+    auto [x, y, z] = it->second;
+    return x != 0 || y != 0 || z != 0;
 }
 static bool ready(Ctx* c, u64 st) {  // antes de dibujar
     SECTION(time, "·preparar el dibujo");
@@ -1029,16 +1058,66 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
     if (all || memcmp(n.scissors, w.scissors, sizeof n.scissors)) c->d3d->RSSetScissorRects(16, w.scissors), memcpy(n.scissors, w.scissors, sizeof n.scissors);
     if (all || n.blend != w.blend || memcmp(n.factor, w.factor, 16)) c->d3d->OMSetBlendState(blend_state(w.blend), w.factor, ~0u), n.blend = w.blend, memcpy(n.factor, w.factor, 16);
     if (all || n.depth != w.depth || n.ref != w.ref) c->d3d->OMSetDepthStencilState(depth_state(w.depth), w.ref), n.depth = w.depth, n.ref = w.ref;
+    if (ok && g_opt.no_reflect_sky && sky_in_mirror(c, w)) return false;  // rodeo del #54: sin contar como saltado
     if (ok) g_all_draws.fetch_add(1, std::memory_order_relaxed);
     return ok ? (c->draws++, c->sent++, true) : (c->skipped++, c->lost++, false);
 }
 template <class T> static T* view(u64 p) { return object<T>(p, Kind::View); }
+// --snap-ps: la pila del juego que llega al dibujo. El host no guarda el puntero de marco, BB sí (push rbp; mov rbp, rsp):
+// se busca el primer marco del juego que encadena y se sigue la cadena. Direcciones del ejecutable (BB 1.09, 941f887a…5ae7).
+static std::string guest_stack() {
+    volatile u64 here = 0;
+    MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery(const_cast<u64*>(&here), &mi, sizeof mi)) return "";
+    u64 lo = u64(&here), hi = u64(mi.BaseAddress) + mi.RegionSize;
+    auto ret = [](u64 a) {  // vuelta a código del ejecutable, justo después de una llamada
+        if (a < 0x800001000 || a >= 0x8050D9000) return false;  // el segmento de código, R E: 0x800000000 + 0x50D96DC
+        const u8* b = reinterpret_cast<const u8*>(a);
+        return b[-5] == 0xE8 || b[-2] == 0xFF || b[-3] == 0xFF || b[-6] == 0xFF || b[-7] == 0xFF;
+    };
+    for (u64 p = (lo + 23) & ~7ull; p + 16 <= hi; p += 8) {
+        u64 v = *reinterpret_cast<u64*>(p - 8);
+        if (!ret(*reinterpret_cast<u64*>(p)) || v <= p || v + 16 > hi || !ret(*reinterpret_cast<u64*>(v + 8))) continue;
+        char b[24];
+        snprintf(b, sizeof b, "%llx", *reinterpret_cast<u64*>(p));
+        std::string s = b;
+        for (int i = 0; i < 24 && v > p && v + 16 <= hi && ret(*reinterpret_cast<u64*>(v + 8)); i++)
+            snprintf(b, sizeof b, " %llx", *reinterpret_cast<u64*>(v + 8)), s += b, p = v, v = *reinterpret_cast<u64*>(v);
+        return s;
+    }
+    return "";
+}
 static void trace_draw(u64 a0, u64 st, const char* what, u64 a, u64 b, u64 c) {
     const GuestState& w = *PTR(const GuestState, st);
     std::string rt, cb, sr;
     for (u64 r : w.rtvs) if (r + 1 > 1) rt += shown(r) + " ";
     for (u32 i = 0; i < 14; i++) if (w.vs.cbs[i]) cb += std::to_string(i) + "=" + shown(w.vs.cbs[i]) + " ";
-    for (u32 i = 0; i < 24; i++) if (w.ps.srvs[i]) sr += std::to_string(i) + "=" + shown(w.ps.srvs[i]) + " ";
+    for (u32 i = 0; i < 64; i++) if (w.ps.srvs[i]) sr += std::to_string(i) + "=" + shown(w.ps.srvs[i]) + " ";
+    if (!g_opt.snap_ps.empty() && shader_key(w.ps.shader).starts_with(g_opt.snap_ps)) {  // constantes y vértices tal como están al dibujar
+        flush_maps(ctx(a0));  // los vértices de este dibujo, ya subidos
+        std::lock_guard lock(g_once_lock);
+        auto snap = [&](u64 p, const std::string& what, u32 from = 0) {  // 1 KB desde «from»
+            Twin* t = p ? twin(p) : nullptr;
+            ID3D11Buffer* b = t ? buffer(t) : nullptr;
+            if (!b || g_ps_snaps.size() >= 4096) return;
+            D3D11_BUFFER_DESC d;
+            b->GetDesc(&d);
+            if (from >= d.ByteWidth) return;
+            D3D11_BOX box{from, 0, 0, std::min(d.ByteWidth, from + 1024), 1, 1};
+            d.ByteWidth = box.right - from;
+            d.Usage = D3D11_USAGE_STAGING, d.BindFlags = d.MiscFlags = 0, d.CPUAccessFlags = D3D11_CPU_ACCESS_READ, d.StructureByteStride = 0;
+            ID3D11Buffer* copy = nullptr;
+            if (FAILED(g_dev->CreateBuffer(&d, nullptr, &copy))) return;
+            ctx(a0)->d3d->CopySubresourceRegion(copy, 0, 0, 0, 0, b, 0, &box);
+            std::string n = std::to_string(g_ps_snaps.size());
+            sr += what + "=#" + n + " ";
+            g_ps_snaps.emplace_back(n + " " + (rt.empty() ? "-" : rt.substr(0, rt.find(' '))) + " " + what, copy);
+        };
+        sr += "| pila " + guest_stack() + " | copias ";
+        for (u32 i = 0; i < 14; i++) snap(w.ps.cbs[i], "b" + std::to_string(i));
+        for (u32 i = 0; i < 14; i++) snap(w.vs.cbs[i], "vsb" + std::to_string(i));
+        snap(w.vbs[0], "vb", w.offsets[0]);
+    }
     if (!w.dsv) {  // posproceso del motor: también los filtros y, al acabar, el contenido de las constantes del PS
         std::lock_guard lock(g_once_lock);
         for (u32 i = 0; i < 14; i++) if (Twin* t = twin(w.ps.cbs[i])) if (ID3D11Buffer* b = buffer(t)) g_ps_constants[shader_key(w.ps.shader) + " b" + std::to_string(i)] = b;
@@ -1245,7 +1324,7 @@ template <class Go> static void dispatch(u64 a0, u64 st, Go send) {
     if (g_opt.counts) counts("antes ");
     if (g_tracing) {
         std::string in, out;
-        for (u32 i = 0; i < 24; i++) if (w.cs.srvs[i]) in += std::to_string(i) + "=" + shown(w.cs.srvs[i]) + " ";
+        for (u32 i = 0; i < 64; i++) if (w.cs.srvs[i]) in += std::to_string(i) + "=" + shown(w.cs.srvs[i]) + " ";
         for (u32 i = 0; i < 8; i++) if (uavs[i]) out += std::to_string(i) + "=" + shown(uavs[i]) + " ";
         trace(a0, "Dispatch cs %s lee %s| escribe %s", shader_key(w.cs.shader).c_str(), in.c_str(), out.c_str());
     }
@@ -1353,7 +1432,16 @@ HOOK(Ctx_CopySubresourceRegion) {  // destino, sub, x, y | z, origen, sub, caja
     c->d3d->CopySubresourceRegion(d, u32(a3), x, y, u32(a6), s, u32(a8), PTR(D3D11_BOX, a9)), mark(c, ("=CopyRegion " + shown(a2)).c_str(), c->now, 0, 0);
     return r;
 }
-HOOK(Ctx_UpdateSubresource) { CALL(Ctx_UpdateSubresource); update(c, twin(a2), u32(a3), PTR(D3D11_BOX, a4), PTR(void, a5), u32(a6), u32(a7)); return r; }
+HOOK(Ctx_UpdateSubresource) {
+    CALL(Ctx_UpdateSubresource);
+    if (Twin* t = g_opt.no_reflect_sky && !a4 && a5 ? twin(a2) : nullptr; t && t->buf.ByteWidth == 864) {  // cbSceneParam, entero: su VC_ClipPlane (#54)
+        std::array<float, 3> p;
+        memcpy(p.data(), PTR(const u8, a5) + 49 * 16, sizeof p);
+        c->planes[t] = p;
+    }
+    update(c, twin(a2), u32(a3), PTR(D3D11_BOX, a4), PTR(void, a5), u32(a6), u32(a7));
+    return r;
+}
 HOOK(Ctx_ResolveSubresource) {
     CALL(Ctx_ResolveSubresource);
     TRACE("Resolve %s <- %s", shown(a2).c_str(), shown(a4).c_str());
@@ -1408,6 +1496,7 @@ HOOK(Ctx_FinishCommandList) {
     HRESULT hr = c->d3d->FinishCommandList(FALSE, &l);
     if (FAILED(hr)) complain("FinishCommandList: %08lx", hr);
     c->valid[0] = c->valid[1] = false;
+    c->planes.clear();  // cada lista vuelve a escribir sus constantes; así no queda ningún gemelo ya suelto
     if (!c->marks.empty()) {
         std::lock_guard lock(g_mark_lock);
         g_list_marks[l] = std::move(c->marks), c->marks.clear();
@@ -1456,7 +1545,7 @@ HOOK(Dev_CreateQuery) {  // salida, descripción (clase, opciones)
 }
 HOOK(Ctx_Begin) {  // estado, consulta
     CALL(Ctx_Begin);
-    if (Twin* t = occlusion(a2)) c->d3d->Begin(static_cast<ID3D11Query*>(t->obj)), t->sent = c->sent, t->lost = c->lost;
+    if (Twin* t = occlusion(a2)) c->d3d->Begin(static_cast<ID3D11Query*>(t->obj)), t->sent = c->sent, t->lost = c->lost, TRACE("Begin consulta %llx", a2);
     return r;
 }
 HOOK(Ctx_End) {
@@ -1465,6 +1554,7 @@ HOOK(Ctx_End) {
         c->d3d->End(static_cast<ID3D11Query*>(t->obj));
         t->doubt = g_opt.no_draw || c->lost != t->lost || c->sent == t->sent;
         t->ended = g_presents + 1;
+        TRACE("End consulta %llx%s", a2, t->doubt ? " dudosa" : "");
     }
     return r;
 }
@@ -1476,7 +1566,7 @@ HOOK(Ctx_GetData) {  // estado, consulta, salida, tamaño, vaciar
         if (a3 && u32(a4) >= sizeof(u64)) *PTR(u64, a3) = kVisible;
         return u64(0);
     };
-    if (!t->ended || t->doubt) return visible();
+    if (!t->ended || t->doubt || g_opt.all_visible) return visible();
     u64 n = 0;
     HRESULT hr;
     {
@@ -1486,6 +1576,7 @@ HOOK(Ctx_GetData) {  // estado, consulta, salida, tamaño, vaciar
     if (hr == S_OK) {
         if (a3 && u32(a4) >= sizeof n) *PTR(u64, a3) = n;
         g_answered++, g_hidden += n <= 10;
+        if (g_tracing) trace(0, "GetData consulta %llx: %llu píxeles", a2, n);
         return 0;
     }
     if (FAILED(hr)) complain("GetData de visibilidad: %08lx", hr);
@@ -1715,19 +1806,37 @@ static void dump_constants() {
         trace(0, "CONSTANTES ps %s (%u)%s", name.c_str(), d.ByteWidth, text.c_str());
     }
     g_ps_constants.clear();
+    for (auto& [name, st] : g_ps_snaps) {  // --snap-ps
+        D3D11_BUFFER_DESC d;
+        D3D11_MAPPED_SUBRESOURCE m;
+        st->GetDesc(&d);
+        std::string text;
+        if (SUCCEEDED(g_imm->Map(st, 0, D3D11_MAP_READ, 0, &m))) {
+            char f[32];
+            for (u32 i = 0; i < std::min(d.ByteWidth, 1024u) / 4; i++) snprintf(f, sizeof f, i % 4 ? " %g" : " | %g", static_cast<float*>(m.pData)[i]), text += f;
+            g_imm->Unmap(st, 0);
+        }
+        st->Release();
+        trace(0, "INSTANTE ps #%s (%u)%s", name.c_str(), d.ByteWidth, text.c_str());
+    }
+    g_ps_snaps.clear();
 }
 static void dump_targets() {
     dump_constants();
     static const char code[] =
         "Texture2D<float4> t : register(t0); SamplerState s : register(s0);"
         "float4 vs(uint i : SV_VertexID, out float2 u : U) : SV_Position { u = float2(i & 1, i >> 1) * 2; return float4(u * float2(2, -2) + float2(-1, 1), 0, 1); }"
-        "float4 ps(float4 p : SV_Position, float2 u : U) : SV_Target { float4 c = t.SampleLevel(s, u, 0); return float4(saturate(abs(c.rgb)), 1); }";
+        "float4 ps(float4 p : SV_Position, float2 u : U) : SV_Target { float4 c = t.SampleLevel(s, u, 0); return float4(saturate(abs(c.rgb)), 1); }"
+        // profundidad exacta en 24 bits: R, G y B de más a menos peso
+        "float4 pz(float4 p : SV_Position, float2 u : U) : SV_Target { uint v = (uint)(saturate(t.SampleLevel(s, u, 0).r) * 16777215.0 + 0.5); return float4(v >> 16, (v >> 8) & 255, v & 255, 255) / 255.0; }";
     auto compile = reinterpret_cast<decltype(&D3DCompile)>(GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile"));
-    ID3DBlob *v = nullptr, *p = nullptr;
-    if (!compile || FAILED(compile(code, sizeof code - 1, "", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &v, nullptr)) || FAILED(compile(code, sizeof code - 1, "", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &p, nullptr))) return;
-    ID3D11VertexShader* vs; ID3D11PixelShader* ps; ID3D11DeviceContext* d; ID3D11SamplerState* smp;
+    ID3DBlob *v = nullptr, *p = nullptr, *z = nullptr;
+    if (!compile || FAILED(compile(code, sizeof code - 1, "", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &v, nullptr)) || FAILED(compile(code, sizeof code - 1, "", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &p, nullptr)) ||
+        FAILED(compile(code, sizeof code - 1, "", nullptr, nullptr, "pz", "ps_5_0", 0, 0, &z, nullptr))) return;
+    ID3D11VertexShader* vs; ID3D11PixelShader *ps, *pz; ID3D11DeviceContext* d; ID3D11SamplerState* smp;
     g_dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vs);
     g_dev->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &ps);
+    g_dev->CreatePixelShader(z->GetBufferPointer(), z->GetBufferSize(), nullptr, &pz);
     D3D11_SAMPLER_DESC sd{D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, 0, 1, D3D11_COMPARISON_NEVER, {}, 0, 100};
     g_dev->CreateSamplerState(&sd, &smp);
     CreateDirectoryW((g_opt.out + L"\\rt").c_str(), nullptr);
@@ -1745,18 +1854,22 @@ static void dump_targets() {
         vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D, vd.Texture2D.MipLevels = 1;
         ID3D11ShaderResourceView* srv = nullptr;
         if (FAILED(g_dev->CreateShaderResourceView(static_cast<ID3D11Resource*>(t->obj), &vd, &srv))) continue;
-        D3D11_TEXTURE2D_DESC td{480, 270, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
-        ID3D11Texture2D* out; ID3D11RenderTargetView* rtv; ID3D11CommandList* list;
-        g_dev->CreateTexture2D(&td, nullptr, &out), g_dev->CreateRenderTargetView(out, nullptr, &rtv), g_dev->CreateDeferredContext(0, &d);
-        D3D11_VIEWPORT vp{0, 0, 480, 270, 0, 1};
-        d->OMSetRenderTargets(1, &rtv, nullptr), d->RSSetViewports(1, &vp), d->VSSetShader(vs, nullptr, 0), d->PSSetShader(ps, nullptr, 0);
-        d->PSSetShaderResources(0, 1, &srv), d->PSSetSamplers(0, 1, &smp), d->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST), d->Draw(3, 0);
-        d->FinishCommandList(FALSE, &list), g_imm->ExecuteCommandList(list, TRUE);
         char name[96];
         snprintf(name, sizeof name, "rt\\%02d_f%u_%ux%u_%llx", n++, t->tex.Format, t->tex.Width, t->tex.Height, guest);
-        save_shot(out, name);
+        for (ID3D11PixelShader* use : {ps, t->tex.BindFlags & 0x40 ? pz : nullptr}) {  // las profundidades, también en 24 bits («_z»)
+            if (!use) continue;
+            D3D11_TEXTURE2D_DESC td{480, 270, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+            ID3D11Texture2D* out; ID3D11RenderTargetView* rtv; ID3D11CommandList* list;
+            g_dev->CreateTexture2D(&td, nullptr, &out), g_dev->CreateRenderTargetView(out, nullptr, &rtv), g_dev->CreateDeferredContext(0, &d);
+            D3D11_VIEWPORT vp{0, 0, 480, 270, 0, 1};
+            d->OMSetRenderTargets(1, &rtv, nullptr), d->RSSetViewports(1, &vp), d->VSSetShader(vs, nullptr, 0), d->PSSetShader(use, nullptr, 0);
+            d->PSSetShaderResources(0, 1, &srv), d->PSSetSamplers(0, 1, &smp), d->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST), d->Draw(3, 0);
+            d->FinishCommandList(FALSE, &list), g_imm->ExecuteCommandList(list, TRUE);
+            save_shot(out, use == pz ? (std::string(name) + "_z").c_str() : name);
+            list->Release(), d->Release(), rtv->Release(), out->Release();
+        }
         if (std::string st = float_stats(static_cast<ID3D11Resource*>(t->obj), t->tex.Format); !st.empty()) trace(0, "VALORES %s %s", shown(guest).c_str(), st.c_str());
-        list->Release(), d->Release(), rtv->Release(), out->Release(), srv->Release();
+        srv->Release();
     }
     logf("D3D: %d destinos guardados en out/rt", n);
 }
@@ -2146,6 +2259,10 @@ static void gpu_memory(DXGI_QUERY_VIDEO_MEMORY_INFO& local, DXGI_QUERY_VIDEO_MEM
 }
 void cg2_counts(Cg2Counts& c) {
     for (u32 i = 0; i < 9; i++) c.kinds[i] = g_kinds[i], c.made[i] = g_made[i];
+    {
+        std::shared_lock lock(g_twins_lock);
+        c.entries = g_twins.size();
+    }
     DXGI_QUERY_VIDEO_MEMORY_INFO local, shared;
     gpu_memory(local, shared);
     c.gpu = local.CurrentUsage, c.gpu_shared = shared.CurrentUsage;
@@ -2165,7 +2282,9 @@ void cg2_dump_twins() {  // una línea por gemelo vivo: cuándo nació, tipo, cl
     }
     fclose(f);
 }
+// Lo que tarda cada parte, en el registro: un fotograma de 40 a 60 ms caía a la par de este informe (#53).
 void cg2_report(double frames) {
+    u64 t0 = process_time_us();
     if (g_bad_args) {
         std::lock_guard imm(g_imm_lock);  // antes que g_twins_lock, como al presentar
         count_report();
@@ -2175,13 +2294,18 @@ void cg2_report(double frames) {
             g_dev->CreateBuffer(&d, nullptr, &o);
             return o;
         }();
+        // Se lee la copia del informe anterior y se pide otra. Leerla nada más copiarla dejaba el contexto inmediato
+        // esperando a que la GPU acabara lo pendiente, con su candado puesto (#53).
+        static bool copied = false;
         D3D11_MAPPED_SUBRESOURCE m;
-        if (seen && (g_imm->CopyResource(seen, g_bad_args), SUCCEEDED(g_imm->Map(seen, 0, D3D11_MAP_READ, 0, &m)))) {
+        if (seen && copied && SUCCEEDED(g_imm->Map(seen, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m))) {
             const u32* n = static_cast<u32*>(m.pData);
             if (n[0] | n[1]) logf("D3D: argumentos indirectos con basura: %u despachos (último %08x) y %u dibujos (%08x)", n[0], n[2], n[1], n[3]);
             g_imm->Unmap(seen, 0);
         }
+        if (seen) g_imm->CopyResource(seen, g_bad_args), copied = true;
     }
+    u64 t1 = process_time_us();
     if (g_methods.empty()) return;
     std::string line;
     char buf[160];
@@ -2198,31 +2322,46 @@ void cg2_report(double frames) {
         std::shared_lock lock(g_ctx_lock);
         for (auto& [p, c] : g_ctxs) draws += c->draws, skipped += c->skipped, c->draws = c->skipped = 0;
     }
-    u32 kinds[9]{}, gone[9]{}, destroyed, released, zones = 0;
-    size_t retired;
+    u32 kinds[9]{}, gone[9]{}, destroyed, released;
+    size_t retired, entries;
     std::vector<std::tuple<u64, u64, u8>> objs;  // dirección, vtable y tipo: se miran en el juego sin el candado
+    u64 t2 = process_time_us(), t3, longest = 0;
+    // Se recorre a trozos de 2.048 cubos, soltando el candado entre uno y otro: de una vez lo tenía 8 a 12 ms, y un
+    // put() que esperaba dejaba detrás a todos los hilos que dibujan; ese fotograma iba de 41 a 45 ms (#53).
+    auto changes = [] {  // lo que mueve las cuentas: si cambia durante el recorrido, no se comparan
+        u64 n = 0;
+        for (u32 i = 0; i < 9; i++) n = n * 1000003 + g_made[i] * 31 + g_kinds[i];
+        return n;
+    };
+    u64 before = changes();
+    size_t buckets;
+    bool whole = true;
     {
         std::shared_lock lock(g_twins_lock);
-        objs.reserve(g_twins.size());
-        for (auto& [p, t] : g_twins)
-            if (t && (kinds[u32(t->kind)]++, t->vtable)) objs.emplace_back(p, t->vtable, u8(t->kind));
-        for (u32 i = 1; i < 9; i++)  // la cuenta de la telemetría, comprobada
-            if (kinds[i] != g_kinds[i]) complain("D3D: los gemelos de tipo %u no cuadran: %u en g_twins, %u en la cuenta", i, kinds[i], g_kinds[i].load());
+        buckets = g_twins.bucket_count(), entries = g_twins.size();
         destroyed = g_destroyed, released = g_released, retired = g_retired.size();
     }
-    std::sort(objs.begin(), objs.end());  // en orden, cada zona de memoria se consulta una vez
-    u64 from = 0, to = 0;
-    bool ok = false;
-    for (auto [p, vtable, kind] : objs) {
-        if (p < from || p + 8 > to) {
-            MEMORY_BASIC_INFORMATION m{};
-            if (VirtualQuery(reinterpret_cast<void*>(p), &m, sizeof m)) from = u64(m.BaseAddress), to = from + m.RegionSize, zones++;
-            else from = p, to = p + 8;
-            ok = m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD));
-        }
-        gone[kind] += !ok || *reinterpret_cast<u64*>(p) != vtable;
+    objs.reserve(entries);
+    for (size_t from = 0; from < buckets && whole; from += 2048) {
+        u64 held = process_time_us();
+        std::shared_lock lock(g_twins_lock);
+        if (g_twins.bucket_count() != buckets) whole = false;  // ha crecido y se ha repartido de nuevo: esta vez no se cuenta
+        for (size_t b = from; whole && b < std::min(buckets, from + 2048); b++)
+            for (auto it = g_twins.begin(b); it != g_twins.end(b); ++it)
+                if (Twin* t = it->second; t && (kinds[u32(t->kind)]++, t->vtable)) objs.emplace_back(it->first, t->vtable, u8(t->kind));
+        longest = std::max(longest, process_time_us() - held);
     }
-    logf("D3D: gemelos sin su objeto en el juego: %u búferes, %u texturas, %u vistas, %u formatos (%u zonas)", gone[1], gone[2], gone[3], gone[6], zones);
+    if (whole && changes() == before)
+        for (u32 i = 1; i < 9; i++)  // la cuenta de la telemetría, comprobada
+            if (kinds[i] != g_kinds[i]) complain("D3D: los gemelos de tipo %u no cuadran: %u en g_twins, %u en la cuenta", i, kinds[i], g_kinds[i].load());
+    t3 = process_time_us();
+    for (auto [p, vtable, kind] : objs) {  // sin VirtualQuery: mide toda la zona, de varios GB en la memoria del juego, y tarda ms (#50)
+        u64 first = 0;
+        SIZE_T got = 0;
+        gone[kind] += !ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(p), &first, 8, &got) || got != 8 || first != vtable;
+    }
+    u64 t4 = process_time_us();
+    logf("D3D: gemelos sin su objeto en el juego: %u búferes, %u texturas, %u vistas, %u formatos", gone[1], gone[2], gone[3], gone[6]);
     logf("D3D: gemelos: %u búferes, %u texturas, %u vistas, %u shaders, %u formatos; %u destruidos por el juego, %u soltados por YEBIS, %zu por soltar", kinds[1], kinds[2],
          kinds[3], kinds[5], kinds[6], destroyed, released, retired);
     DXGI_QUERY_VIDEO_MEMORY_INFO local, shared;
@@ -2232,4 +2371,7 @@ void cg2_report(double frames) {
          skipped / std::max(frames, 1.0), size_t(g_live), g_missing.load(), g_dev->GetDeviceRemovedReason());
     logf("D3D: visibilidad: %.1f respuestas por fotograma, %.1f tapadas, %u tardías", g_answered.exchange(0) / std::max(frames, 1.0),
          g_hidden.exchange(0) / std::max(frames, 1.0), g_late.exchange(0));
+    u64 t5 = process_time_us();
+    logf("D3D: informe en %.1f ms: lecturas de la GPU %.1f, cuentas %.1f, gemelos %.1f (%zu entradas; candado %.2f seguido como mucho%s), repaso %.1f, resto %.1f",
+         (t5 - t0) / 1e3, (t1 - t0) / 1e3, (t2 - t1) / 1e3, (t3 - t2) / 1e3, entries, longest / 1e3, whole ? "" : ", sin terminar", (t4 - t3) / 1e3, (t5 - t4) / 1e3);
 }
