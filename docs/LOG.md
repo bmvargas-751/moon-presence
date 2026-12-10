@@ -1586,3 +1586,17 @@ El brillo medio sube con el tiempo (`72,0` → `75,2`), sin seguir al modo: es l
 ### 2026-12-10 — Pruebas de cierre de la noche
 
 Con todo lo de la rama: `trip.sh --check --warp --no-draw`, `trip.sh` y `newgame.sh` (introducción a `40,6` s, un tramo por debajo de 29 fps, sin capturas negras), `todo bien`. Instalado para jugar con `install.sh`. Repetidas con el rodeo del agua: las mismas cifras, `todo bien`; instalado otra vez.
+
+### 2026-12-10 — Iconos de botones de Xbox (#64)
+
+- **Dónde salen (BB 1.09, `941f887a…5ae7`):** los `20` iconos de botones (`KG_OK`, `KG_Cancel`, `KG_R_L`, `KG_R_U`, `KG_L1`–`R3`, `KG_LS`/`RS`, `KG_Start`, `KG_TP_L`/`R`, `KG_L_*`) viven en `menu/common.tpf.dcx` como texturas `32×32` BC7 (`DXGI_FORMAT_BC7_UNORM`, `1` mip, `1024` bytes, modo `13`). Los `.gfx` no incrustan imágenes; `69` menús los referencian y el eboot (`0x801ae62f0` y vecinas) y `menu.msgbnd.dcx` (incluido el aviso de acción `17300`) los insertan con `<img src='KG_...' vspace='-8'>`. En BB sigue la convención japonesa: `KG_OK` es círculo (`B`) y `KG_Cancel` es cruz (`A`).
+- **DS3 PC (`1.15.2.0`, `ef5e07c5…498c`):** usa los mismos nombres `KG_*` en `/menu/01_common.tpf.dcx` con los iconos de Xbox (dejando `KG_PS4_*` sin usar) y formatea `<img src='img://%s' vspace='-8'>` en `0x140a675a0` → `0x140a670c0` → `0x140a64d90` (emparejada con BB `0x801ae7270`).
+- **Implementación:** `host/src/icons.cpp` identifica los `15` `KG_*` específicos de PS4 (dejando intacta la cruceta `KG_L_*`) por su huella FNV-1a de `64` bits en `Dev_CreateTexture2D`, genera los `15` iconos de Xbox en el host (`128×128` con cadena completa de mips, `B8G8R8A8_TYPELESS` con vistas `UNORM` y `sRGB`, dibujados con Direct2D/DirectWrite sin assets externos) y `scaleform.cpp` sustituye la vista en vivo. Nueva opción `buttons = auto|xbox|ps4` en `settings.ini`, fila «Iconos de botones» en el menú del host y `--buttons auto|xbox|ps4` en línea de órdenes; `pad.cpp` expone `pad_kind()` para que `auto` elija Xbox con XInput y PS4 con mando de Sony o sin mando.
+
+| Prueba (en worktree aislado, sin tocar la gráfica) | Resultado |
+|---|---|
+| `--selftest` | `35` comprobaciones, `0` mal |
+| Viaje Sueño → clínica con `--check --warp --no-draw --buttons xbox` | `0` caídas, `894` archivos de la clínica, `30,0` fps, `0` avisos de `CHECK`, `0` tramos con dibujos saltados; `15/15` `KG_*` identificados y `15/15` iconos generados |
+| Capturas en `--warp` (`Inventario`, `Sistema`, menú del host y cambio en vivo Xbox ↔ PS4) | `A: Aceptar`, `B: Volver`, `X: Mostrar`, `Y: Alternar estadíst.`, `❐: Controles`, y vuelta instantánea a iconos de PS4 al cambiar en el menú; `settings.ini` guarda `buttons = xbox` / `ps4` |
+
+Pendiente al quedar libre la gráfica: `trip.sh`, `newgame.sh`, `install.sh` y comprobar `buttons = auto` con el mando de Xbox real.

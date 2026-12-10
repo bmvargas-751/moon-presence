@@ -505,7 +505,9 @@ HOOK(Dev_CreateTexture2D) {
     }
     if (FAILED(hr)) complain("CreateTexture2D %ux%u formato %u bind %x: %08lx", d.Width, d.Height, d.Format, d.BindFlags, hr);
     if (tex && subs.empty() && !(d.BindFlags & D3D11_BIND_DEPTH_STENCIL) && d.SampleDesc.Count == 1) zero_later(tex, d);
-    put(guest, Kind::Texture, tex)->tex = d;
+    Twin* t = put(guest, Kind::Texture, tex);
+    t->tex = d;
+    if (data && extra && extra[1]) t->icon = icon_identify(d, *PTR(u32, guest + 0x40), *PTR(u32, guest + 0x2C), static_cast<const u8*>(data->pSysMem));
     if (u64(__builtin_return_address(0)) == 0x8026D66D7) g_back = guest;  // la crea CGSwapChain
     return 0;
 }

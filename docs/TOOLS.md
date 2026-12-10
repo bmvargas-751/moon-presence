@@ -173,6 +173,7 @@ host/test/install.sh                # pasa lo probado a lo que se juega, con cop
 | `cg2.cpp`, `cg2.h` | `CoreGraphics2` sobre D3D11: cada objeto del juego tiene un gemelo, y el estado se lee de `GuestState` al dibujar |
 | `yebis.cpp` | Posproceso: la capa D3D11 del eboot, repetida en el D3D11 de verdad, con los shaders de DS3 PC |
 | `scaleform.cpp` | Título, menús e interfaz: estado que Scaleform fija en su contexto de Gnm, repetido en D3D11 |
+| `icons.cpp` | Iconos de botones de Xbox (#64): identifica los `KG_*` de `common.tpf.dcx` por huella, los dibuja con Direct2D/DirectWrite y `scaleform.cpp` cambia la vista en vivo según `buttons` y el mando |
 | `audio.cpp` | AJM (ATRAC9 con `host/third_party/atrac9`, MIT) y AudioOut (WASAPI en estéreo). `--mute`: sin altavoces; `--wav`: guarda la mezcla en `out/audio.wav` |
 | `pad.cpp` | Mando de Xbox o compatible (XInput), con vibración; solo con la ventana en primer plano |
 | `ime.cpp` | Teclado en pantalla: el cuadro para escribir el nombre, dibujado con Direct2D sobre la imagen |

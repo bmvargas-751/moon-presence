@@ -20,7 +20,7 @@ constexpr u32 kChord = kTouch | kOptions;  // Back + Start en el mando de Xbox
 constexpr u32 kMark = kTouch | 0x400;      // Back + LB: «aquí hay un fallo» (#58). Mejor Back primero: LB solo ya llega al juego
 
 // ---- Lo que se guarda: settings.ini, «clave = valor» por línea
-enum { kWindow, kMonitor, kFps, kAniso, kBlur, kAberration, kSound, kRes, kScale, kSaved };
+enum { kWindow, kMonitor, kFps, kAniso, kBlur, kAberration, kSound, kRes, kScale, kButtons, kSaved };
 struct Setting { const char* key; const char* note; };
 const Setting kSettings[kSaved] = {
     {"window", "0: sin bordes, a toda la pantalla; 1: en una ventana"},
@@ -32,19 +32,21 @@ const Setting kSettings[kSaved] = {
     {"background_sound", "con la ventana en segundo plano, suena: 1 o 0"},
     {"resolution", "alto de la imagen del juego, en 16:9, al volver a abrir: 1080 o 1440 (2160, en pruebas)"},
     {"scaling", "si la ventana no es del tamaño del juego: 0, la escala Windows; 1, el port, más nítida"},
+    {"buttons", "iconos de botones: auto (según el mando), xbox o ps4"},
 };
+const char* const kButtonNames[3] = {"auto", "xbox", "ps4"};
 int g_val[kSaved];
 
 void from_opt() {
     g_val[kWindow] = g_opt.window, g_val[kMonitor] = g_opt.monitor, g_val[kFps] = g_opt.flip_mode == 2 ? 60 : 30;
     g_val[kAniso] = g_opt.anisotropy, g_val[kBlur] = g_opt.motion_blur, g_val[kAberration] = g_opt.aberration, g_val[kSound] = g_opt.background_sound;
-    g_val[kRes] = g_opt.height, g_val[kScale] = g_opt.scaling;
+    g_val[kRes] = g_opt.height, g_val[kScale] = g_opt.scaling, g_val[kButtons] = g_opt.buttons;
 }
 void to_opt() {
     g_opt.window = g_val[kWindow], g_opt.monitor = g_val[kMonitor];
     g_opt.flip_mode = g_val[kFps] == 60 ? 2 : g_opt.flip_mode == 2 ? -1 : g_opt.flip_mode;  // de 60 a 30: los modos del juego
     g_opt.anisotropy = g_val[kAniso], g_opt.motion_blur = g_val[kBlur], g_opt.aberration = g_val[kAberration], g_opt.background_sound = g_val[kSound];
-    g_opt.scaling = g_val[kScale];
+    g_opt.scaling = g_val[kScale], g_opt.buttons = g_val[kButtons];
 }
 bool valid(int i, int v) {
     switch (i) {
@@ -53,6 +55,7 @@ bool valid(int i, int v) {
     case kFps: return v == 30 || v == 60;
     case kAniso: return v == 0 || v == 2 || v == 4 || v == 8 || v == 16;
     case kRes: return v == 1080 || v == 1440 || v == 2160;
+    case kButtons: return v >= 0 && v <= 2;
     }
     return false;
 }
@@ -61,7 +64,8 @@ void save() {
     std::string text = "# Ajustes del port. Se cambian en el juego: Back + Start en el mando, o F1.\n";
     for (int i = 0; i < kSaved; i++) {
         char line[160];
-        snprintf(line, sizeof line, "%s = %d    # %s\n", kSettings[i].key, g_val[i], kSettings[i].note);
+        if (i == kButtons) snprintf(line, sizeof line, "%s = %s    # %s\n", kSettings[i].key, kButtonNames[g_val[i]], kSettings[i].note);
+        else snprintf(line, sizeof line, "%s = %d    # %s\n", kSettings[i].key, g_val[i], kSettings[i].note);
         text += line;
     }
     std::wstring tmp = g_opt.settings + L".new";  // entero o nada
@@ -106,6 +110,7 @@ void build() {
         {L"Desenfoque de movimiento", kBlur, {1, 0}, {L"Sí", L"No"}},
         {L"Aberración cromática", kAberration, {1, 0}, {L"Sí", L"No"}},
         {L"Sonido en segundo plano", kSound, {1, 0}, {L"Sí", L"No"}},
+        {L"Iconos de botones", kButtons, {0, 1, 2}, {L"Automático", L"Xbox", L"PS4"}},
         {L"Resolución (al volver a abrir)", kRes, {1080, 1440}, {L"1920×1080", L"2560×1440"}},
         {L"Salir del juego", kExit, {}, {}},
     };
@@ -197,11 +202,18 @@ void settings_load() {
     if (!f) return;
     char line[256];
     while (fgets(line, sizeof line, f)) {
-        char key[64];
-        int v;
-        if (sscanf(line, " %63[a-z_] = %d", key, &v) != 2) continue;
-        for (int i = 0; i < kSaved; i++)
-            if (!strcmp(key, kSettings[i].key) && valid(i, v)) g_val[i] = v;
+        char key[64], val[64];
+        if (sscanf(line, " %63[a-z_] = %63[a-zA-Z0-9_-]", key, val) != 2) continue;
+        for (int i = 0; i < kSaved; i++) {
+            if (strcmp(key, kSettings[i].key)) continue;
+            if (i == kButtons) {
+                for (int k = 0; k < 3; k++)
+                    if (!_stricmp(val, kButtonNames[k])) g_val[i] = k;
+            }
+            char* end = nullptr;
+            long v = strtol(val, &end, 10);
+            if (end && !*end && valid(i, int(v))) g_val[i] = int(v);
+        }
     }
     fclose(f);
     to_opt();
@@ -213,7 +225,8 @@ void menu_install() {
     std::lock_guard lock(g_lock);
     build();
     std::string line;
-    for (int i = 0; i < kSaved; i++) line += std::string(" ") + kSettings[i].key + "=" + std::to_string(g_val[i]);
+    for (int i = 0; i < kSaved; i++)
+        line += std::string(" ") + kSettings[i].key + "=" + (i == kButtons ? kButtonNames[g_val[i]] : std::to_string(g_val[i]));
     logf("ajustes%s:%s", g_opt.settings.empty() ? " (sin archivo)" : "", line.c_str());
     o_blur = reinterpret_cast<Fn>(hook_function(0xBB3870, reinterpret_cast<void*>(h_blur)));
     o_aberration = reinterpret_cast<Fn>(hook_function(0xBB37A0, reinterpret_cast<void*>(h_aberration)));
@@ -275,12 +288,13 @@ void menu_draw(ID3D11Texture2D* back) {
     struct Line { std::wstring label, value; bool arrows; };
     std::vector<Line> lines;
     int row;
+    bool xbox = icons_use_xbox();
     {
         std::lock_guard lock(g_lock);
         if (!g_open) return;
         for (const Row& r : g_rows) {
             int at = current(r);
-            std::wstring value = r.setting == kExit ? (g_confirm && &r == &g_rows[size_t(g_row)] ? L"Pulsa A otra vez" : L"")
+            std::wstring value = r.setting == kExit ? (g_confirm && &r == &g_rows[size_t(g_row)] ? (xbox ? L"Pulsa A otra vez" : L"Pulsa ✕ otra vez") : L"")
                                  : at < 0 ? std::wstring(L"Personalizado") : r.names[size_t(at)];
             lines.push_back({r.label, value, r.setting != kExit});
         }
@@ -331,8 +345,8 @@ void menu_draw(ID3D11Texture2D* back) {
         std::wstring value = lines[i].arrows && on ? L"‹  " + lines[i].value + L"  ›" : lines[i].value;
         write(value, text, DWRITE_TEXT_ALIGNMENT_TRAILING, l + w / 2, y, l + w - 48, y + line, on ? white : dim);
     }
-    write(L"Cruceta: elegir y cambiar     A: aceptar     B: cerrar", text, DWRITE_TEXT_ALIGNMENT_CENTER, l, t + h - 70, l + w, t + h - 20,
-          D2D1::ColorF(0.55f, 0.55f, 0.55f));
+    write(xbox ? L"Cruceta: elegir y cambiar     A: aceptar     B: cerrar" : L"Cruceta: elegir y cambiar     ✕: aceptar     ○: cerrar",
+          text, DWRITE_TEXT_ALIGNMENT_CENTER, l, t + h - 70, l + w, t + h - 20, D2D1::ColorF(0.55f, 0.55f, 0.55f));
     if (HRESULT hr = rt->EndDraw(); FAILED(hr)) complain("menú: Direct2D %08lx", hr);
     brush->Release(), rt->Release(), surface->Release();
 }
