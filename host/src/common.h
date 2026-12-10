@@ -59,6 +59,7 @@ struct Options {
     std::wstring out;       // run.log y secuencias
     Trace trace = Trace::First;
     std::string stop_at;    // termina con código 0 al llamar a esta función
+    std::wstring shader_pak;  // prueba: un .pak cuyos shaders sustituyen a los de los módulos
     std::string snap_ps;    // depuración: en el volcado, las constantes de los dibujos con este PS (principio de su clave), en el momento de dibujar
     std::string dump_on;    // depuración: volcado del primer fotograma en que se dibuja con este PS (principio de su clave), pasado el segundo 45
     std::string count_ps;   // depuración: cuántos dibujos con este PS (principio de su clave) ejecuta cada fotograma; una línea cuando cambia

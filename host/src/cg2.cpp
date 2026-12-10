@@ -254,8 +254,8 @@ void complain(const char* fmt, ...) {
 
 // ---- Shaders traducidos (shaders.pak, de tools/shaders).
 static std::map<std::string, std::vector<u8>> g_pak;
-static void load_pak(const wchar_t* name) {
-    std::wstring path = g_opt.modules + L"\\" + name;
+static void load_pak(const wchar_t* name, bool replace = false) {  // replace: sus shaders sustituyen a los ya cargados
+    std::wstring path = replace ? name : g_opt.modules + L"\\" + name;
     FILE* f = _wfopen(path.c_str(), L"rb");
     if (!f) return logf("D3D: falta %ls", path.c_str());
     std::vector<u8> all;
@@ -267,7 +267,10 @@ static void load_pak(const wchar_t* name) {
         u32 size;
         memcpy(&size, &all[at + 12], 4);
         if (at + 16 + size > all.size()) break;
-        g_pak.emplace(std::string(reinterpret_cast<char*>(&all[at]), 12), std::vector<u8>(&all[at + 16], &all[at + 16] + size));
+        std::string key(reinterpret_cast<char*>(&all[at]), 12);
+        std::vector<u8> code(&all[at + 16], &all[at + 16] + size);
+        if (replace) g_pak.insert_or_assign(key, std::move(code));
+        else g_pak.emplace(key, std::move(code));
         at += 16 + size;
     }
     fclose(f);
@@ -2364,6 +2367,7 @@ void cg2_install() {
     load_pak(L"yebis.pak");     // posproceso: los de DS3 PC (tools/shaders/yebis.py)
     load_pak(L"yebis-bb.pak");  // y los que cambiaron, traducidos de BB
     load_pak(L"eboot.pak");     // Scaleform y sueltos del eboot (tools/shaders/embedded.py)
+    if (!g_opt.shader_pak.empty()) load_pak(g_opt.shader_pak.c_str(), true);  // --shader-pak (prueba)
     create_device();
     make_args();
     size_t done = 0;

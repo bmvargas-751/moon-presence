@@ -1481,10 +1481,32 @@ Los destellos dorados del suelo mojado de `zone2` desaparecen en fotogramas suel
   - En y y en profundidad no coincide.
   - Con la cámara quieta, la cascada 1 del agua alterna cada fotograma entre `-6,9` y `-1,6` px; su dibujo al atlas no cambia.
   - Girando, el desvío salta: en la cascada 2, de `-88` a `-5` px. En profundidad, hasta `-0,031`.
-  - Siguiente: de dónde saca el juego esa matriz para la vista principal.
+  - No es la causa: ver «la sombra descartada», más abajo.
 - Por ver también: si en PS4 pasa igual al girar a media velocidad.
 
 Herramientas: `pad.sh - dump,mid,burst` vuelca a mitad del giro y `frame.txt` lleva el número de cada Present. En el registro, «ráfaga N: X ms». `--count-ps espejo`. La carpeta `burst` se crea en cada orden. `flicker.py` cuenta las caídas de brillo. Los dos fotogramas de un volcado no se separan limpios en `frame.txt`: las listas del siguiente se graban antes del Present. `trip.sh --check --warp --no-draw`: `todo bien`.
+
+### 2026-12-10 — Parpadeo del agua: la sombra descartada (#54, sin causa)
+
+Nueva opción `--shader-pak RUTA`: los shaders de un `.pak` de `bbfxc.exe` sustituyen a los de los módulos. Ráfagas de `4000` ms girando a `50` en `zone2`, contadas con `flicker.py`:
+
+| Prueba | Con brillos | Caídas |
+|---|---|---|
+| Normal | `66` | `11` |
+| Agua con la sombra forzada a «iluminado» (las 4 `SampleCmp` del atlas a `1`) | `75` | `9` |
+| Agua con la sombra forzada a «en sombra» (a `0`) | `0` | `0` |
+| `--null-srv 54` (reflejo plano, `960x540`) | `96` | `8` |
+| `--null-srv 55` (copia del color de la escena) | `70` | `10` |
+| `--null-srv 30,31` (cubemap) | `82` | `10` |
+| `--null-srv 56` (copia de la profundidad) | `0` | `0` |
+| Sin `GXFfxtessellateSoftTexture` (`00060c009865c971` con `discard`) | `70` | `10` |
+
+- La sombra y su matriz no causan las caídas: con la sombra forzada siguen. El desvío de `FC_ProjSpaceToShadowMatrix` medido antes es real, pero no es esto.
+- En la caída, los destellos bajan a la vez en toda la mitad de abajo, y el suelo mojado se ve liso y azulado.
+- `--snap-ps` del agua y de tres PS del G-buffer en un par con caída (`1971`: `73`, `1972`: `15`): el suelo y el agua usan la misma `cbSceneParam` en los dos fotogramas. Solo difieren los dibujos del reflejo, que llevan plano de recorte.
+- La copia de profundidad que lee el agua (`t56`) se hace en el mismo punto en todos los fotogramas, tras todos los dibujos del G-buffer salvo `2`.
+- Las constantes del agua que cambian entre fotogramas cambian igual en los pares con caída y sin ella. Las filas con basura (`b1` fila `6`, `b5` fila `7`, `b6` filas `6`–`12`) no las lee el shader de BB.
+- Sin `t56` no queda ningún destello. El agua mezcla según la profundidad del suelo que tiene debajo.
 
 ### 2026-12-10 — Pruebas de cierre de la noche
 

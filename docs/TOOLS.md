@@ -97,6 +97,7 @@ host/run.sh --gpu-marks …           # si la GPU se cae, dice por qué dibujo i
 host/run.sh --counts …              # valor de cada contador de partículas en cada paso, a out/counts.txt
 host/run.sh --all-visible …         # las consultas de visibilidad dicen siempre «visible» (prueba)
 host/run.sh --snap-ps CLAVE,… …       # en el volcado, constantes del PS y del VS y vértices (desde su desplazamiento) de cada dibujo con ese PS, al dibujarlo; 1 KB por búfer, y la pila del juego que llega al dibujo
+host/run.sh --shader-pak RUTA …    # prueba: los shaders de ese .pak (bbfxc.exe CARPETA PAK, con su list.tsv) sustituyen a los de los módulos
 host/run.sh --null-srv 30,31 …      # esas ranuras de textura, vacías en todas las etapas (prueba)
 host/run.sh --dump-on CLAVE …       # vuelca el primer fotograma en que se dibuja con ese PS, pasado el segundo 45. Con --snap-ps, además, los
                                     # vértices en la memoria del juego al dibujar y al cerrar la lista (líneas «JUEGO vb» de frame.txt)

@@ -168,6 +168,7 @@ static const Option kOptions[] = {
     {L"--dump-at", Arg::Real, "SEGUNDOS", "a ese segundo, todo lo que recibe D3D11 en dos fotogramas: OUT\\frame.txt y OUT\\rt", [](auto& v) { g_opt.dump_at = _wtof(v.c_str()); }},
     {L"--dump-on", Arg::Text, "CLAVE", "el mismo volcado, en el primer fotograma con ese PS (pasado el segundo 45)", [](auto& v) { g_opt.dump_on = ascii(v); }},
     {L"--snap-ps", Arg::Text, "CLAVE,…", "en el volcado, constantes y vértices de cada dibujo con esos PS (separados por comas), tal como están al dibujar", [](auto& v) { g_opt.snap_ps = ascii(v); }},
+    {L"--shader-pak", Arg::Text, "RUTA", "los shaders de ese .pak (de bbfxc.exe) sustituyen a los de los módulos (prueba)", [](auto& v) { g_opt.shader_pak = v; }},
     {L"--count-ps", Arg::Text, "CLAVE", "cuántos dibujos con ese PS ejecuta cada fotograma; una línea cuando cambia", [](auto& v) { g_opt.count_ps = ascii(v); }},
     {L"--null-srv", Arg::Text, "N,M…", "esas ranuras de textura (0 a 63), vacías en todas las etapas (prueba)", [](auto& v) {
          for (const wchar_t *e, *p = v.c_str(); *p; p = *e ? e + 1 : e)
