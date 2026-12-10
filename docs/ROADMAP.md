@@ -212,6 +212,18 @@ Sesiones de 4 h: una ruta fija (Yharnam Central → Catedral, ida y vuelta) y ot
 
 Sustituir funciones de BB por C++ propio, una a una, con pruebas diferenciales: misma entrada → misma salida que el original. Es el camino hacia un port de código fuente.
 
+### Fase 10 — DLC y actualizaciones
+
+The Old Hunters, los DLC pequeños y la actualización del juego, extraídos de tu copia a `~/bb-work`. El host responde a `sceAppContent*` con lo extraído (#65).
+
+**Puerta:** con el DLC puesto, el juego lo reconoce y la zona de The Old Hunters se puede jugar; sin él, todo sigue igual.
+
+### Fase 11 — Online (lo último)
+
+Hoy se juega sin conexión. Sin los servidores de PSN: un servidor propio para quienes jueguen con el port. Primero mensajes, manchas de sangre y fantasmas; después cooperativo e invasiones (#66).
+
+**Puerta:** dos PC con el port ven los mensajes y las manchas de sangre del otro, y pueden jugar juntos.
+
 ---
 
 ## 5. Escala, sin adornos
