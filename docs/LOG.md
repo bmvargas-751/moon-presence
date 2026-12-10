@@ -1541,8 +1541,10 @@ En `live.sh zone2`: `s circle,tap 1500`, `a circle,tap 1500` y `d circle,tap,mid
 
 | Descartado | Cómo |
 |---|---|
-| Partículas con vértices copiados (`GXFfxtessellateSoftTexture`, `GXFfxtessellateTexture`, `GXFfxsoftTexture`, `GXFfxtexture`, `GXFfxsoftTextureGlowD`) | Proyectadas con la ViewProj de su `vsb0`: ninguna cae sobre el anillo. Las salpicaduras sí caen en los pies |
+| Que los vértices del juego pongan el anillo en el aire | Proyectados con la ViewProj de su `vsb0` (`GXFfxtessellateSoftTexture`, `GXFfxtessellateTexture`, `GXFfxsoftTexture`, `GXFfxtexture`, `GXFfxsoftTextureGlowD`): ninguno cae sobre el anillo |
 | `GXFlver_Col_Fwd_[A]` y `GXFlver_Col_FwdSSdw` | Teñidos con `--shader-pak`: el anillo sigue blanco |
+
+Lo pinta `GXFfxtexture` (PS `00050c008ddf2c83`, VS `02030c001134804d`): teñido de cian solo ese PS, el anillo sale como un disco plano de ocho lados, a media altura delante de la pared. En el volcado, los vértices copiados de sus `12` dibujos (tiras de `4` u `8`, de `56` bytes) proyectan junto a los pies, sobre el agua, donde debería estar. Sin medir: por qué la GPU lo dibuja en otro sitio (qué vértices lee el VS, o qué más suma a la posición).
 
 Datos en `~/bb-work/compare/54-roll`.
 
