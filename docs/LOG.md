@@ -1648,3 +1648,62 @@ Lo que dicen los guiones del juego: la opción del regalo es el botón de acció
 | Referencias a indicadores | eventos `12.653`, parámetros `7.531`, conversaciones `2.478`, código `130` |
 
 Prueba, la pregunta del #65: `flow.py text` con el texto de la opción del regalo da, sin más, el botón `6025`, la entidad y su sitio en el Sueño, el evento `12105064` con sus condiciones, y que `6900` lo escribe el código (`0x801fb556c`, `6900 + n`). `flow.py lot 10040` da el objeto de entrada a The Old Hunters y el evento que lo entrega (`12101028`); este pide `9801`, que solo leen los eventos: lo pondrá el código con un número calculado, que la herramienta aún no sigue.
+### 2026-12-10 — Iconos de botones de Xbox (#64)
+
+- **Dónde salen (BB 1.09, `941f887a…5ae7`):** los `20` iconos de botones (`KG_OK`, `KG_Cancel`, `KG_R_L`, `KG_R_U`, `KG_L1`–`R3`, `KG_LS`/`RS`, `KG_Start`, `KG_TP_L`/`R`, `KG_L_*`) viven en `menu/common.tpf.dcx` como texturas `32×32` BC7 (`DXGI_FORMAT_BC7_UNORM`, `1` mip, `1024` bytes, modo `13`). Los `.gfx` no incrustan imágenes; `69` menús los referencian y el eboot (`0x801ae62f0` y vecinas) y `menu.msgbnd.dcx` (incluido el aviso de acción `17300`) los insertan con `<img src='KG_...' vspace='-8'>`. En BB sigue la convención japonesa: `KG_OK` es círculo (`B`) y `KG_Cancel` es cruz (`A`).
+- **DS3 PC (`1.15.2.0`, `ef5e07c5…498c`):** usa los mismos nombres `KG_*` en `/menu/01_common.tpf.dcx` con los iconos de Xbox (dejando `KG_PS4_*` sin usar) y formatea `<img src='img://%s' vspace='-8'>` en `0x140a675a0` → `0x140a670c0` → `0x140a64d90` (emparejada con BB `0x801ae7270`).
+- **Implementación:** `host/src/icons.cpp` identifica los `15` `KG_*` específicos de PS4 (dejando intacta la cruceta `KG_L_*`) por su huella FNV-1a de `64` bits en `Dev_CreateTexture2D`, genera los `15` iconos de Xbox en el host (`128×128` con cadena completa de mips, `B8G8R8A8_TYPELESS` con vistas `UNORM` y `sRGB`, dibujados con Direct2D/DirectWrite sin assets externos) y `scaleform.cpp` sustituye la vista en vivo. Nueva opción `buttons = auto|xbox|ps4` en `settings.ini`, fila «Iconos de botones» en el menú del host y `--buttons auto|xbox|ps4` en línea de órdenes; `pad.cpp` expone `pad_kind()` para que `auto` elija Xbox con XInput y PS4 con mando de Sony o sin mando.
+
+| Prueba (en worktree aislado, sin tocar la gráfica) | Resultado |
+|---|---|
+| `--selftest` | `35` comprobaciones, `0` mal |
+| Viaje Sueño → clínica con `--check --warp --no-draw --buttons xbox` | `0` caídas, `894` archivos de la clínica, `30,0` fps, `0` avisos de `CHECK`, `0` tramos con dibujos saltados; `15/15` `KG_*` identificados y `15/15` iconos generados |
+| Capturas en `--warp` (`Inventario`, `Sistema`, menú del host y cambio en vivo Xbox ↔ PS4) | `A: Aceptar`, `B: Volver`, `X: Mostrar`, `Y: Alternar estadíst.`, `❐: Controles`, y vuelta instantánea a iconos de PS4 al cambiar en el menú; `settings.ini` guarda `buttons = xbox` / `ps4` |
+
+Pendiente al quedar libre la gráfica: `trip.sh`, `newgame.sh`, `install.sh` y comprobar `buttons = auto` con el mando de Xbox real.
+
+### 2026-12-10 — Iconos de Xbox: el aviso de acción y el candado (#64, revisión del PR #72)
+
+- **Lo que faltaba:** en una marca del usuario, el aviso de acción «Ver notas» seguía con la cruz de PS4. Ese fotograma no usa ninguna textura de `32×32`, así que la cruz no sale de `KG_Cancel`, sino de un atlas. Dos atlas BC7 de `menu/common.tpf.dcx` traen botones dibujados: el de `1024×512` del HUD (círculo, cruz y `L3`) y uno de `1024×1024` (círculo, triángulo y cruz). Se volcaron las `1363` texturas BC7/BC1 de 256 o más que carga el viaje Sueño → clínica y se buscaron discos de 20 a 34 píxeles: no hay ningún otro botón.
+- **Arreglo:** `icons.cpp` reconoce los dos atlas por la huella FNV-1a de su nivel 0 destejido. La primera vez que hacen falta con iconos de Xbox, crea una copia con esos 6 recuadros recodificados en BC7 (modo 6), con el estilo de los originales: disco gris y letra en color, sin aro. Con aro, un bloque de modo 6 no da para tres colores. Medido con el decodificador de Pillow: sin aro, error medio de `0,13` a `0,53`; con aro, error máximo de `206` y manchas en el borde.
+- **Candado:** `build_all()` dibujaba con Direct2D sobre una superficie de `g_dev` fuera de `g_imm_lock`, desde el hilo del juego. Ahora dibuja en un dispositivo WARP propio, que no toca el contexto inmediato. Cada icono se genera cuando se pide, de uno en uno. El aviso «15 de 15» contaba las veces que se veía un icono; ahora cuenta iconos distintos.
+
+| Prueba | Resultado |
+|---|---|
+| `--selftest` | `35` comprobaciones, `0` mal |
+| `trip.sh --check --warp --no-draw` | todo bien: `0` caídas, `894` archivos de la clínica, `30,0` fps; se reconocen los `15` `KG_*` y los `2` atlas |
+| `trip.sh --buttons xbox` | todo bien: `0` caídas, `894` archivos, `29,9` fps, `0` tramos con dibujos saltados; WARP listo en `6` ms y los atlas en `16` y `5` ms; en la lápida, «A» en el aviso de acción |
+| `newgame.sh --buttons xbox` (compilación anterior al círculo del segundo atlas) | todo bien: `362` s, `1` tramo por debajo de 29 fps, `0` con dibujos saltados, ninguna captura negra; en el creador, «A: OK» y «B: Return» |
+
+Pendiente: `buttons = auto` con el mando real y los menús que el viaje no carga, como los `menu_knowledge_*`.
+
+### 2026-12-10 — Capa de depuración: fps, tiempos y memoria encima del juego (#73)
+
+Fila nueva en el menú del host, «Depuración», con tres valores: No, FPS y Completo. Se guarda en `settings.ini` (`overlay`) y, para las pruebas, se pasa con `--overlay 0|1|2`. Se dibuja con Direct2D arriba a la izquierda, encima de la imagen y debajo del menú. Con «FPS» se ven los fotogramas del último segundo y su tiempo medio. Con «Completo», además, una barra por cada uno de los últimos 240 fotogramas (de 0 a 50 ms, con una raya en lo que debería durar), el peor del segundo, los que pasan de 40 ms, los dibujos por fotograma, la memoria (en uso, privada y de la gráfica), los recursos vivos y lo que cuesta la propia capa. Las cifras las mide siempre `telemetry.cpp`; la capa solo las lee. Al principio se creaba cada fotograma la superficie de Direct2D sobre la imagen y eso costaba `1,66 ms`. Ahora se guarda de un fotograma al siguiente y se suelta antes de `ResizeBuffers`.
+
+| Prueba | Resultado |
+|---|---|
+| `--selftest` | `35` comprobaciones, `0` mal |
+| `trip.sh --check --warp --no-draw --overlay 2` | todo bien: `0` caídas, `894` archivos de la clínica, `29,9` fps; con WARP, la capa cuesta `11,2 ms` |
+| `trip.sh --overlay 2 --buttons xbox` | todo bien: `0` caídas, `894` archivos, `30,0` fps; la capa, `0,37 ms` |
+| Menú en vivo (`live.sh dream` y `step.sh`) | «Depuración» pasa de No a FPS y a Completo, y la capa sale en el momento; con la superficie guardada, `0,49`–`0,53 ms` |
+| `newgame.sh --overlay 2 --buttons xbox` | todo bien: `372` s, `1` tramo por debajo de 29 fps, `0` con dibujos saltados, ninguna captura negra; la capa se ve en el título, los vídeos, el creador y el juego |
+
+### 2026-12-10 — Menú de opciones: qué está activo y cuándo se aplica cada cosa (#75)
+
+Al probar el PR #72, el usuario eligió 2560×1440 y siguió jugando a 1080 sin saberlo: la resolución solo cambia al volver a abrir el juego. Todo lo demás se aplica al momento. El anisótropo también, porque entra en la clave de la caché de muestreadores; el desenfoque, la aberración, el sonido, los iconos y la capa se miran en cada uso.
+
+- Debajo de la tabla, una línea dice qué hace la fila elegida y cuándo se aplica, con el estado de ahora. Por ejemplo: «El juego se dibuja a 1920×1080 y se ve a 1280×720: lo estira Windows».
+- Lo pendiente va en ámbar y lleva «al volver a abrir» al lado. Si «Escalado de la imagen» no hace nada (la ventana es del tamaño del juego), lleva «ahora no hace nada».
+- Sí, en verde; No, en gris. «Iconos de botones» en Automático dice qué ha elegido: «Automático · Xbox».
+- En la capa de depuración, el tamaño del juego, el de la pantalla y quién escala (`imagen 1920×1080 → 1280×720 (Windows)`). La resolución pendiente va en ámbar.
+
+| Prueba | Resultado |
+|---|---|
+| `--selftest` | `35` comprobaciones, `0` mal |
+| Menú en vivo (`live.sh dream` y `step.sh`) | Resolución a 2560×1440: en ámbar con «al volver a abrir», y la capa dice `al volver a abrir: 2560×1440`; escalado, iconos y depuración, con su explicación |
+| `trip.sh --check --warp --no-draw --overlay 2` | todo bien: `0` caídas, `894` archivos de la clínica, `29,9` fps |
+| `trip.sh --overlay 2 --buttons xbox` | todo bien: `0` caídas, `894` archivos, `30,0` fps |
+| `newgame.sh --overlay 2 --buttons xbox` | todo bien |
+
+Lo que vio el usuario en esa sesión va aparte: la niebla cortada en la zona de agua, en el #54, y los tirones del lobo a 60 fps, en el #74.

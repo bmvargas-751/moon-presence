@@ -38,11 +38,13 @@ PadState pad_from_xinput(const XINPUT_GAMEPAD& g) {
 
 static std::mutex g_pad_lock;
 static PadState g_pad;
+static std::atomic<PadKind> g_pad_kind{PadKind::None};
 static std::atomic<u32> g_rumble;  // motor grande | pequeño << 8
 PadState pad_now() {
     std::lock_guard lock(g_pad_lock);
     return g_pad;
 }
+PadKind pad_kind() { return g_pad_kind.load(std::memory_order_relaxed); }
 void pad_rumble(u8 large, u8 small) { g_rumble = large | small << 8; }
 
 static DWORD WINAPI pad_thread(void*) {
@@ -57,6 +59,7 @@ static DWORD WINAPI pad_thread(void*) {
         if (index >= 0 && get(index, &s)) logf("mando: desconectado"), index = -1;
         for (int i = 0; index < 0 && i < 4; i++)
             if (!get(i, &s)) logf("mando: XInput %d", index = i), sent = 0;
+        g_pad_kind.store(index >= 0 ? PadKind::Xbox : PadKind::None, std::memory_order_relaxed);
         bool active = index >= 0 && window_focused();  // en segundo plano, quieto
         PadState p = active ? pad_from_xinput(s.Gamepad) : PadState{};
         {

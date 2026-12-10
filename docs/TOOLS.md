@@ -119,6 +119,7 @@ host/run.sh --hitches …             # en cada fotograma de más de 60 ms, una 
                                     # dentro de los ganchos del host (los que más) y una captura out/slow-T.bmp con su brillo medio; cada 10 s, el host
                                     # por fotograma; y una miniatura por segundo en out/timeline
 host/run.sh --flip-mode 2 …         # el modo de volcado del juego (Game.FlipMode): 2 = 60 fps; sin la opción, el 4 (30 fps)
+host/run.sh --overlay 2 …           # capa de depuración (#73), como «Depuración» en el menú: 1, fps; 2, además tiempos de fotograma, dibujos y memoria
 host/run.sh --settings RUTA …       # los ajustes del menú del host (Back + Start o F1); con --play, el settings.ini junto al ejecutable. La línea de órdenes manda
 host/run.sh --resolution 2560x1440 … # a qué tamaño dibuja el juego (de 640x360 a 7680x4320; por defecto 1920x1080). 4K aún falla (#48)
 host/run.sh --yebis-off bb37f0:1 …   # pruebas: pone a 0 el argumento N de esas funciones (RVA:N, hasta 6), para ver qué efecto de YEBIS enciende cada interruptor
@@ -174,9 +175,11 @@ host/test/install.sh                # pasa lo probado a lo que se juega, con cop
 | `cg2.cpp`, `cg2.h` | `CoreGraphics2` sobre D3D11: cada objeto del juego tiene un gemelo, y el estado se lee de `GuestState` al dibujar |
 | `yebis.cpp` | Posproceso: la capa D3D11 del eboot, repetida en el D3D11 de verdad, con los shaders de DS3 PC |
 | `scaleform.cpp` | Título, menús e interfaz: estado que Scaleform fija en su contexto de Gnm, repetido en D3D11 |
+| `icons.cpp` | Iconos de botones de Xbox (#64): identifica por huella los `KG_*` y dos atlas de `common.tpf.dcx` con botones dibujados. Los iconos se dibujan con Direct2D/DirectWrite sobre WARP (en los atlas, recodificados en BC7) y `scaleform.cpp` cambia la vista en vivo según `buttons` y el mando |
 | `audio.cpp` | AJM (ATRAC9 con `host/third_party/atrac9`, MIT) y AudioOut (WASAPI en estéreo). `--mute`: sin altavoces; `--wav`: guarda la mezcla en `out/audio.wav` |
 | `pad.cpp` | Mando de Xbox o compatible (XInput), con vibración; solo con la ventana en primer plano |
 | `ime.cpp` | Teclado en pantalla: el cuadro para escribir el nombre, dibujado con Direct2D sobre la imagen |
+| `overlay.cpp` | Capa de depuración (#73): arriba a la izquierda, los fps y, en «Completo», el tiempo de los últimos 240 fotogramas, los dibujos, la memoria y los recursos vivos; las cifras, de `telemetry.cpp` |
 | `telemetry.cpp` | Cada segundo, una línea en `out/telemetry.csv`: fotogramas (y cuántos pasan de 40 ms), memoria (también la mapeada por el juego y, con `--census`, la de los montones de Windows), memoria de la gráfica, recursos vivos por tipo y shaders creados. El resumen va a `out/telemetry.txt` cada 10 s y al cerrar: tiempos de fotograma, el 1 % peor y la pendiente de la memoria. También jugando; cada sesión pisa la anterior |
 | `check.cpp` | `--check`: compara lo enlazado con lo que declaran los shaders (tipos, enlaces entre etapas, vistas, vértices, destinos) |
 | `detile.cpp`, `hook.cpp` | Texturas de PS4 a lineales; ganchos sobre funciones del eboot |

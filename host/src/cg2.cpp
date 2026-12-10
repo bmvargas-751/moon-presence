@@ -505,7 +505,9 @@ HOOK(Dev_CreateTexture2D) {
     }
     if (FAILED(hr)) complain("CreateTexture2D %ux%u formato %u bind %x: %08lx", d.Width, d.Height, d.Format, d.BindFlags, hr);
     if (tex && subs.empty() && !(d.BindFlags & D3D11_BIND_DEPTH_STENCIL) && d.SampleDesc.Count == 1) zero_later(tex, d);
-    put(guest, Kind::Texture, tex)->tex = d;
+    Twin* t = put(guest, Kind::Texture, tex);
+    t->tex = d;
+    if (data && extra && extra[1]) t->icon = icon_identify(d, *PTR(u32, guest + 0x40), *PTR(u32, guest + 0x2C), static_cast<const u8*>(data->pSysMem), subs.empty() ? nullptr : &subs[0]);
     if (u64(__builtin_return_address(0)) == 0x8026D66D7) g_back = guest;  // la crea CGSwapChain
     return 0;
 }
@@ -2179,6 +2181,7 @@ static bool scale_resize() {
     bool sharp = g_opt.scaling == 1 && cw >= 64 && ch >= 64 && (cw != UINT(g_opt.width) || ch != UINT(g_opt.height)) && scale_ready();
     UINT w = sharp ? cw : UINT(g_opt.width), h = sharp ? ch : UINT(g_opt.height);
     if (w != g_swap_w || h != g_swap_h) {
+        overlay_release();  // ResizeBuffers falla si alguien guarda una referencia a la imagen
         HRESULT hr = g_swap->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0);
         static int told;
         if (SUCCEEDED(hr)) g_swap_w = w, g_swap_h = h;
@@ -2244,7 +2247,7 @@ HOOK(Swap_Present) {
     if (back) back->AddRef();
     Twin* t = twin(g_back);
     if (back && t && t->obj) g_imm->CopyResource(back, static_cast<ID3D11Resource*>(t->obj));
-    if (back) ime_draw(back), menu_draw(back);
+    if (back) ime_draw(back), overlay_draw(back), menu_draw(back);
     if (swap && scaled) scale_draw(swap);
     u32 n = ++g_presents;
     read_shots();
@@ -2310,6 +2313,13 @@ HOOK(Swap_Present) {
     return r;
 }
 bool window_focused() { return g_window && GetForegroundWindow() == g_window; }
+void window_output(u32& w, u32& h, int& scaler) {
+    RECT rc{};
+    if (g_window) GetClientRect(g_window, &rc);
+    w = u32(rc.right - rc.left), h = u32(rc.bottom - rc.top);
+    if (!w || !h) w = u32(g_opt.width), h = u32(g_opt.height);
+    scaler = w == u32(g_opt.width) && h == u32(g_opt.height) ? 0 : g_swap_w == w && g_swap_h == h ? 2 : 1;  // la cadena, del tamaño de la ventana: escala el host
+}
 void window_type(const wchar_t* text) {
     for (; g_window && *text; text++) PostMessageW(g_window, WM_CHAR, *text, 1);
 }

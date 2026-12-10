@@ -1,5 +1,5 @@
 // bbnative --selftest: prueba las funciones de libkernel tal como las llama el juego (por nombre y con su ABI).
-#include "common.h"
+#include "cg2.h"
 
 #include <windows.h>
 #include <xinput.h>
@@ -187,8 +187,22 @@ static void pad() {
     check(touch.buttons == 0x100000 && touch.touch == 2, "mando: Back + RB es el panel táctil derecho, sin atacar");
 }
 
+static void icons() {
+    D3D11_TEXTURE2D_DESC d{32, 32, 1, 1, DXGI_FORMAT_BC7_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    u8 zero[1024]{};
+    check(icon_identify(d, 13, 1024, zero, nullptr) == 0, "iconos: datos a cero no coinciden con ningún KG_*");
+    int saved = g_opt.buttons;
+    g_opt.buttons = 1;
+    bool on = icons_use_xbox();
+    g_opt.buttons = 2;
+    bool off = !icons_use_xbox();
+    g_opt.buttons = saved;
+    check(on && off, "iconos: buttons = xbox fuerza Xbox y buttons = ps4 fuerza PS4");
+}
+
 int run_selftest() {
     pad();
+    icons();
     threads();
     events();
     memory();

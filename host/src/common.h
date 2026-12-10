@@ -101,6 +101,9 @@ struct Options {
     bool aberration = true;         // aberración cromática del posproceso
     bool background_sound = true;   // con la ventana en segundo plano, suena
     int scaling = 0;                // la imagen, si la ventana no es del tamaño del juego: 0, la escala Windows; 1, el host, nítida (#44)
+    int buttons = 0;                // iconos de botones (#64): 0, según el mando (auto); 1, Xbox; 2, PS4
+    int overlay = 0;                // capa de depuración (#73): 0, no; 1, fps; 2, fps, tiempos de fotograma, dibujos y memoria
+    int next_height = 0;            // la resolución elegida en el menú: la de height hasta volver a abrir el juego (#75)
 };
 extern Options g_opt;
 extern std::atomic<bool> g_live_dump, g_live_shot, g_live_burst;  // system.cpp: pide guardar la pantalla; burst, cada fotograma mientras dure la orden
@@ -111,13 +114,16 @@ struct PadState {  // pad.cpp: el mando, con los valores de la PS4
     u8 l2 = 0, r2 = 0;
     u8 touch = 0;  // dedo en el panel: 1 a la izquierda, 2 a la derecha
 };
+enum class PadKind : u8 { None, Xbox, Sony };
 void pad_start();
 std::string audio_report();  // audio.cpp: línea de estado
 PadState pad_now();
+PadKind pad_kind();
 void pad_rumble(u8 large, u8 small);
 void telemetry_start();                 // telemetry.cpp: out\\telemetry.csv y telemetry.txt
 void telemetry_close(const char* why);  // el resumen, por última vez
 bool window_focused();                 // cg2.cpp
+void window_output(u32& w, u32& h, int& scaler);  // cg2.cpp: a qué tamaño se ve el juego y quién lo escala: 0, nadie; 1, Windows; 2, el host (#75)
 void window_type(const wchar_t* text);  // cg2.cpp: lo manda a la ventana como teclas (WM_CHAR)
 bool ime_input(UINT msg, WPARAM wp);    // ime.cpp: teclas de la ventana; true si las usa el cuadro de texto
 bool ime_pad(u32& buttons);             // ime.cpp: true si el cuadro de texto está abierto; quita lo que el juego no debe ver

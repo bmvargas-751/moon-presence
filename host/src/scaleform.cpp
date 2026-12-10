@@ -196,6 +196,8 @@ struct Image {
     const void* from = nullptr;  // textura de D3D11 de la que es vista
     u64 hash = 0;
     u32 frame = 0;
+    u8 icon = 0;                 // icono de botón KG_* (icons.cpp); 0 si no lo es
+    bool xbox = false;           // modo de iconos con que se resolvió en este fotograma
 };
 static u32 g_frame;
 static u64 hash_of(const u8* p, size_t n) {
@@ -210,15 +212,34 @@ static ID3D11ShaderResourceView* image(const Sharp8& t) {
     std::array<u32, 8> key;
     memcpy(key.data(), t.w, 32);
     Image& i = all[key];
-    if (i.srv && i.frame == g_frame) return i.srv;
+    bool want_xbox = icons_use_xbox();
+    if (i.frame == g_frame && i.xbox == want_xbox) {
+        if (i.icon && want_xbox) {
+            DXGI_FORMAT f = texture_format(t.w);
+            bool srgb = f == DXGI_FORMAT_BC7_UNORM_SRGB || f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+            if (ID3D11ShaderResourceView* x = icon_xbox_srv(i.icon, srgb)) return x;
+        }
+        if (i.srv) return i.srv;
+    }
     i.frame = g_frame;
+    i.xbox = want_xbox;
+    i.icon = 0;
     u32 width = (t.w[2] & 0x3FFF) + 1, height = (t.w[2] >> 14 & 0x3FFF) + 1, mips = (t.w[3] >> 16 & 15) + 1, tiling = t.w[3] >> 20 & 31;
     DXGI_FORMAT f = texture_format(t.w);
     if (!f) return nullptr;
     ID3D11Texture2D* from = nullptr;
     auto it = g_targets.find({base, width, height});
     if (it != g_targets.end()) from = it->second.tex;
-    else if (!i.tex) if (Twin* e = texture_at(base, width, height)) from = static_cast<ID3D11Texture2D*>(e->obj);
+    else if (!i.tex) if (Twin* e = texture_at(base, width, height)) {
+        from = static_cast<ID3D11Texture2D*>(e->obj);
+        if (e->icon) {
+            i.icon = e->icon;
+            if (want_xbox) {
+                bool srgb = f == DXGI_FORMAT_BC7_UNORM_SRGB || f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+                if (ID3D11ShaderResourceView* x = icon_xbox_srv(e->icon, srgb)) return x;
+            }
+        }
+    }
     auto view = [&](ID3D11Texture2D* tex) {
         if (i.srv && i.from == tex) return;
         if (i.srv) i.srv->Release(), i.srv = nullptr;

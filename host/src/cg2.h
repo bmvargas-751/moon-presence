@@ -32,6 +32,7 @@ struct Twin {
     u32 patch = 1;                  // Shader: puntos de entrada, si es un HS
     u8 targets = 0xFF;              // PixelShader: destinos a los que escribe (SV_TargetN de su firma de salida)
     u8 watched = 0;                 // Shader: su clave empieza por la de --dump-on (1) o la de --count-ps (2)
+    u8 icon = 0;                    // Texture: icono de botón KG_* (icons.cpp); 0 si no lo es
     u32 counted = 0;                // List: dibujos con el PS de --count-ps
     u16 named[16]{};                // Shader: muestreador del motor que declara From en cada ranura (named_samplers)
     u64 sent = 0, lost = 0;         // Query: dibujos del contexto, mandados y no, en el Begin
@@ -70,6 +71,10 @@ void scaleform_install();
 bool scaleform_flush();
 void scaleform_frame();
 void scaleform_report(double frames);
+// Iconos de botones de Xbox (icons.cpp, #64).
+u8 icon_identify(const D3D11_TEXTURE2D_DESC& d, u32 mode, u32 total, const u8* src, const D3D11_SUBRESOURCE_DATA* level0);
+bool icons_use_xbox();
+ID3D11ShaderResourceView* icon_xbox_srv(u8 id, bool srgb);
 // Telemetría (telemetry.cpp): lo que cuenta cg2 y el paso de cada fotograma.
 struct Cg2Counts { u32 kinds[9], made[9]; u64 gpu, gpu_shared, entries; };  // gemelos vivos y creados por tipo (Kind); memoria de la gráfica; entradas de g_twins, también sin gemelo
 void cg2_counts(Cg2Counts& c);
@@ -78,6 +83,16 @@ void telemetry_frame();
 extern std::atomic<u64> g_all_draws;  // dibujos mandados desde el arranque
 void telemetry_present_begin();  // al entrar en el Present, para --hitches
 u64 telemetry_last_frame();      // cuándo acabó el Present anterior (µs del proceso)
+struct LiveStats {               // telemetry.cpp, para la capa de depuración (#73): el último segundo completo
+    double seconds = 0;          // desde que arrancó el proceso
+    u32 fps = 0, late = 0;       // fotogramas de ese segundo; de ellos, los de más de 40 ms
+    double avg_ms = 0, max_ms = 0, draws = 0;  // tiempo medio y el peor; dibujos por fotograma
+    double ws_mb = 0, priv_mb = 0, gpu_mb = 0;  // memoria en uso, privada y de la gráfica
+    u32 textures = 0, buffers = 0, shaders = 0;  // gemelos vivos
+};
+void telemetry_live(LiveStats& s, std::vector<float>& recent);  // recent: ms de los últimos fotogramas, del más viejo al último
+void overlay_draw(ID3D11Texture2D* back);  // overlay.cpp: la capa de depuración (#73), encima de la imagen y debajo del menú
+void overlay_release();                    // suelta la imagen que guarda la capa: antes de ResizeBuffers
 // El cuadro de texto del teclado en pantalla, encima de la imagen (ime.cpp).
 void ime_draw(ID3D11Texture2D* back);
 void menu_draw(ID3D11Texture2D* back);  // menu.cpp: el menú de opciones, encima de todo
