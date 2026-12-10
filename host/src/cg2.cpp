@@ -2181,6 +2181,7 @@ static bool scale_resize() {
     bool sharp = g_opt.scaling == 1 && cw >= 64 && ch >= 64 && (cw != UINT(g_opt.width) || ch != UINT(g_opt.height)) && scale_ready();
     UINT w = sharp ? cw : UINT(g_opt.width), h = sharp ? ch : UINT(g_opt.height);
     if (w != g_swap_w || h != g_swap_h) {
+        overlay_release();  // ResizeBuffers falla si alguien guarda una referencia a la imagen
         HRESULT hr = g_swap->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0);
         static int told;
         if (SUCCEEDED(hr)) g_swap_w = w, g_swap_h = h;
@@ -2246,7 +2247,7 @@ HOOK(Swap_Present) {
     if (back) back->AddRef();
     Twin* t = twin(g_back);
     if (back && t && t->obj) g_imm->CopyResource(back, static_cast<ID3D11Resource*>(t->obj));
-    if (back) ime_draw(back), menu_draw(back);
+    if (back) ime_draw(back), overlay_draw(back), menu_draw(back);
     if (swap && scaled) scale_draw(swap);
     u32 n = ++g_presents;
     read_shots();

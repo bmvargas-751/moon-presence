@@ -1676,3 +1676,15 @@ Pendiente al quedar libre la gráfica: `trip.sh`, `newgame.sh`, `install.sh` y c
 | `newgame.sh --buttons xbox` (compilación anterior al círculo del segundo atlas) | todo bien: `362` s, `1` tramo por debajo de 29 fps, `0` con dibujos saltados, ninguna captura negra; en el creador, «A: OK» y «B: Return» |
 
 Pendiente: `buttons = auto` con el mando real y los menús que el viaje no carga, como los `menu_knowledge_*`.
+
+### 2026-12-10 — Capa de depuración: fps, tiempos y memoria encima del juego (#73)
+
+Fila nueva en el menú del host, «Depuración», con tres valores: No, FPS y Completo. Se guarda en `settings.ini` (`overlay`) y, para las pruebas, se pasa con `--overlay 0|1|2`. Se dibuja con Direct2D arriba a la izquierda, encima de la imagen y debajo del menú. Con «FPS» se ven los fotogramas del último segundo y su tiempo medio. Con «Completo», además, una barra por cada uno de los últimos 240 fotogramas (de 0 a 50 ms, con una raya en lo que debería durar), el peor del segundo, los que pasan de 40 ms, los dibujos por fotograma, la memoria (en uso, privada y de la gráfica), los recursos vivos y lo que cuesta la propia capa. Las cifras las mide siempre `telemetry.cpp`; la capa solo las lee. Al principio se creaba cada fotograma la superficie de Direct2D sobre la imagen y eso costaba `1,66 ms`. Ahora se guarda de un fotograma al siguiente y se suelta antes de `ResizeBuffers`.
+
+| Prueba | Resultado |
+|---|---|
+| `--selftest` | `35` comprobaciones, `0` mal |
+| `trip.sh --check --warp --no-draw --overlay 2` | todo bien: `0` caídas, `894` archivos de la clínica, `29,9` fps; con WARP, la capa cuesta `11,2 ms` |
+| `trip.sh --overlay 2 --buttons xbox` | todo bien: `0` caídas, `894` archivos, `30,0` fps; la capa, `0,37 ms` |
+| Menú en vivo (`live.sh dream` y `step.sh`) | «Depuración» pasa de No a FPS y a Completo, y la capa sale en el momento; con la superficie guardada, `0,49`–`0,53 ms` |
+| `newgame.sh --overlay 2 --buttons xbox` | todo bien: `372` s, `1` tramo por debajo de 29 fps, `0` con dibujos saltados, ninguna captura negra; la capa se ve en el título, los vídeos, el creador y el juego |

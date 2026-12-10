@@ -20,7 +20,7 @@ constexpr u32 kChord = kTouch | kOptions;  // Back + Start en el mando de Xbox
 constexpr u32 kMark = kTouch | 0x400;      // Back + LB: «aquí hay un fallo» (#58). Mejor Back primero: LB solo ya llega al juego
 
 // ---- Lo que se guarda: settings.ini, «clave = valor» por línea
-enum { kWindow, kMonitor, kFps, kAniso, kBlur, kAberration, kSound, kRes, kScale, kButtons, kSaved };
+enum { kWindow, kMonitor, kFps, kAniso, kBlur, kAberration, kSound, kRes, kScale, kButtons, kOverlay, kSaved };
 struct Setting { const char* key; const char* note; };
 const Setting kSettings[kSaved] = {
     {"window", "0: sin bordes, a toda la pantalla; 1: en una ventana"},
@@ -33,6 +33,7 @@ const Setting kSettings[kSaved] = {
     {"resolution", "alto de la imagen del juego, en 16:9, al volver a abrir: 1080 o 1440 (2160, en pruebas)"},
     {"scaling", "si la ventana no es del tamaño del juego: 0, la escala Windows; 1, el port, más nítida"},
     {"buttons", "iconos de botones: auto (según el mando), xbox o ps4"},
+    {"overlay", "capa de depuración: 0, no; 1, fps; 2, fps, tiempos de fotograma, dibujos y memoria"},
 };
 const char* const kButtonNames[3] = {"auto", "xbox", "ps4"};
 int g_val[kSaved];
@@ -40,13 +41,13 @@ int g_val[kSaved];
 void from_opt() {
     g_val[kWindow] = g_opt.window, g_val[kMonitor] = g_opt.monitor, g_val[kFps] = g_opt.flip_mode == 2 ? 60 : 30;
     g_val[kAniso] = g_opt.anisotropy, g_val[kBlur] = g_opt.motion_blur, g_val[kAberration] = g_opt.aberration, g_val[kSound] = g_opt.background_sound;
-    g_val[kRes] = g_opt.height, g_val[kScale] = g_opt.scaling, g_val[kButtons] = g_opt.buttons;
+    g_val[kRes] = g_opt.height, g_val[kScale] = g_opt.scaling, g_val[kButtons] = g_opt.buttons, g_val[kOverlay] = g_opt.overlay;
 }
 void to_opt() {
     g_opt.window = g_val[kWindow], g_opt.monitor = g_val[kMonitor];
     g_opt.flip_mode = g_val[kFps] == 60 ? 2 : g_opt.flip_mode == 2 ? -1 : g_opt.flip_mode;  // de 60 a 30: los modos del juego
     g_opt.anisotropy = g_val[kAniso], g_opt.motion_blur = g_val[kBlur], g_opt.aberration = g_val[kAberration], g_opt.background_sound = g_val[kSound];
-    g_opt.scaling = g_val[kScale], g_opt.buttons = g_val[kButtons];
+    g_opt.scaling = g_val[kScale], g_opt.buttons = g_val[kButtons], g_opt.overlay = g_val[kOverlay];
 }
 bool valid(int i, int v) {
     switch (i) {
@@ -55,7 +56,7 @@ bool valid(int i, int v) {
     case kFps: return v == 30 || v == 60;
     case kAniso: return v == 0 || v == 2 || v == 4 || v == 8 || v == 16;
     case kRes: return v == 1080 || v == 1440 || v == 2160;
-    case kButtons: return v >= 0 && v <= 2;
+    case kButtons: case kOverlay: return v >= 0 && v <= 2;
     }
     return false;
 }
@@ -111,6 +112,7 @@ void build() {
         {L"Aberración cromática", kAberration, {1, 0}, {L"Sí", L"No"}},
         {L"Sonido en segundo plano", kSound, {1, 0}, {L"Sí", L"No"}},
         {L"Iconos de botones", kButtons, {0, 1, 2}, {L"Automático", L"Xbox", L"PS4"}},
+        {L"Depuración", kOverlay, {0, 1, 2}, {L"No", L"FPS", L"Completo"}},
         {L"Resolución (al volver a abrir)", kRes, {1080, 1440}, {L"1920×1080", L"2560×1440"}},
         {L"Salir del juego", kExit, {}, {}},
     };

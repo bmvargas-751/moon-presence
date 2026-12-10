@@ -20,6 +20,10 @@ constexpr u32 kBuckets = 10000;  // tiempos de fotograma de 0,1 ms en 0,1 ms; el
 std::mutex g_frame_lock;         // lo de los fotogramas
 u32 g_hist[kBuckets];
 u64 g_second_us, g_second_n, g_second_max, g_second_late, g_frames, g_worst;  // late: de más de 40 ms
+u64 g_second_draws;                 // dibujos del segundo en curso
+constexpr u32 kRecent = 240;        // los últimos fotogramas, en ms, para la capa de depuración (#73)
+float g_recent[kRecent];
+u32 g_recent_n;                     // cuántos se han apuntado en total
 struct Slow { u64 from, begin, end, draws, host_main, host_other; std::string hooks; };  // --hitches: fin del Present anterior, entrada en este y fin; dibujos y ciclos dentro de los ganchos del fotograma
 std::vector<Slow> g_slow;               // con g_frame_lock
 std::atomic<u64> g_begin, g_end;        // del Present en curso y del último
@@ -32,6 +36,7 @@ std::vector<Sample> g_samples;
 FILE* g_csv;
 std::atomic<bool> g_started;
 Cg2Counts g_last;
+LiveStats g_live;  // el último segundo completo (#73)
 
 double slope_per_hour(const std::vector<Sample>& s, size_t from, double Sample::*field) {  // mínimos cuadrados, MB por hora
     double n = 0, st = 0, sy = 0, stt = 0, sty = 0;
@@ -149,10 +154,11 @@ DWORD WINAPI telemetry_thread(void*) {
     for (u64 second = 1;; second++) {
         u64 now = process_time_us();
         if (second * 1000000 > now) Sleep(DWORD((second * 1000000 - now) / 1000));
-        u64 count, sum, max, late;
+        u64 count, sum, max, late, draws;
         {
             std::lock_guard lock(g_frame_lock);
             count = std::exchange(g_second_n, 0), sum = std::exchange(g_second_us, 0), max = std::exchange(g_second_max, 0), late = std::exchange(g_second_late, 0);
+            draws = std::exchange(g_second_draws, 0);
         }
         PROCESS_MEMORY_COUNTERS_EX m{};
         m.cb = sizeof m;
@@ -175,6 +181,8 @@ DWORD WINAPI telemetry_thread(void*) {
         double t = double(process_time_us()) / 1e6, ws = double(m.WorkingSetSize) / 1048576, priv = double(m.PrivateUsage) / 1048576, gpu = double(c.gpu) / 1048576;
         g_samples.push_back({t, ws, priv, gpu});
         g_last = c;
+        g_live = {t, u32(count), u32(late), count ? sum / 1000.0 / double(count) : 0.0, max / 1000.0, count ? double(draws) / double(count) : 0.0,
+                  ws, priv, gpu, c.kinds[2], c.kinds[1], c.kinds[5]};
         fprintf(g_csv, "%llu,%llu,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%llu,%.0f,%s,%llu\n", second, count, count ? sum / 1000.0 / double(count) : 0.0,
                 max / 1000.0, ws, priv, gpu, double(c.gpu_shared) / 1048576, c.kinds[1], c.kinds[2], c.kinds[3], c.kinds[4], c.kinds[5], c.kinds[6],
                 c.kinds[7], c.kinds[8], c.made[5], handles, late, guest, heaps.c_str(), c.entries);
@@ -292,6 +300,16 @@ SectionTime::~SectionTime() {
 }
 
 void telemetry_present_begin() { g_begin = process_time_us(); }
+void telemetry_live(LiveStats& s, std::vector<float>& recent) {
+    {
+        std::lock_guard lock(g_lock);
+        s = g_live;
+    }
+    std::lock_guard lock(g_frame_lock);
+    u32 n = std::min(g_recent_n, kRecent);
+    recent.resize(n);
+    for (u32 i = 0; i < n; i++) recent[i] = g_recent[(g_recent_n - n + i) % kRecent];
+}
 u64 telemetry_last_frame() { return g_end; }
 
 // --hitches: los ganchos que más tiempo de «main» y de los demás se han llevado desde el último Present.
@@ -325,6 +343,7 @@ void telemetry_frame() {  // en cada Present, siempre desde el mismo hilo
         u64 us = now - last;
         g_hist[std::min<u64>(us / 100, kBuckets - 1)]++;
         g_second_us += us, g_second_n++, g_second_max = std::max(g_second_max, us), g_second_late += us > 40000, g_worst = std::max(g_worst, us);
+        g_second_draws += draws - last_draws, g_recent[g_recent_n++ % kRecent] = float(double(us) / 1000);
         if (g_opt.profile && us > 60000) profile_slow(last, now);
         if (g_opt.hitches && us > 40000) g_slow.push_back({last, g_begin, now, draws - last_draws, host[0] - last_host[0], host[1] - last_host[1], hooks_of_frame()});
     }
