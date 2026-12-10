@@ -1399,3 +1399,7 @@ El host pasa los vértices tal cual. Los anillos del vídeo, al recibir un golpe
 **Parpadeos.** `--count-ps` con el agua (`GXFlver_WaterBumpTri_FwdSdw`, `03090c00621002e3`): de `1` a `3` dibujos por fotograma según lo que entra en vista, nunca `0`, rodando y girando la cámara. `135` fotogramas seguidos (`pad.sh … burst`) sin ninguno suelto distinto de sus vecinos (`flicker.py`).
 
 Herramientas nuevas: `--dump-on`, `--count-ps`, `pad.sh … burst` y `host/test/flicker.py`. `trip.sh --check --warp --no-draw`, `todo bien`.
+
+### 2026-12-10 — `build.sh` sin objetos de archivos borrados (#55)
+
+`host/build.sh` enlaza la lista de objetos de los `.cpp` y `.c` que existen, y borra de `obj/` los que ya no tienen fuente. Probado en una copia de `host/` con un `.cpp` de más: en carpeta nueva, `39` objetos; al borrar el `.cpp`, «quitado zz_probe.o» y su función ya no está en el ejecutable (`0` apariciones).
