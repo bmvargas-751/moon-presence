@@ -244,6 +244,35 @@ int wmain(int argc, wchar_t** argv) {
         if (size[0] != 1920 || size[1] != 1080) fatal("--resolution: en 0x8051289f8 no está 1920x1080 sino %dx%d", size[0], size[1]);
         size[0] = g_opt.width, size[1] = g_opt.height;
         logf("pantalla del juego: %dx%d", g_opt.width, g_opt.height);
+        // #63: la interfaz proyecta con ese tamaño, pero Scaleform cuenta en su escenario de 1920x1080: a 1440p la mira del
+        // fijado y las barras de vida salían 4/3 más lejos de la esquina. Las lecturas de las funciones de la interfaz
+        // (lea r64, [rip+…]) pasan a un par propio de 1920x1080, como las constantes de DS3 PS4 (0x800e0e4f0, 74e0d5f3…7318).
+        // Proyecciones: 0x8016439b0, 0x8016448f0 y 0x801644cf0; las que las usan: 0x801654d80, 0x8016b3320 y 0x801bfb2a0;
+        // y 0x8015e7ce0, que abre un menú a un lado u otro de la mitad del ancho.
+        static constexpr u64 ui[] = {0x15E83AF, 0x1644357, 0x1644365, 0x1644C55, 0x1644C63, 0x16452C7, 0x16452D5, 0x1654DF6,
+                                     0x1655628, 0x1654E1C, 0x1655611, 0x16B3372, 0x16B3398, 0x1BFD491, 0x1BFD4D1};
+        i32* stage = static_cast<i32*>(hook_data(8));
+        stage[0] = 1920, stage[1] = 1080;
+        u8* base = module_by_id(1)->base;
+        bool fits = true;
+        for (u64 at : ui) {
+            i32 disp;
+            memcpy(&disp, base + at + 3, 4);
+            const u64 read = at + 7 + i64(disp);
+            const i64 to = reinterpret_cast<u8*>(stage) + (read - 0x51289F8) - (base + at + 7);
+            fits &= base[at] == 0x48 && base[at + 1] == 0x8D && (base[at + 2] & 0xC7) == 0x05 && (read == 0x51289F8 || read == 0x51289FC) && to == i32(to);
+        }
+        for (u64 at : ui) {
+            if (!fits) break;
+            i32 disp;
+            memcpy(&disp, base + at + 3, 4);
+            u8 now[7];
+            memcpy(now, base + at, 7);
+            const i32 to = i32(reinterpret_cast<u8*>(stage) + (at + 7 + i64(disp) - 0x51289F8) - (base + at + 7));
+            memcpy(now + 3, &to, 4);
+            code_patch(at, base + at, now, 7);
+        }
+        logf(fits ? "interfaz: %zu lecturas del tamaño de la pantalla, a 1920x1080 (#63)" : "interfaz: el código no es el esperado; sigue con el tamaño de la pantalla (#63, %zu lecturas)", std::size(ui));
         // #48: los destinos que dependen de la pantalla salen del montón de vídeo del juego, de 2287 MB según su tabla (0x804736dd8 en 1.09).
         // A 1080p ocupan 402 MB y crecen con los píxeles: se agranda el montón en lo que crecen, y la memoria directa con él.
         if (u64 px = u64(g_opt.width) * u64(g_opt.height); px > 1920 * 1080) {

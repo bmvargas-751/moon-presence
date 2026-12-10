@@ -1601,3 +1601,20 @@ Regresión: `trip.sh --check --warp --no-draw` y `trip.sh`, `todo bien` (`1.399`
 ### 2026-12-10 — Pruebas de cierre de la noche
 
 Con todo lo de la rama: `trip.sh --check --warp --no-draw`, `trip.sh` y `newgame.sh` (introducción a `40,6` s, un tramo por debajo de 29 fps, sin capturas negras), `todo bien`. Instalado para jugar con `install.sh`. Repetidas con el rodeo del agua: las mismas cifras, `todo bien`; instalado otra vez.
+
+### 2026-12-10 — A 2K, la mira del fijado y las barras de vida sobre el enemigo (#63)
+
+Medido con el usuario, en una copia de `user-zone2` (marcas con Back + LB): a `2560x1440`, en las `5` marcas la mira sale a `4/3` de donde está el enemigo, contando desde la esquina de arriba a la izquierda. El punto a `×3/4` cae sobre el enemigo fijado: los cuervos de la viga en cuatro, un rastrero en la quinta. A `1080`, `3` marcas, sobre el enemigo.
+
+Causa (BB 1.09, `941f887a…5ae7`): `0x8016448f0` proyecta el punto de fijado y lo multiplica por el tamaño de la pantalla (`0x8051289f8`/`fc`); `0x8016b3320` (`F20_LockCursor_open`) lo pasa sin escalar a Scaleform, que cuenta en `1920x1080`. Igual las barras de vida (`0x8016439b0` y `0x801644cf0` proyectan; `0x801654d80` y `0x801bfb2a0` las usan). DS3 PC no tiene pareja; la de `0x8016b3320` en DS3 PS4 (`0x800e0e4f0`, `74e0d5f3…7318`) compara con constantes propias.
+
+Arreglo: si la resolución no es `1920x1080`, las `15` lecturas del tamaño en esas siete funciones (con `0x8015e7ce0`, que abre un menú a un lado de la mitad del ancho) apuntan a un par propio de `1920x1080` (`lea r64, [rip+disp32]`). Si alguna no es la esperada, no se toca ninguna. Las demás lecturas (dispositivo, capturas, escenas) siguen con el tamaño real.
+
+| Prueba | Resultado |
+|---|---|
+| El usuario a `2560x1440`, `2` marcas | La mira sobre el enemigo y la barra encima |
+| `trip.sh --check --warp --no-draw --resolution 2560x1440` | `todo bien`; «interfaz: 15 lecturas» en el registro |
+| `trip.sh --resolution 2560x1440` | `todo bien`, `30` fps. Una pasada anterior se quedó en el inventario sin viajar; no se repitió |
+| `trip.sh` a `1080` | `todo bien`, sin parche |
+
+Datos en `~/bb-work/compare/63`.
