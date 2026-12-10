@@ -135,6 +135,7 @@ static const Option kOptions[] = {
     {L"--game", Arg::Text, "CARPETA", "carpeta del juego (/app0), solo lectura; obligatoria", [](auto& v) { g_opt.game = v; }},
     {L"--modules", Arg::Text, "CARPETA", "carpeta de los .bbm y los shaders traducidos; obligatoria", [](auto& v) { g_opt.modules = v; }},
     {L"--out", Arg::Text, "CARPETA", "run.log, capturas y volcados; obligatoria", [](auto& v) { g_opt.out = v; }},
+    {L"--dlc", Arg::Text, "CARPETA", "los .pkg de los DLC (licencias de CUSA00900): el juego los ve instalados (#65)", [](auto& v) { g_opt.dlc = v; }},
     {L"--user", Arg::Text, "CARPETA", "donde el juego guarda la partida (por defecto, OUT\\user)", [](auto& v) { g_opt.user = v; }},
     {L"--play", Arg::Flag, nullptr, "para jugar: pantalla completa, sin capturas; los ajustes, en settings.ini junto al ejecutable", [](auto&) { g_opt.play = true; }, true},
     {L"--settings", Arg::Text, "RUTA", "los ajustes del menú del host (Back + Start o F1); manda sobre el de --play", [](auto& v) { g_opt.settings = v; }, true},
@@ -179,8 +180,7 @@ static const Option kOptions[] = {
              else fatal("--null-srv: números de 0 a 63 separados por comas");
      }},
     {L"--all-visible", Arg::Flag, nullptr, "las consultas de visibilidad dicen siempre «visible» (prueba)", [](auto&) { g_opt.all_visible = true; }},
-    {L"--all-targets", Arg::Flag, nullptr, "pone también los destinos a los que el PS no escribe (sin la opción, se quitan: rodeo del #54)", [](auto&) { g_opt.idle_targets = 0; }},
-    {L"--idle-targets", Arg::Flag, nullptr, "quita todos los destinos a los que el PS no escribe (prueba del #62)", [](auto&) { g_opt.idle_targets = 2; }},
+    {L"--all-targets", Arg::Flag, nullptr, "pone también los destinos a los que el PS no escribe (sin la opción se quitan, como en GCN: #54, #62)", [](auto&) { g_opt.idle_targets = false; }},
     {L"--ring-discard", Arg::Flag, nullptr, "descarta cada anillo de vértices la primera vez que lo escribe una lista diferida (prueba del #54)", [](auto&) { g_opt.ring_discard = true; }},
     {L"--water-bias", Arg::Int, "N", "unidades de profundidad que se adelanta el agua pegada al suelo (rodeo del #54; 0 lo quita)", [](auto& v) { g_opt.water_bias = whole(v); }},
     {L"--reflect-sky", Arg::Flag, nullptr, "el cielo vuelve al reflejo plano del agua (sin la opción, no se dibuja: rodeo del #54)", [](auto&) { g_opt.no_reflect_sky = false; }},
@@ -248,6 +248,35 @@ int wmain(int argc, wchar_t** argv) {
         if (size[0] != 1920 || size[1] != 1080) fatal("--resolution: en 0x8051289f8 no está 1920x1080 sino %dx%d", size[0], size[1]);
         size[0] = g_opt.width, size[1] = g_opt.height;
         logf("pantalla del juego: %dx%d", g_opt.width, g_opt.height);
+        // #63: la interfaz proyecta con ese tamaño, pero Scaleform cuenta en su escenario de 1920x1080: a 1440p la mira del
+        // fijado y las barras de vida salían 4/3 más lejos de la esquina. Las lecturas de las funciones de la interfaz
+        // (lea r64, [rip+…]) pasan a un par propio de 1920x1080, como las constantes de DS3 PS4 (0x800e0e4f0, 74e0d5f3…7318).
+        // Proyecciones: 0x8016439b0, 0x8016448f0 y 0x801644cf0; las que las usan: 0x801654d80, 0x8016b3320 y 0x801bfb2a0;
+        // y 0x8015e7ce0, que abre un menú a un lado u otro de la mitad del ancho.
+        static constexpr u64 ui[] = {0x15E83AF, 0x1644357, 0x1644365, 0x1644C55, 0x1644C63, 0x16452C7, 0x16452D5, 0x1654DF6,
+                                     0x1655628, 0x1654E1C, 0x1655611, 0x16B3372, 0x16B3398, 0x1BFD491, 0x1BFD4D1};
+        i32* stage = static_cast<i32*>(hook_data(8));
+        stage[0] = 1920, stage[1] = 1080;
+        u8* base = module_by_id(1)->base;
+        bool fits = true;
+        for (u64 at : ui) {
+            i32 disp;
+            memcpy(&disp, base + at + 3, 4);
+            const u64 read = at + 7 + i64(disp);
+            const i64 to = reinterpret_cast<u8*>(stage) + (read - 0x51289F8) - (base + at + 7);
+            fits &= base[at] == 0x48 && base[at + 1] == 0x8D && (base[at + 2] & 0xC7) == 0x05 && (read == 0x51289F8 || read == 0x51289FC) && to == i32(to);
+        }
+        for (u64 at : ui) {
+            if (!fits) break;
+            i32 disp;
+            memcpy(&disp, base + at + 3, 4);
+            u8 now[7];
+            memcpy(now, base + at, 7);
+            const i32 to = i32(reinterpret_cast<u8*>(stage) + (at + 7 + i64(disp) - 0x51289F8) - (base + at + 7));
+            memcpy(now + 3, &to, 4);
+            code_patch(at, base + at, now, 7);
+        }
+        logf(fits ? "interfaz: %zu lecturas del tamaño de la pantalla, a 1920x1080 (#63)" : "interfaz: el código no es el esperado; sigue con el tamaño de la pantalla (#63, %zu lecturas)", std::size(ui));
         // #48: los destinos que dependen de la pantalla salen del montón de vídeo del juego, de 2287 MB según su tabla (0x804736dd8 en 1.09).
         // A 1080p ocupan 402 MB y crecen con los píxeles: se agranda el montón en lo que crecen, y la memoria directa con él.
         if (u64 px = u64(g_opt.width) * u64(g_opt.height); px > 1920 * 1080) {

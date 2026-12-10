@@ -1583,10 +1583,71 @@ Datos en `~/bb-work/compare/54-roll`.
 
 El brillo medio sube con el tiempo (`72,0` → `75,2`), sin seguir al modo: es la niebla. En el Sueño, quitar todos los destinos sin salida no cambia nada medible. En `zone2`, igual: mismo modo, `2,70` a `4,23`; modo distinto, `1,99` a `3,01`. Girando en `zone2` (ráfagas de `3000` ms, una por modo): las dos, `88` fotogramas con brillos, `0` caídas y `0` sospechosos en `flicker.py`. Falta la clínica. Regresión con el cambio (por defecto, el mismo rodeo): `trip.sh` sin y con gráfica y `newgame.sh` (introducción en `40657` ms), `todo bien`. Instalado.
 
+### 2026-12-10 — Destinos sin salida: la clínica, y quitarlos todos por defecto (#62)
+
+`live.sh dream` y viaje a la clínica; un mismo arranque, `pad.sh - idle` alternando el rodeo del #54 (`1`) y quitar todos (`2`). Diferencia por canal y píxeles con algún canal a más de `20`, con un comparador nuevo (no da las mismas cifras que el de antes: solo vale dentro del arranque).
+
+| Clínica | Resultado |
+|---|---|
+| Quieta, mismo modo | media `1,33`–`1,50`; `22.535`–`40.089` píxeles |
+| Quieta, modo distinto | media `1,26`–`1,63`; `25.784`–`34.767` píxeles |
+| Girando, ráfaga de `3000` ms por modo | las dos: `90` fotogramas, `0` sospechosos y `0` caídas de brillo en `flicker.py` |
+| Dibujos con destinos quitados, modo `2` | `96`–`434` por fotograma según la vista, de unos `1.400` |
+
+En el Sueño, `zone2` y la clínica, quitarlos todos no cambia nada medible. Como GCN no toca un destino al que el shader no exporta, pasa a ser lo de por defecto: `--all-targets` los pone y `pad.sh - idle` lo alterna en marcha. El modo intermedio del #54 queda dentro y se quita, junto con `--idle-targets`.
+
+Regresión: `trip.sh --check --warp --no-draw` y `trip.sh`, `todo bien` (`1.399` dibujos por fotograma en la clínica, `440,6` con destinos quitados, `29,9` fps); `newgame.sh`, `todo bien` (introducción en `40641` ms, un tramo por debajo de 29 fps, sin capturas negras). Datos en `~/bb-work/compare/62/clinic`.
+
 ### 2026-12-10 — Pruebas de cierre de la noche
 
 Con todo lo de la rama: `trip.sh --check --warp --no-draw`, `trip.sh` y `newgame.sh` (introducción a `40,6` s, un tramo por debajo de 29 fps, sin capturas negras), `todo bien`. Instalado para jugar con `install.sh`. Repetidas con el rodeo del agua: las mismas cifras, `todo bien`; instalado otra vez.
 
+### 2026-12-10 — A 2K, la mira del fijado y las barras de vida sobre el enemigo (#63)
+
+Medido con el usuario, en una copia de `user-zone2` (marcas con Back + LB): a `2560x1440`, en las `5` marcas la mira sale a `4/3` de donde está el enemigo, contando desde la esquina de arriba a la izquierda. El punto a `×3/4` cae sobre el enemigo fijado: los cuervos de la viga en cuatro, un rastrero en la quinta. A `1080`, `3` marcas, sobre el enemigo.
+
+Causa (BB 1.09, `941f887a…5ae7`): `0x8016448f0` proyecta el punto de fijado y lo multiplica por el tamaño de la pantalla (`0x8051289f8`/`fc`); `0x8016b3320` (`F20_LockCursor_open`) lo pasa sin escalar a Scaleform, que cuenta en `1920x1080`. Igual las barras de vida (`0x8016439b0` y `0x801644cf0` proyectan; `0x801654d80` y `0x801bfb2a0` las usan). DS3 PC no tiene pareja; la de `0x8016b3320` en DS3 PS4 (`0x800e0e4f0`, `74e0d5f3…7318`) compara con constantes propias.
+
+Arreglo: si la resolución no es `1920x1080`, las `15` lecturas del tamaño en esas siete funciones (con `0x8015e7ce0`, que abre un menú a un lado de la mitad del ancho) apuntan a un par propio de `1920x1080` (`lea r64, [rip+disp32]`). Si alguna no es la esperada, no se toca ninguna. Las demás lecturas (dispositivo, capturas, escenas) siguen con el tamaño real.
+
+| Prueba | Resultado |
+|---|---|
+| El usuario a `2560x1440`, `2` marcas | La mira sobre el enemigo y la barra encima |
+| `trip.sh --check --warp --no-draw --resolution 2560x1440` | `todo bien`; «interfaz: 15 lecturas» en el registro |
+| `trip.sh --resolution 2560x1440` | `todo bien`, `30` fps. Una pasada anterior se quedó en el inventario sin viajar; no se repitió |
+| `trip.sh` a `1080` | `todo bien`, sin parche |
+
+Datos en `~/bb-work/compare/63`.
+
+### 2026-12-10 — DLC: el juego ve las licencias y da el regalo de los mensajeros (#65)
+
+Los `.pkg` de los DLC (`~/bb-work/bb-dlc`) son solo licencias: tipo `0x1b`, `1` MB, sin archivos. Son `SPDLCMESSENGER00`, `SPDLCMESSENGER01` y `SPEXPANSIONDLC03`. Los mapas de The Old Hunters ya están en la carpeta del juego. El `.pkg` de la actualización (`~/bb-work/bb-updates`, `8,6` GB, cifrado) no hace falta: la carpeta ya es la 1.09 (su `param.sfo` es igual al del `.pkg`) y el juego no pide las tablas del disco (`sce_discmap*.plt`, `0` menciones en el registro).
+
+De `sceAppContent`, el juego solo importa tres funciones. La lista de DLC la lee `0x801fb6730` (BB 1.09, `941f887a…5ae7`), en entradas de `24` bytes, como DS3 PS4 (`0x8017b8120`, `74e0d5f3…7318`). DS3 además monta el contenido si el estado es `4`; BB no monta nada. A cada DLC le da un número `n`, las dos últimas cifras de su etiqueta. Al cargar la partida, `0x801fb54d0` enciende el indicador de evento `6900 + n` de cada uno, y `6899` si está The Old Hunters (`n = 3`).
+
+Arreglo: con `--dlc CARPETA` (`run.sh` lo pone si existe `~/bb-work/bb-dlc`), el host lee el `param.sfo` de cada `.pkg` y acepta el contenido adicional (`ac`) de `CUSA00900`. `sceAppContentGetAddcontInfoList` devuelve sus etiquetas como instaladas. Sin la carpeta, la lista sigue vacía.
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --check --warp --no-draw`, con DLC | `todo bien`; los `3` DLC, leídos al arrancar, al cargar y al viajar |
+| Igual, con `BB_DLC=` | `todo bien`; lista vacía, como antes |
+| El usuario, en una copia de `user-dream` | El mensajero del regalo, junto al tocón, da los dos sombreros, y los mensajeros los llevan |
+
+Regresión: `newgame.sh`, `todo bien` (introducción en `40664` ms, un tramo por debajo de 29 fps, sin capturas negras). `trip.sh`, la primera vez, se quedó junto a la lápida sin viajar (`0` archivos de la clínica), como una pasada del #63; con DLC, `--check --warp --no-draw` sí viaja. Repetida, `todo bien` (`894` archivos de la clínica, `30,1` fps).
+
+Lo que dicen los guiones del juego: la opción del regalo es el botón de acción `6025`, del evento `12105064` del Sueño. Sale si está encendido `6900`, `6901` o `6902` y ese regalo no se ha cogido; no mira la historia. El mensajero que da la entrada a The Old Hunters pide `6899` y dos indicadores más, que serán los de vencer a Vicaria Amelia. Sin una partida que llegue hasta ahí, la zona queda por probar.
+
+### 2026-12-10 — Mapa del flujo del juego (#70)
+
+`tools/flow/flow.py` lee el juego instalado y responde qué dispara algo y de qué depende, sin abrir el juego. Lectores propios, medidos con la 1.09: BND4, FMG, PARAMDEF y PARAM (las `65` tablas cuadran con su definición), EMEVD (con las copias que arranca cada `InitializeEvent`), conversaciones y MSB (nombre, posición y número de entidad). Del código toma las llamadas a las funciones que escriben y leen indicadores (`0x8013cfcc0` y `0x8013cfd80`, BB 1.09, `941f887a…5ae7`), con el número fijo o «base + variable». Índice y salida, en `~/bb-work/flow`.
+
+| Índice | Cifra |
+|---|---|
+| Eventos / copias en marcha | `2290` / `5513` |
+| Conversaciones / entidades de mapa | `271` / `85.002` |
+| Referencias a indicadores | eventos `12.653`, parámetros `7.531`, conversaciones `2.478`, código `130` |
+
+Prueba, la pregunta del #65: `flow.py text` con el texto de la opción del regalo da, sin más, el botón `6025`, la entidad y su sitio en el Sueño, el evento `12105064` con sus condiciones, y que `6900` lo escribe el código (`0x801fb556c`, `6900 + n`). `flow.py lot 10040` da el objeto de entrada a The Old Hunters y el evento que lo entrega (`12101028`); este pide `9801`, que solo leen los eventos: lo pondrá el código con un número calculado, que la herramienta aún no sigue.
 ### 2026-12-10 — Iconos de botones de Xbox (#64)
 
 - **Dónde salen (BB 1.09, `941f887a…5ae7`):** los `20` iconos de botones (`KG_OK`, `KG_Cancel`, `KG_R_L`, `KG_R_U`, `KG_L1`–`R3`, `KG_LS`/`RS`, `KG_Start`, `KG_TP_L`/`R`, `KG_L_*`) viven en `menu/common.tpf.dcx` como texturas `32×32` BC7 (`DXGI_FORMAT_BC7_UNORM`, `1` mip, `1024` bytes, modo `13`). Los `.gfx` no incrustan imágenes; `69` menús los referencian y el eboot (`0x801ae62f0` y vecinas) y `menu.msgbnd.dcx` (incluido el aviso de acción `17300`) los insertan con `<img src='KG_...' vspace='-8'>`. En BB sigue la convención japonesa: `KG_OK` es círculo (`B`) y `KG_Cancel` es cruz (`A`).

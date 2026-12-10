@@ -57,6 +57,7 @@ struct Options {
     std::wstring modules;   // carpeta de los .bbm
     std::wstring user;      // carpeta donde el juego puede escribir
     std::wstring out;       // run.log y secuencias
+    std::wstring dlc;       // carpeta con los .pkg de los DLC (#65); vacía: sin DLC
     Trace trace = Trace::First;
     std::string stop_at;    // termina con código 0 al llamar a esta función
     std::wstring shader_pak;  // prueba: un .pak cuyos shaders sustituyen a los de los módulos
@@ -70,7 +71,7 @@ struct Options {
     bool warp = false;         // D3D11 por software: no toca la gráfica
     bool no_draw = false;      // prepara cada dibujo, pero no lo manda
     bool all_visible = false;  // depuración: las consultas de visibilidad siempre dicen «visible»
-    int idle_targets = 1;         // destinos a los que el PS no escribe: 0, se ponen (--all-targets); 1, se quitan los que miden distinto (rodeo del #54); 2, se quitan todos (#62)
+    bool idle_targets = true;     // sin los destinos a los que el PS no escribe, como GCN (#54, #62); --all-targets los pone
     bool ring_discard = false;    // prueba del #54: descartar cada anillo la primera vez que lo escribe una lista diferida
     int water_bias = 2;           // rodeo del #54: unidades de profundidad que se adelanta el agua pegada al suelo (basta 1)
     bool no_reflect_sky = true;   // rodeo del #54: sin cielo en el reflejo plano del agua; --reflect-sky lo devuelve

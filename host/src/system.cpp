@@ -49,7 +49,75 @@ OK(sceSystemServiceHideSplashScreen);
 // ---- Contenido e instalación
 HLE(int, sceAppContentInitialize, (const void*, u8* boot)) { if (boot) memset(boot, 0, 40); return 0; }
 HLE(int, sceAppContentAppParamGetInt, (u32 id, int* v)) { *v = id == 0 ? 3 : id == 1 ? 2 : 0; return 0; }  // param.sfo
-HLE(int, sceAppContentGetAddcontInfoList, (u32, void*, u32, u32* hits)) { if (hits) *hits = 0; return 0; }
+// #65: los DLC de BB son licencias sin datos (tipo de contenido 0x1b): The Old Hunters ya viene en el juego con la 1.09. El juego
+// (0x801fb6730, BB 1.09 941f887a…5ae7) pide la lista y marca el número de los dos últimos dígitos de cada etiqueta: 03, The Old
+// Hunters; 00 y 01, los sombreros de los mensajeros. No mira el estado. Entradas de 24 bytes: la etiqueta y, en +0x14, el estado;
+// 4 es «instalado», el que pide DS3 PS4 para montar los suyos (0x8017b8120, 74e0d5f3…7318).
+// Las etiquetas salen del param.sfo de cada .pkg de --dlc, que va sin cifrar (entrada 0x1000).
+static std::vector<std::string> dlc_labels() {
+    std::vector<std::string> labels;
+    if (g_opt.dlc.empty()) return labels;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((g_opt.dlc + L"\\*.pkg").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return logf("DLC: no hay .pkg en %ls", g_opt.dlc.c_str()), labels;
+    do {
+        FILE* f = _wfopen((g_opt.dlc + L"\\" + fd.cFileName).c_str(), L"rb");
+        if (!f) continue;
+        auto be = [](const u8* p) { return u32(p[0]) << 24 | u32(p[1]) << 16 | u32(p[2]) << 8 | p[3]; };
+        u8 head[0x20];
+        std::vector<u8> sfo;
+        if (fread(head, 1, sizeof head, f) == sizeof head && be(head) == 0x7F434E54) {  // «\x7FCNT»
+            const u32 count = be(head + 0x10), table = be(head + 0x18);
+            std::vector<u8> t(size_t(std::min(count, 64u)) * 32);
+            if (!_fseeki64(f, table, SEEK_SET) && fread(t.data(), 1, t.size(), f) == t.size())
+                for (size_t i = 0; i < t.size(); i += 32)
+                    if (u32 size = be(&t[i + 0x14]); be(&t[i]) == 0x1000 && size >= 20 && size <= 0x10000) {
+                        sfo.resize(size);
+                        if (_fseeki64(f, be(&t[i + 0x10]), SEEK_SET) || fread(sfo.data(), 1, size, f) != size) sfo.clear();
+                    }
+        }
+        fclose(f);
+        std::string category, title_id, content_id, title;
+        if (sfo.size() >= 20 && !memcmp(sfo.data(), "\0PSF", 4)) {
+            u32 keys, values, n;
+            memcpy(&keys, &sfo[8], 4), memcpy(&values, &sfo[12], 4), memcpy(&n, &sfo[16], 4);
+            for (u32 i = 0; i < n && 20 + i * 16 + 16 <= sfo.size(); i++) {
+                const u8* e = &sfo[20 + i * 16];
+                u16 key;
+                u32 len, at;
+                memcpy(&key, e, 2), memcpy(&len, e + 4, 4), memcpy(&at, e + 12, 4);
+                if (keys + key >= sfo.size() || values + at + len > sfo.size()) break;
+                const std::string k(reinterpret_cast<const char*>(&sfo[keys + key]));
+                std::string v(reinterpret_cast<const char*>(&sfo[values + at]), len);
+                v = v.substr(0, v.find('\0'));
+                if (k == "CATEGORY") category = v;
+                else if (k == "TITLE_ID") title_id = v;
+                else if (k == "CONTENT_ID") content_id = v;
+                else if (k == "TITLE") title = v;
+            }
+        }
+        // CONTENT_ID: UP9000-CUSA00900_00-SPEXPANSIONDLC03; la etiqueta, los 16 últimos
+        if (category == "ac" && title_id == "CUSA00900" && content_id.size() == 36) {
+            labels.push_back(content_id.substr(20));
+            logf("DLC: %s (%s)", labels.back().c_str(), title.c_str());
+        } else logf("DLC: %ls no es un DLC de CUSA00900; no se usa", fd.cFileName);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return labels;
+}
+HLE(int, sceAppContentGetAddcontInfoList, (u32, u8* list, u32 room, u32* hits)) {
+    static const std::vector<std::string> labels = dlc_labels();
+    const u32 n = list ? std::min(room, u32(labels.size())) : u32(labels.size());
+    for (u32 i = 0; list && i < n; i++) {
+        u8* e = list + i * 24;
+        memset(e, 0, 24);
+        memcpy(e, labels[i].data(), std::min<size_t>(labels[i].size(), 16));
+        e[0x14] = 4;  // instalado
+    }
+    if (list) logf("DLC: el juego lee la lista, %u de %u", n, room);
+    if (hits) *hits = n;
+    return 0;
+}
 OK(scePlayGoInitialize);
 OK(scePlayGoSetInstallSpeed);
 HLE(int, scePlayGoOpen, (int* h, const void*)) { *h = 1; return 0; }
@@ -152,11 +220,9 @@ static DWORD WINAPI live_thread(void*) {
         if (look) g_opt.no_draw = false;
         const bool mid = buttons >> 29 & 1;  // la captura, a mitad de la orden: con el mando aún movido
         if (buttons >> 28 & 1) g_opt.all_visible = !g_opt.all_visible, logf("live: consultas de visibilidad %s", g_opt.all_visible ? "siempre «visible»" : "a D3D11");
-        if (buttons >> 25 & 1) {  // idle: alterna entre quitar todos los destinos sin salida y lo que había (#62)
-            static int before = 1;
-            if (g_opt.idle_targets != 2) before = std::exchange(g_opt.idle_targets, 2);
-            else g_opt.idle_targets = before;
-            logf("live: destinos sin salida, modo %d", g_opt.idle_targets);
+        if (buttons >> 25 & 1) {  // idle: alterna entre quitar los destinos sin salida y ponerlos (#62)
+            g_opt.idle_targets = !g_opt.idle_targets;
+            logf("live: destinos sin salida %s", g_opt.idle_targets ? "quitados" : "puestos");
         }
         g_live_burst = buttons >> 27 & 1;  // cada fotograma de la orden, reducido, a out/burst
         const u64 sticks = (s[0] & 255) | (s[1] & 255) << 8 | (s[2] & 255) << 16 | (s[3] & 255) << 24;
