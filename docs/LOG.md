@@ -1403,3 +1403,14 @@ Herramientas nuevas: `--dump-on`, `--count-ps`, `pad.sh … burst` y `host/test/
 ### 2026-12-10 — `build.sh` sin objetos de archivos borrados (#55)
 
 `host/build.sh` enlaza la lista de objetos de los `.cpp` y `.c` que existen, y borra de `obj/` los que ya no tienen fuente. Probado en una copia de `host/` con un `.cpp` de más: en carpeta nueva, `39` objetos; al borrar el `.cpp`, «quitado zz_probe.o» y su función ya no está en el ejecutable (`0` apariciones).
+
+### 2026-12-10 — Opciones del host en una tabla (#57)
+
+`wmain` lee las opciones de una tabla (`kOptions`, `host/src/main.cpp`): nombre, clase (interruptor, entero, número o texto), cómo se llama el valor, una línea de ayuda y qué cambia en `g_opt`. Las mismas `36` opciones que antes, más `--help`, que las lista. Un solo recorrido, dos veces: primero `--play`, `--settings` y `--help`, para cargar `settings.ini`; luego las demás, que mandan sobre el archivo. Avisa de la opción desconocida, del valor que falta y del que no vale (`--monitor x`, `--null-srv 70`).
+
+| Prueba | Resultado |
+|---|---|
+| `bbnative --help` | `37` filas, código `0` |
+| `--settings` con `monitor = 1`, `fps = 30`, `motion_blur = 0`, más `--monitor 2 --flip-mode 2` | `monitor=2 fps=60 motion_blur=0` |
+| `trip.sh --check --warp --no-draw` y `trip.sh` | `todo bien` |
+| `newgame.sh` | `todo bien`: la introducción acaba a los `40,6` s, un tramo por debajo de 29 fps, como antes |

@@ -116,70 +116,116 @@ static DWORD WINAPI watchdog(void*) {
     return 0;
 }
 
+// Opciones de la línea de órdenes (#57): una fila por opción. Añadir una es añadir una fila; --help las lista.
+// Clase: interruptor (sin valor), entero, número, texto. Las de «antes» se leen primero, para cargar los ajustes del menú
+// (settings.ini) antes que las demás: la línea de órdenes manda sobre el archivo.
+enum class Arg { Flag, Int, Real, Text };
+struct Option {
+    const wchar_t* name;
+    Arg arg;
+    const char* value;  // cómo se llama el valor en la ayuda
+    const char* help;
+    void (*set)(const std::wstring& v);
+    bool early = false;
+};
+static std::string ascii(const std::wstring& v) { return std::string(v.begin(), v.end()); }
+static int whole(const std::wstring& v) { return _wtoi(v.c_str()); }
+static void usage();
+static const Option kOptions[] = {
+    {L"--game", Arg::Text, "CARPETA", "carpeta del juego (/app0), solo lectura; obligatoria", [](auto& v) { g_opt.game = v; }},
+    {L"--modules", Arg::Text, "CARPETA", "carpeta de los .bbm y los shaders traducidos; obligatoria", [](auto& v) { g_opt.modules = v; }},
+    {L"--out", Arg::Text, "CARPETA", "run.log, capturas y volcados; obligatoria", [](auto& v) { g_opt.out = v; }},
+    {L"--user", Arg::Text, "CARPETA", "donde el juego guarda la partida (por defecto, OUT\\user)", [](auto& v) { g_opt.user = v; }},
+    {L"--play", Arg::Flag, nullptr, "para jugar: pantalla completa, sin capturas; los ajustes, en settings.ini junto al ejecutable", [](auto&) { g_opt.play = true; }, true},
+    {L"--settings", Arg::Text, "RUTA", "los ajustes del menú del host (Back + Start o F1); manda sobre el de --play", [](auto& v) { g_opt.settings = v; }, true},
+    {L"--resolution", Arg::Text, "ANCHOxALTO", "a qué tamaño dibuja el juego, de 640x360 a 7680x4320 (por defecto 1920x1080)", [](auto& v) {
+         if (swscanf(v.c_str(), L"%dx%d", &g_opt.width, &g_opt.height) != 2 || g_opt.width < 640 || g_opt.height < 360 || g_opt.width > 7680 || g_opt.height > 4320)
+             fatal("--resolution: ANCHOxALTO, por ejemplo 2560x1440");
+     }},
+    {L"--flip-mode", Arg::Int, "N", "modo de volcado del juego (Game.FlipMode): 2 = 60 fps; sin la opción, 4 (30 fps)", [](auto& v) { g_opt.flip_mode = whole(v); }},
+    {L"--monitor", Arg::Int, "N", "dónde se abre la ventana: 1, el principal; 2…, los demás de izquierda a derecha", [](auto& v) { g_opt.monitor = whole(v); }},
+    {L"--mute", Arg::Flag, nullptr, "sin sonido por los altavoces", [](auto&) { g_opt.mute = true; }},
+    {L"--wav", Arg::Flag, nullptr, "guarda lo que suena en OUT\\audio.wav", [](auto&) { g_opt.wav = true; }},
+    {L"--seconds", Arg::Int, "N", "a los N segundos, volcado de hilos y fin", [](auto& v) { g_opt.seconds = whole(v); }},
+    {L"--input", Arg::Text, "S:BOTÓN,…", "pulsaciones de prueba, por ejemplo 5:cross,24:cross", [](auto& v) { g_opt.input = narrow(v); }},
+    {L"--live", Arg::Flag, nullptr, "mando por OUT\\pad.txt (host/pad.sh)", [](auto&) { g_opt.live = true; }},
+    {L"--selftest", Arg::Flag, nullptr, "prueba libkernel y el mando, y termina", [](auto&) { g_opt.selftest = true; }},
+    {L"--trace", Arg::Text, "first|all|seq", "qué llamadas al sistema se apuntan (por defecto, la primera de cada una)", [](auto& v) {
+         g_opt.trace = v == L"all" ? Trace::All : v == L"seq" ? Trace::Sequence : v == L"first" ? Trace::First : (fatal("--trace: first, all o seq"), Trace::First);
+     }},
+    {L"--stop-at", Arg::Text, "FUNCIÓN", "termina con código 0 al llamar a esta función", [](auto& v) { g_opt.stop_at = narrow(v); }},
+    {L"--check", Arg::Flag, nullptr, "valida cada dibujo como la capa de depuración", [](auto&) { g_opt.check = true; }},
+    {L"--warp", Arg::Flag, nullptr, "D3D11 por software: no toca la gráfica", [](auto&) { g_opt.warp = true; }},
+    {L"--no-draw", Arg::Flag, nullptr, "prepara cada dibujo, pero no lo manda", [](auto&) { g_opt.no_draw = true; }},
+    {L"--debug-layer", Arg::Flag, nullptr, "capa de depuración de D3D11, si está instalada", [](auto&) { g_opt.debug_layer = true; }},
+    {L"--gpu-marks", Arg::Flag, nullptr, "una señal tras cada dibujo: si la GPU se cae, dice por cuál iba", [](auto&) { g_opt.gpu_marks = true; }},
+    {L"--hitches", Arg::Flag, nullptr, "los fotogramas lentos, con captura; una miniatura por segundo en OUT\\timeline", [](auto&) { g_opt.hitches = true; }},
+    {L"--profile", Arg::Flag, nullptr, "cada 10 ms, dónde está cada hilo del juego, a OUT\\profile.tsv", [](auto&) { g_opt.profile = true; }},
+    {L"--census", Arg::Flag, nullptr, "cada 60 s, la memoria del host por tamaños, a OUT\\census-N.tsv", [](auto&) { g_opt.census = true; }},
+    {L"--twins", Arg::Flag, nullptr, "al cerrar, los gemelos vivos a OUT\\twins.tsv", [](auto&) { g_opt.twins = true; }},
+    {L"--counts", Arg::Flag, nullptr, "cada contador de partículas en cada paso, a OUT\\counts.txt", [](auto&) { g_opt.counts = true; }},
+    {L"--keep-destroyed", Arg::Flag, nullptr, "no suelta lo que el juego destruye (prueba)", [](auto&) { g_opt.keep_destroyed = true; }},
+    {L"--dump-at", Arg::Real, "SEGUNDOS", "a ese segundo, todo lo que recibe D3D11 en dos fotogramas: OUT\\frame.txt y OUT\\rt", [](auto& v) { g_opt.dump_at = _wtof(v.c_str()); }},
+    {L"--dump-on", Arg::Text, "CLAVE", "el mismo volcado, en el primer fotograma con ese PS (pasado el segundo 45)", [](auto& v) { g_opt.dump_on = ascii(v); }},
+    {L"--snap-ps", Arg::Text, "CLAVE", "en el volcado, constantes y vértices de cada dibujo con ese PS, tal como están al dibujar", [](auto& v) { g_opt.snap_ps = ascii(v); }},
+    {L"--count-ps", Arg::Text, "CLAVE", "cuántos dibujos con ese PS ejecuta cada fotograma; una línea cuando cambia", [](auto& v) { g_opt.count_ps = ascii(v); }},
+    {L"--null-srv", Arg::Text, "N,M…", "esas ranuras de textura (0 a 63), vacías en todas las etapas (prueba)", [](auto& v) {
+         for (const wchar_t *e, *p = v.c_str(); *p; p = *e ? e + 1 : e)
+             if (unsigned long n = wcstoul(p, const_cast<wchar_t**>(&e), 10); n < 64 && e != p) g_opt.null_srvs |= 1ull << n;
+             else fatal("--null-srv: números de 0 a 63 separados por comas");
+     }},
+    {L"--all-visible", Arg::Flag, nullptr, "las consultas de visibilidad dicen siempre «visible» (prueba)", [](auto&) { g_opt.all_visible = true; }},
+    {L"--reflect-sky", Arg::Flag, nullptr, "el cielo vuelve al reflejo plano del agua (sin la opción, no se dibuja: rodeo del #54)", [](auto&) { g_opt.no_reflect_sky = false; }},
+    {L"--yebis-off", Arg::Text, "RVA:N,…", "pruebas: pone a 0 el argumento N de esas funciones de YEBIS", [](auto& v) { g_opt.yebis_off = v; }},
+    {L"--help", Arg::Flag, nullptr, "esta lista", [](auto&) { usage(); }, true},
+};
+static void usage() {
+    std::string s = "uso: bbnative --game CARPETA --modules CARPETA --out CARPETA [opciones]\n";
+    for (const Option& o : kOptions) {
+        std::string head = "  " + narrow(o.name) + (o.value ? std::string(" ") + o.value : "");
+        size_t width = 0;  // en caracteres, no en bytes: los valores llevan tildes
+        for (char c : head) width += (c & 0xC0) != 0x80;
+        s += head + std::string(width < 28 ? 28 - width : 1, ' ') + o.help + "\n";
+    }
+    DWORD done;
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s.data(), DWORD(s.size()), &done, nullptr);
+    ExitProcess(0);
+}
+// Una pasada por las opciones: las de «antes» o las demás. Avisa de las desconocidas y de los valores que faltan o no valen.
+static void read_options(int argc, wchar_t** argv, bool early) {
+    for (int i = 1; i < argc; i++) {
+        std::wstring a = argv[i];
+        const Option* o = nullptr;
+        for (const Option& k : kOptions) if (a == k.name) o = &k;
+        if (!o) fatal("opción desconocida: %s; bbnative --help las lista todas", narrow(a).c_str());
+        std::wstring v;
+        if (o->arg != Arg::Flag) {
+            if (i + 1 >= argc) fatal("%s: falta %s", narrow(a).c_str(), o->value);
+            v = argv[++i];
+            wchar_t* end = nullptr;
+            bool ok = o->arg == Arg::Int ? (wcstol(v.c_str(), &end, 10), end != v.c_str() && !*end)
+                    : o->arg == Arg::Real ? (wcstod(v.c_str(), &end), end != v.c_str() && !*end)
+                    : !v.empty();
+            if (!ok) fatal("%s: «%s» no vale; se espera %s", narrow(a).c_str(), narrow(v).c_str(), o->value);
+        }
+        if (o->early == early) o->set(v);
+    }
+}
+
 int wmain(int argc, wchar_t** argv) {
     low_init();
     memory_init();
     SetConsoleOutputCP(CP_UTF8);
-    for (int i = 1; i < argc; i++) {  // los ajustes del menú primero: la línea de órdenes manda sobre ellos
-        std::wstring a = argv[i];
-        if (a == L"--settings" && i + 1 < argc) g_opt.settings = argv[i + 1];
-        else if (a == L"--play" && g_opt.settings.empty()) {  // al jugar, junto al ejecutable
-            wchar_t exe[MAX_PATH];
-            std::wstring path(exe, GetModuleFileNameW(nullptr, exe, MAX_PATH));
-            g_opt.settings = path.substr(0, path.rfind(L'\\') + 1) + L"settings.ini";
-        }
+    read_options(argc, argv, true);
+    if (g_opt.play && g_opt.settings.empty()) {  // al jugar, junto al ejecutable
+        wchar_t exe[MAX_PATH];
+        std::wstring path(exe, GetModuleFileNameW(nullptr, exe, MAX_PATH));
+        g_opt.settings = path.substr(0, path.rfind(L'\\') + 1) + L"settings.ini";
     }
     settings_load();
-    for (int i = 1; i < argc; i++) {
-        std::wstring a = argv[i], v = i + 1 < argc ? argv[i + 1] : L"";
-        if (a == L"--game") g_opt.game = v, i++;
-        else if (a == L"--modules") g_opt.modules = v, i++;
-        else if (a == L"--user") g_opt.user = v, i++;
-        else if (a == L"--out") g_opt.out = v, i++;
-        else if (a == L"--stop-at") g_opt.stop_at = narrow(v), i++;
-        else if (a == L"--selftest") g_opt.selftest = true;
-        else if (a == L"--dump-at" && i + 1 < argc) g_opt.dump_at = _wtof(argv[++i]);
-        else if (a == L"--live") g_opt.live = true;
-        else if (a == L"--play") g_opt.play = true;
-        else if (a == L"--monitor") g_opt.monitor = _wtoi(v.c_str()), i++;
-        else if (a == L"--mute") g_opt.mute = true;
-        else if (a == L"--keep-destroyed") g_opt.keep_destroyed = true;
-        else if (a == L"--wav") g_opt.wav = true;
-        else if (a == L"--gpu-marks") g_opt.gpu_marks = true;
-        else if (a == L"--check") g_opt.check = true;
-        else if (a == L"--warp") g_opt.warp = true;
-        else if (a == L"--no-draw") g_opt.no_draw = true;
-        else if (a == L"--all-visible") g_opt.all_visible = true;
-        else if (a == L"--reflect-sky") g_opt.no_reflect_sky = false;
-        else if (a == L"--snap-ps" && i + 1 < argc) { std::wstring k = argv[++i]; g_opt.snap_ps.assign(k.begin(), k.end()); }
-        else if (a == L"--dump-on" && i + 1 < argc) { std::wstring k = argv[++i]; g_opt.dump_on.assign(k.begin(), k.end()); }
-        else if (a == L"--count-ps" && i + 1 < argc) { std::wstring k = argv[++i]; g_opt.count_ps.assign(k.begin(), k.end()); }
-        else if (a == L"--null-srv" && i + 1 < argc) {  // «30,31»
-            for (wchar_t *e, *p = argv[++i]; *p; p = *e ? e + 1 : e)
-                if (unsigned long n = wcstoul(p, &e, 10); n < 64 && e != p) g_opt.null_srvs |= 1ull << n; else break;
-        }
-        else if (a == L"--counts") g_opt.counts = true;
-        else if (a == L"--twins") g_opt.twins = true;
-        else if (a == L"--hitches") g_opt.hitches = true;
-        else if (a == L"--profile") g_opt.profile = true;
-        else if (a == L"--flip-mode") g_opt.flip_mode = _wtoi(v.c_str()), i++;
-        else if (a == L"--settings") i++;
-        else if (a == L"--yebis-off") g_opt.yebis_off = v, i++;
-        else if (a == L"--resolution") {
-            if (swscanf(v.c_str(), L"%dx%d", &g_opt.width, &g_opt.height) != 2 || g_opt.width < 640 || g_opt.height < 360 || g_opt.width > 7680 || g_opt.height > 4320)
-                fatal("--resolution: ANCHOxALTO, por ejemplo 2560x1440");
-            i++;
-        }
-        else if (a == L"--census") g_opt.census = true;
-        else if (a == L"--debug-layer") g_opt.debug_layer = true;
-        else if (a == L"--input") g_opt.input = narrow(v), i++;
-        else if (a == L"--seconds") g_opt.seconds = _wtoi(v.c_str()), i++;
-        else if (a == L"--trace") g_opt.trace = v == L"all" ? Trace::All : v == L"seq" ? Trace::Sequence : Trace::First, i++;
-        else fatal("opción desconocida: %s", narrow(a).c_str());
-    }
+    read_options(argc, argv, false);
     if (g_opt.game.empty() || g_opt.modules.empty() || g_opt.out.empty())
-        fatal("uso: bbnative --game CARPETA --modules CARPETA --out CARPETA [--user CARPETA] [--trace first|all|seq] "
-              "[--stop-at FUNCION] [--seconds N]");
+        fatal("uso: bbnative --game CARPETA --modules CARPETA --out CARPETA [opciones]; bbnative --help las lista todas");
     if (g_opt.user.empty()) g_opt.user = g_opt.out + L"\\user";
     CreateDirectoryW(g_opt.out.c_str(), nullptr);
     CreateDirectoryW(g_opt.user.c_str(), nullptr);
