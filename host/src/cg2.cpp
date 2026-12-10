@@ -615,19 +615,20 @@ static ID3D11DepthStencilState* depth_state(u64 p) {  // la descripción está e
         return o;
     });
 }
-static ID3D11RasterizerState* raster_state(u64 p) {  // la descripción está en +8, con el desplazamiento de profundidad en float
-    return state<ID3D11RasterizerState, 0x22>(p, [](const u8* b, const u32* w) {
+static ID3D11RasterizerState* raster_state(u64 p, bool nudge = false) {  // la descripción está en +8, con el desplazamiento de profundidad en float
+    return state<ID3D11RasterizerState, 0x22>(p, [nudge](const u8* b, const u32* w) {
         float bias[3];
         memcpy(bias, w + 2, 12);
         D3D11_RASTERIZER_DESC d{};
         d.FillMode = w[6] ? D3D11_FILL_WIREFRAME : D3D11_FILL_SOLID, d.CullMode = D3D11_CULL_MODE(w[7] + 1), d.FrontCounterClockwise = b[0x20];
         d.DepthBias = INT(bias[0]), d.DepthBiasClamp = bias[1], d.SlopeScaledDepthBias = bias[2];
+        if (nudge) d.DepthBias -= g_opt.water_bias;  // rodeo del #54: el agua, hacia la cámara
         d.DepthClipEnable = b[0x21], d.ScissorEnable = b[0x15], d.MultisampleEnable = b[0x14];
         ID3D11RasterizerState* o = nullptr;
         HRESULT hr = g_dev->CreateRasterizerState(&d, &o);
         if (FAILED(hr)) complain("CreateRasterizerState %u %u: %08lx", w[6], w[7], hr);
         return o;
-    });
+    }, nudge ? 'w' : 0);
 }
 static ID3D11SamplerState* sampler_state(u64 p) {  // S# de GCN, y desde +0x10 los números de la descripción
     return state<ID3D11SamplerState, 0x30>(p, [](const u8*, const u32* w) {
@@ -1039,6 +1040,37 @@ static bool in_mirror(Ctx* c, const GuestState& w) {  // el dibujo va al reflejo
     auto [x, y, z] = it->second;
     return x != 0 || y != 0 || z != 0;
 }
+// #54, rodeo: el agua del suelo mojado (GXFlver_Water*, pases hacia delante y de G-buffer; BB 1.09 941f887a…5ae7) va
+// pegada al suelo, sin desplazamiento de profundidad y con LESS_EQUAL. En PS4 pasa entera. Aquí, al girar la cámara
+// despacio, en fotogramas sueltos falla la prueba a franjas y se apagan los destellos del sol (el parpadeo). La posición
+// se calcula igual que en GCN (v_mac_f32, sin fusionar, precise): la diferencia está en el rasterizador. Se adelanta
+// --water-bias unidades de D3D11; los pases con EQUAL no se tocan.
+static std::atomic<u32> g_water_nudged;  // dibujos de agua adelantados, desde el último informe
+static bool water_nudge(const GuestState& w) {
+    static const std::vector<const std::vector<u8>*> water = [] {
+        const char* keys =  // claves de esos PS: 8 bytes en hexadecimal, cada una seguida de un espacio
+        "020d0c00c4c2121b 020d0c00e1411cec 020e0c00a481ba1c 020e0c00b71e79b2 020e0c00d705a25f 02100c004071af94 "
+        "02100c00abc14e0b 02100c00bb85fbeb 02100c00c7ee8ba6 03090c000cc40658 03090c00621002e3 03090c00963785bd "
+        "03090c009d819cf7 03090c00d20c08c3 03090c00f1a37d1c 030a0c001db4c352 030a0c0022736fc3 030a0c00a3fe7ed5 "
+        "030a0c00cb2de568 030a0c00e7361d0c 030d0c007cbf78b9 030d0c00cba86491 030d0c00e6a032e2 030e0c0004626679 "
+        "030e0c00d65bd852 03100c00bab87fc1 04090c002b7c55f1 04090c003712bbb2 04090c003758edd6 04090c005a023874 "
+        "04090c0072abf0a9 04090c008a8e4942 04090c009f0b3592 04090c00ab1f2809 04090c00c48595e5 04090c00c65b2e9f "
+        "04090c00d46176c5 04090c00de12bf18 04090c00e13307a2 04090c00fc9c6e1e ";
+        std::vector<const std::vector<u8>*> v;
+        for (const char* p = keys; *p; p++) {
+            std::string bin(12, '\0');
+            for (size_t i = 0; i < 8; i++, p += 2) bin[i] = char(std::stoi(std::string(p, 2), nullptr, 16));
+            if (auto it = g_pak.find(bin); it != g_pak.end()) v.push_back(&it->second);
+        }
+        logf("D3D: rodeo del agua pegada al suelo (#54): %zu shaders", v.size());
+        return v;
+    }();
+    const Twin* ps = w.ps.shader ? twin(w.ps.shader) : nullptr;
+    if (!ps || std::find(water.begin(), water.end(), ps->code) == water.end()) return false;
+    D3D11_DEPTH_STENCIL_DESC d{};
+    if (auto* o = depth_state(w.depth)) o->GetDesc(&d);
+    return d.DepthEnable && (d.DepthFunc == D3D11_COMPARISON_LESS || d.DepthFunc == D3D11_COMPARISON_LESS_EQUAL);
+}
 static bool ready(Ctx* c, u64 st) {  // antes de dibujar
     SECTION(time, "·preparar el dibujo");
     const GuestState& w = *PTR(const GuestState, st);
@@ -1085,7 +1117,8 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
         c->d3d->IASetVertexBuffers(0, 32, b, w.strides, w.offsets);
         memcpy(n.vbs, w.vbs, sizeof n.vbs + sizeof n.strides + sizeof n.offsets);
     }
-    if (all || n.raster != w.raster) c->d3d->RSSetState(raster_state(w.raster)), n.raster = w.raster;
+    const bool nudge = g_opt.water_bias && water_nudge(w);  // rodeo del #54; el bit bajo distingue el estado adelantado
+    if (const u64 raster = w.raster | nudge; all || n.raster != raster) c->d3d->RSSetState(raster_state(w.raster, nudge)), n.raster = raster;
     if (all || memcmp(n.viewports, w.viewports, sizeof n.viewports)) {
         u32 k = 16;
         while (k > 1 && w.viewports[k - 1].Width <= 0) k--;
@@ -1095,6 +1128,7 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
     if (all || n.blend != w.blend || memcmp(n.factor, w.factor, 16)) c->d3d->OMSetBlendState(blend_state(w.blend), w.factor, ~0u), n.blend = w.blend, memcpy(n.factor, w.factor, 16);
     if (all || n.depth != w.depth || n.ref != w.ref) c->d3d->OMSetDepthStencilState(depth_state(w.depth), w.ref), n.depth = w.depth, n.ref = w.ref;
     if (ok && g_opt.no_reflect_sky && sky_in_mirror(c, w)) return g_sky_dropped++, false;  // rodeo del #54: sin contar como saltado
+    if (ok && nudge) g_water_nudged++;
     if (ok) g_all_draws.fetch_add(1, std::memory_order_relaxed);
     if (u8 seen = ok && w.ps.shader ? twin(w.ps.shader)->watched : 0) {
         if (seen & 1 && !g_tracing && process_time_us() > 45000000 && g_dump_armed.exchange(false))
@@ -1189,12 +1223,14 @@ static void trace_draw(u64 a0, u64 st, const char* what, u64 a, u64 b, u64 c) {
     if (auto* o = depth_state(w.depth)) o->GetDesc(&dd);
     if (auto* o = raster_state(w.raster)) o->GetDesc(&rd);
     if (auto* o = blend_state(w.blend)) o->GetDesc(&bd);
+    float bias[3] = {};  // el desplazamiento de profundidad tal como lo pide el juego
+    if (w.raster + 1 > 1) memcpy(bias, PTR(const u8, w.raster) + 8, sizeof bias);
     Twin* l = w.layout ? twin(w.layout) : nullptr;
-    trace(a0, "%s %llu %llu %llu | rt %s| ds %s z%d%d f%d s%d | vs %s ps %s hs %s gs %s | top %u lay %s%zu vb %s/%u+%u ib %s f%u+%u | vp %.0f,%.0f %.0fx%.0f %.2f-%.2f sc%d %ld,%ld-%ld,%ld | rs f%d c%d ccw%d clip%d | bl %d m%x | vscb %s| pssr %s",
+    trace(a0, "%s %llu %llu %llu | rt %s| ds %s z%d%d f%d s%d | vs %s ps %s hs %s gs %s | top %u lay %s%zu vb %s/%u+%u ib %s f%u+%u | vp %.0f,%.0f %.0fx%.0f %.9g-%.9g sc%d %ld,%ld-%ld,%ld | rs f%d c%d ccw%d clip%d b%g,%g,%g | bl %d m%x | vscb %s| pssr %s",
           what, a, b, c, rt.c_str(), shown(w.dsv).c_str(), dd.DepthEnable, dd.DepthWriteMask, dd.DepthFunc, dd.StencilEnable, shader_key(w.vs.shader).c_str(), shader_key(w.ps.shader).c_str(), shader_key(w.hs.shader).c_str(), shader_key(w.gs.shader).c_str(),
           w.topology, l && layout_for(l, twin(w.vs.shader)) ? "" : "NO", l ? l->elems.size() : 0, shown(w.vbs[0]).c_str(), w.strides[0], w.offsets[0], shown(w.ib).c_str(), w.ib_format, w.ib_offset,
           w.viewports[0].TopLeftX, w.viewports[0].TopLeftY, w.viewports[0].Width, w.viewports[0].Height, w.viewports[0].MinDepth, w.viewports[0].MaxDepth, rd.ScissorEnable, w.scissors[0].left, w.scissors[0].top, w.scissors[0].right, w.scissors[0].bottom,
-          rd.FillMode, rd.CullMode, rd.FrontCounterClockwise, rd.DepthClipEnable, bd.RenderTarget[0].BlendEnable, bd.RenderTarget[0].RenderTargetWriteMask, cb.c_str(), sr.c_str());
+          rd.FillMode, rd.CullMode, rd.FrontCounterClockwise, rd.DepthClipEnable, bias[0], bias[1], bias[2], bd.RenderTarget[0].BlendEnable, bd.RenderTarget[0].RenderTargetWriteMask, cb.c_str(), sr.c_str());
 }
 static void mark(Ctx* c, const char* name, const GuestState& w, u32 n, u32 m) {
     if (!g_opt.gpu_marks) return;
@@ -2520,6 +2556,7 @@ void cg2_report(double frames) {
     logf("D3D: visibilidad: %.1f respuestas por fotograma, %.1f tapadas, %u tardías", g_answered.exchange(0) / std::max(frames, 1.0),
          g_hidden.exchange(0) / std::max(frames, 1.0), g_late.exchange(0));
     if (u32 sky = g_sky_dropped.exchange(0)) logf("D3D: cielo quitado del reflejo plano (#54): %.1f dibujos por fotograma", sky / std::max(frames, 1.0));
+    if (u32 water = g_water_nudged.exchange(0)) logf("D3D: agua adelantada %d unidades (#54): %.1f dibujos por fotograma", g_opt.water_bias, water / std::max(frames, 1.0));
     u64 t5 = process_time_us();
     logf("D3D: informe en %.1f ms: lecturas de la GPU %.1f, cuentas %.1f, gemelos %.1f (%zu entradas; candado %.2f seguido como mucho%s), repaso %.1f, resto %.1f",
          (t5 - t0) / 1e3, (t1 - t0) / 1e3, (t2 - t1) / 1e3, (t3 - t2) / 1e3, entries, longest / 1e3, whole ? "" : ", sin terminar", (t4 - t3) / 1e3, (t5 - t4) / 1e3);

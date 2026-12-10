@@ -1508,6 +1508,24 @@ Nueva opción `--shader-pak RUTA`: los shaders de un `.pak` de `bbfxc.exe` susti
 - Las constantes del agua que cambian entre fotogramas cambian igual en los pares con caída y sin ella. Las filas con basura (`b1` fila `6`, `b5` fila `7`, `b6` filas `6`–`12`) no las lee el shader de BB.
 - Sin `t56` no queda ningún destello. El agua mezcla según la profundidad del suelo que tiene debajo.
 
+### 2026-12-10 — Parpadeo del agua: z-fighting con el suelo; rodeo (#54)
+
+Siguiendo la tabla anterior, con variantes del agua cargadas con `--shader-pak`. Ráfagas de `4000` ms girando a `50` en `zone2`:
+
+| Prueba | Con brillos | Caídas |
+|---|---|---|
+| Grosor del agua forzado a `1` (sin mezclar con la escena) | `116` | `12` |
+| Mitad derecha: el agua pinta sus mapas de normales | — | `16` (también en esa mitad) |
+| VS del agua con `z - 2e-6·w` | `118` | `0` |
+| `--water-bias 1`, `4` o `16` (rodeo) | `118` | `0` |
+| Sin opciones, ya con el rodeo (`2`) | `118` | `0` |
+
+- Con los mapas de normales pintados tal cual, la caída sigue, y en ese fotograma el agua sale a franjas diagonales. Es *z-fighting*: la capa de agua va pegada al suelo, sin sesgo de profundidad (`b0,0,0` en el volcado, que ahora lo enseña) y con `LESS_EQUAL`. En fotogramas sueltos su profundidad queda un ULP por detrás de la del suelo.
+- El VS del agua calcula la posición como en GCN: `v_mac_f32` sin fusionar, y en el DXBC `mul`/`add` con `precise`. El viewport va de `0` a `1` exactos. La diferencia está en cómo interpola la profundidad el rasterizador, que no controlamos.
+- Rodeo: los dibujos con uno de los `40` PS de agua de los pases hacia delante y de G-buffer (`GXFlver_Water*`), con `LESS`/`LESS_EQUAL`, llevan `--water-bias` unidades de D3D11 hacia la cámara. Por defecto `2`; basta `1`. Con `0` se quita.
+- En el registro: «rodeo del agua pegada al suelo (#54): 40 shaders» y «agua adelantada 2 unidades».
+- El volcado enseña el sesgo que pide el juego (`rs … bN,M,K`) y el rango de profundidad del viewport con todas sus cifras.
+
 ### 2026-12-10 — Pruebas de cierre de la noche
 
 Con todo lo de la rama: `trip.sh --check --warp --no-draw`, `trip.sh` y `newgame.sh` (introducción a `40,6` s, un tramo por debajo de 29 fps, sin capturas negras), `todo bien`. Instalado para jugar con `install.sh`.
