@@ -1485,3 +1485,7 @@ Los destellos dorados del suelo mojado de `zone2` desaparecen en fotogramas suel
 - Por ver también: si en PS4 pasa igual al girar a media velocidad.
 
 Herramientas: `pad.sh - dump,mid,burst` vuelca a mitad del giro y `frame.txt` lleva el número de cada Present. En el registro, «ráfaga N: X ms». `--count-ps espejo`. La carpeta `burst` se crea en cada orden. `flicker.py` cuenta las caídas de brillo. Los dos fotogramas de un volcado no se separan limpios en `frame.txt`: las listas del siguiente se graban antes del Present. `trip.sh --check --warp --no-draw`: `todo bien`.
+
+### 2026-12-10 — Pruebas de cierre de la noche
+
+Con todo lo de la rama: `trip.sh --check --warp --no-draw`, `trip.sh` y `newgame.sh` (introducción a `40,6` s, un tramo por debajo de 29 fps, sin capturas negras), `todo bien`. Instalado para jugar con `install.sh`.
