@@ -2313,6 +2313,13 @@ HOOK(Swap_Present) {
     return r;
 }
 bool window_focused() { return g_window && GetForegroundWindow() == g_window; }
+void window_output(u32& w, u32& h, int& scaler) {
+    RECT rc{};
+    if (g_window) GetClientRect(g_window, &rc);
+    w = u32(rc.right - rc.left), h = u32(rc.bottom - rc.top);
+    if (!w || !h) w = u32(g_opt.width), h = u32(g_opt.height);
+    scaler = w == u32(g_opt.width) && h == u32(g_opt.height) ? 0 : g_swap_w == w && g_swap_h == h ? 2 : 1;  // la cadena, del tamaño de la ventana: escala el host
+}
 void window_type(const wchar_t* text) {
     for (; g_window && *text; text++) PostMessageW(g_window, WM_CHAR, *text, 1);
 }

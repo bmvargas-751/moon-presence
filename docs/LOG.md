@@ -1688,3 +1688,22 @@ Fila nueva en el menú del host, «Depuración», con tres valores: No, FPS y Co
 | `trip.sh --overlay 2 --buttons xbox` | todo bien: `0` caídas, `894` archivos, `30,0` fps; la capa, `0,37 ms` |
 | Menú en vivo (`live.sh dream` y `step.sh`) | «Depuración» pasa de No a FPS y a Completo, y la capa sale en el momento; con la superficie guardada, `0,49`–`0,53 ms` |
 | `newgame.sh --overlay 2 --buttons xbox` | todo bien: `372` s, `1` tramo por debajo de 29 fps, `0` con dibujos saltados, ninguna captura negra; la capa se ve en el título, los vídeos, el creador y el juego |
+
+### 2026-12-10 — Menú de opciones: qué está activo y cuándo se aplica cada cosa (#75)
+
+Al probar el PR #72, el usuario eligió 2560×1440 y siguió jugando a 1080 sin saberlo: la resolución solo cambia al volver a abrir el juego. Todo lo demás se aplica al momento. El anisótropo también, porque entra en la clave de la caché de muestreadores; el desenfoque, la aberración, el sonido, los iconos y la capa se miran en cada uso.
+
+- Debajo de la tabla, una línea dice qué hace la fila elegida y cuándo se aplica, con el estado de ahora. Por ejemplo: «El juego se dibuja a 1920×1080 y se ve a 1280×720: lo estira Windows».
+- Lo pendiente va en ámbar y lleva «al volver a abrir» al lado. Si «Escalado de la imagen» no hace nada (la ventana es del tamaño del juego), lleva «ahora no hace nada».
+- Sí, en verde; No, en gris. «Iconos de botones» en Automático dice qué ha elegido: «Automático · Xbox».
+- En la capa de depuración, el tamaño del juego, el de la pantalla y quién escala (`imagen 1920×1080 → 1280×720 (Windows)`). La resolución pendiente va en ámbar.
+
+| Prueba | Resultado |
+|---|---|
+| `--selftest` | `35` comprobaciones, `0` mal |
+| Menú en vivo (`live.sh dream` y `step.sh`) | Resolución a 2560×1440: en ámbar con «al volver a abrir», y la capa dice `al volver a abrir: 2560×1440`; escalado, iconos y depuración, con su explicación |
+| `trip.sh --check --warp --no-draw --overlay 2` | todo bien: `0` caídas, `894` archivos de la clínica, `29,9` fps |
+| `trip.sh --overlay 2 --buttons xbox` | todo bien: `0` caídas, `894` archivos, `30,0` fps |
+| `newgame.sh --overlay 2 --buttons xbox` | todo bien |
+
+Lo que vio el usuario en esa sesión va aparte: la niebla cortada en la zona de agua, en el #54, y los tirones del lobo a 60 fps, en el #74.

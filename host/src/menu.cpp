@@ -47,7 +47,7 @@ void to_opt() {
     g_opt.window = g_val[kWindow], g_opt.monitor = g_val[kMonitor];
     g_opt.flip_mode = g_val[kFps] == 60 ? 2 : g_opt.flip_mode == 2 ? -1 : g_opt.flip_mode;  // de 60 a 30: los modos del juego
     g_opt.anisotropy = g_val[kAniso], g_opt.motion_blur = g_val[kBlur], g_opt.aberration = g_val[kAberration], g_opt.background_sound = g_val[kSound];
-    g_opt.scaling = g_val[kScale], g_opt.buttons = g_val[kButtons], g_opt.overlay = g_val[kOverlay];
+    g_opt.scaling = g_val[kScale], g_opt.buttons = g_val[kButtons], g_opt.overlay = g_val[kOverlay], g_opt.next_height = g_val[kRes];
 }
 bool valid(int i, int v) {
     switch (i) {
@@ -113,7 +113,7 @@ void build() {
         {L"Sonido en segundo plano", kSound, {1, 0}, {L"Sí", L"No"}},
         {L"Iconos de botones", kButtons, {0, 1, 2}, {L"Automático", L"Xbox", L"PS4"}},
         {L"Depuración", kOverlay, {0, 1, 2}, {L"No", L"FPS", L"Completo"}},
-        {L"Resolución (al volver a abrir)", kRes, {1080, 1440}, {L"1920×1080", L"2560×1440"}},
+        {L"Resolución", kRes, {1080, 1440}, {L"1920×1080", L"2560×1440"}},
         {L"Salir del juego", kExit, {}, {}},
     };
 }
@@ -122,6 +122,49 @@ int current(const Row& r) {  // el índice del valor que tiene, o -1
     for (size_t i = 0; i < r.values.size(); i++)
         if (r.values[i] == v) return int(i);
     return -1;
+}
+// Lo que se ve de cada fila (#75): qué hace y cuándo se aplica, con el estado de ahora. Todo se aplica al momento salvo la
+// resolución: el anisótropo entra en la clave de la caché de muestreadores (cg2.cpp) y lo demás se mira en cada uso.
+std::wstring size_text(u32 w, u32 h) { return std::to_wstring(w) + L"×" + std::to_wstring(h); }
+enum Tone { kPlain, kOn, kOff, kPending, kIdle };  // Sí, No, espera a volver a abrir, ahora no hace nada
+struct Look { std::wstring value, tag, help; Tone tone = kPlain; };
+Look look(const Row& r, int at) {
+    Look o;
+    o.value = r.setting == kExit ? L"" : at < 0 ? std::wstring(L"Personalizado") : r.names[size_t(at)];
+    if (o.value == L"Sí") o.tone = kOn;
+    else if (o.value == L"No") o.tone = kOff;
+    u32 ow, oh;
+    int scaler;
+    window_output(ow, oh, scaler);
+    const std::wstring now = L" Se aplica al momento.", game = size_text(u32(g_opt.width), u32(g_opt.height));
+    switch (r.setting) {
+    case kWindow: o.help = L"Sin bordes: el juego ocupa todo el monitor. Ventana: se puede mover y cambiar de tamaño." + now; break;
+    case kMonitor: o.help = L"En qué monitor se ve el juego; el 1 es el principal." + now; break;
+    case kFps: o.help = L"30, como en PS4; 60, con la misma velocidad de juego." + now; break;
+    case kPreset: o.help = L"Original: todo como en PS4. Alto: filtrado 16x y escalado nítido. Personalizado: cambiado a mano."; break;
+    case kAniso: o.help = L"Nitidez de las texturas vistas de lado, como el suelo a lo lejos." + now; break;
+    case kScale:
+        if (!scaler) o.tag = L"ahora no hace nada", o.tone = kIdle,
+                     o.help = L"Solo cuenta si la ventana no es del tamaño del juego, y ahora lo es (" + game + L").";
+        else o.help = L"El juego se dibuja a " + game + L" y se ve a " + size_text(ow, oh) + (scaler == 1 ? L": lo estira Windows." : L": lo escala el port.") +
+                      L" Nítido, más definido." + now;
+        break;
+    case kBlur: o.help = L"Desenfoque al mover la cámara deprisa." + now; break;
+    case kAberration: o.help = L"Bordes rojos y azules en la imagen, como en PS4." + now; break;
+    case kSound: o.help = L"Si el juego suena con la ventana detrás de otra." + now; break;
+    case kButtons:
+        if (g_val[kButtons] == 0) o.value += icons_use_xbox() ? L" · Xbox" : L" · PS4";
+        o.help = L"Automático: según el mando conectado." + now;
+        break;
+    case kOverlay: o.help = L"FPS: los fotogramas por segundo arriba a la izquierda. Completo: además, tiempos, dibujos y memoria." + now; break;
+    case kRes:
+        if (g_val[kRes] != g_opt.height) o.tag = L"al volver a abrir", o.tone = kPending,
+                                          o.help = L"Se aplica al volver a abrir el juego. Ahora dibuja a " + game + L".";
+        else o.help = L"A qué tamaño dibuja el juego. Se aplica al volver a abrir el juego.";
+        break;
+    case kExit: o.help = L"Cierra el juego en cuanto no esté escribiendo la partida."; break;
+    }
+    return o;
 }
 void open() { build(), g_open = true, g_row = 0, g_confirm = false, logf("menú: abierto"); }
 void close() { g_open = g_confirm = false, logf("menú: cerrado"); }
@@ -287,7 +330,7 @@ bool menu_key(UINT, WPARAM wp) {
 
 // Encima de la imagen, antes de presentarla (Swap_Present), en coordenadas del búfer de 1920x1080.
 void menu_draw(ID3D11Texture2D* back) {
-    struct Line { std::wstring label, value; bool arrows; };
+    struct Line { std::wstring label; Look look; bool arrows; };
     std::vector<Line> lines;
     int row;
     bool xbox = icons_use_xbox();
@@ -295,25 +338,24 @@ void menu_draw(ID3D11Texture2D* back) {
         std::lock_guard lock(g_lock);
         if (!g_open) return;
         for (const Row& r : g_rows) {
-            int at = current(r);
-            std::wstring value = r.setting == kExit ? (g_confirm && &r == &g_rows[size_t(g_row)] ? (xbox ? L"Pulsa A otra vez" : L"Pulsa ✕ otra vez") : L"")
-                                 : at < 0 ? std::wstring(L"Personalizado") : r.names[size_t(at)];
-            lines.push_back({r.label, value, r.setting != kExit});
+            Look o = look(r, current(r));
+            if (r.setting == kExit && g_confirm && &r == &g_rows[size_t(g_row)]) o.value = xbox ? L"Pulsa A otra vez" : L"Pulsa ✕ otra vez";
+            lines.push_back({r.label, o, r.setting != kExit});
         }
         row = g_row;
     }
     static ID2D1Factory* factory;
-    static IDWriteTextFormat *title, *text;
+    static IDWriteFactory* dw;
+    static IDWriteTextFormat *title, *text, *small;
     if (!factory) {
-        IDWriteFactory* dw = nullptr;
         if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &factory)) ||
             FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&dw))))
             return complain("menú: sin Direct2D");
         dw->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 40, L"es-es", &title);
         dw->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 30, L"es-es", &text);
+        dw->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 23, L"es-es", &small);
         title->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP), text->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         text->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        dw->Release();
     }
     IDXGISurface* surface = nullptr;
     ID2D1RenderTarget* rt = nullptr;
@@ -330,8 +372,15 @@ void menu_draw(ID3D11Texture2D* back) {
         f->SetTextAlignment(align), brush->SetColor(c);
         rt->DrawText(s.c_str(), UINT32(s.size()), f, D2D1::RectF(l, t, r, b), brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
     };
-    const float w = 860, line = 58, h = 120 + line * float(lines.size()) + 80, l = (1920 - w) / 2, t = (1080 - h) / 2;
+    auto width = [&](const std::wstring& s, IDWriteTextFormat* f) {  // lo que ocupa un texto de una línea
+        IDWriteTextLayout* layout = nullptr;
+        DWRITE_TEXT_METRICS m{};
+        if (SUCCEEDED(dw->CreateTextLayout(s.c_str(), UINT32(s.size()), f, 2000, 100, &layout))) layout->GetMetrics(&m), layout->Release();
+        return m.widthIncludingTrailingWhitespace;
+    };
+    const float w = 900, line = 54, help_h = 76, h = 120 + line * float(lines.size()) + 16 + help_h + 70, l = (1920 - w) / 2, t = (1080 - h) / 2;
     const D2D1::ColorF gold(0.55f, 0.5f, 0.4f), dim(0.62f, 0.6f, 0.56f), white(0.95f, 0.94f, 0.9f);
+    const D2D1::ColorF on(0.5f, 0.85f, 0.5f), off(0.45f, 0.45f, 0.45f), amber(0.95f, 0.7f, 0.3f);
     rt->BeginDraw();
     rt->SetTransform(D2D1::Matrix3x2F::Scale(float(g_opt.width) / 1920, float(g_opt.height) / 1080));  // coordenadas de 1920x1080 (#45)
     fill(0, 0, 1920, 1080, D2D1::ColorF(0, 0, 0, 0.6f));
@@ -340,15 +389,27 @@ void menu_draw(ID3D11Texture2D* back) {
     write(L"Opciones", title, DWRITE_TEXT_ALIGNMENT_LEADING, l + 48, t + 30, l + w - 48, t + 90, D2D1::ColorF(0.8f, 0.77f, 0.7f));
     fill(l + 48, t + 98, l + w - 48, t + 100, gold);
     for (size_t i = 0; i < lines.size(); i++) {
+        const Look& o = lines[i].look;
         float y = t + 120 + line * float(i);
-        bool on = int(i) == row;
-        if (on) fill(l + 24, y + 3, l + w - 24, y + line - 3, D2D1::ColorF(0.42f, 0.35f, 0.22f, 0.55f));
-        write(lines[i].label, text, DWRITE_TEXT_ALIGNMENT_LEADING, l + 48, y, l + w - 48, y + line, on ? white : dim);
-        std::wstring value = lines[i].arrows && on ? L"‹  " + lines[i].value + L"  ›" : lines[i].value;
-        write(value, text, DWRITE_TEXT_ALIGNMENT_TRAILING, l + w / 2, y, l + w - 48, y + line, on ? white : dim);
+        bool sel = int(i) == row;
+        if (sel) fill(l + 24, y + 3, l + w - 24, y + line - 3, D2D1::ColorF(0.42f, 0.35f, 0.22f, 0.55f));
+        write(lines[i].label, text, DWRITE_TEXT_ALIGNMENT_LEADING, l + 48, y, l + w - 48, y + line, sel ? white : dim);
+        if (!o.tag.empty()) {  // al lado de la etiqueta, en pequeño
+            float x = l + 48 + width(lines[i].label, text) + 16;
+            small->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            write(o.tag, small, DWRITE_TEXT_ALIGNMENT_LEADING, x, y, l + w / 2 + 40, y + line, o.tone == kPending ? amber : off);
+        }
+        D2D1::ColorF color = o.tone == kOn ? on : o.tone == kOff || o.tone == kIdle ? off : o.tone == kPending ? amber : sel ? white : dim;
+        std::wstring value = lines[i].arrows && sel ? L"‹  " + o.value + L"  ›" : o.value;
+        write(value, text, DWRITE_TEXT_ALIGNMENT_TRAILING, l + w / 2, y, l + w - 48, y + line, color);
     }
+    float hy = t + 120 + line * float(lines.size()) + 16;  // qué hace la fila elegida y cuándo se aplica
+    fill(l + 48, hy - 8, l + w - 48, hy - 7, D2D1::ColorF(0.55f, 0.5f, 0.4f, 0.5f));
+    small->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR), small->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+    write(lines[size_t(row)].look.help, small, DWRITE_TEXT_ALIGNMENT_LEADING, l + 48, hy, l + w - 48, hy + help_h, D2D1::ColorF(0.8f, 0.78f, 0.72f));
+    small->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     write(xbox ? L"Cruceta: elegir y cambiar     A: aceptar     B: cerrar" : L"Cruceta: elegir y cambiar     ✕: aceptar     ○: cerrar",
-          text, DWRITE_TEXT_ALIGNMENT_CENTER, l, t + h - 70, l + w, t + h - 20, D2D1::ColorF(0.55f, 0.55f, 0.55f));
+          text, DWRITE_TEXT_ALIGNMENT_CENTER, l, t + h - 62, l + w, t + h - 14, D2D1::ColorF(0.55f, 0.55f, 0.55f));
     if (HRESULT hr = rt->EndDraw(); FAILED(hr)) complain("menú: Direct2D %08lx", hr);
     brush->Release(), rt->Release(), surface->Release();
 }

@@ -89,19 +89,26 @@ void overlay_draw(ID3D11Texture2D* back) {
     const D2D1::ColorF good(0.45f, 0.85f, 0.45f), warn(0.95f, 0.8f, 0.3f), bad(0.95f, 0.35f, 0.3f), dim(0.75f, 0.74f, 0.7f), white(0.95f, 0.94f, 0.9f);
     const D2D1::ColorF fps_color = s.fps + 1 >= want ? good : s.fps * 5 >= want * 4 ? warn : bad;
     std::vector<std::wstring> lines;
+    std::wstring pending;  // la resolución elegida en el menú, si aún no se usa (#75)
     if (level >= 2) {
         lines.push_back(L"el peor " + number(s.max_ms, 1) + L" ms · más de 40 ms: " + std::to_wstring(s.late));
         lines.push_back(L"dibujos por fotograma: " + number(s.draws, 0));
         lines.push_back(L"memoria: en uso " + number(s.ws_mb, 0) + L" MB · privada " + number(s.priv_mb, 0) + L" MB");
         lines.push_back(L"gráfica: " + number(s.gpu_mb, 0) + L" MB · texturas " + number(s.textures, 0));
         lines.push_back(L"búferes " + number(s.buffers, 0) + L" · shaders " + number(s.shaders, 0));
-        lines.push_back(L"imagen " + std::to_wstring(g_opt.width) + L"×" + std::to_wstring(g_opt.height) + L" a " + std::to_wstring(want) +
-                        L" fps · capa " + number(cost_ms, 2) + L" ms");
+        u32 ow, oh;
+        int scaler;
+        window_output(ow, oh, scaler);
+        auto size = [](u32 a, u32 b) { return std::to_wstring(a) + L"×" + std::to_wstring(b); };
+        lines.push_back(L"imagen " + size(u32(g_opt.width), u32(g_opt.height)) +
+                        (scaler ? L" → " + size(ow, oh) + (scaler == 1 ? L" (Windows)" : L" (el port)") : std::wstring()));
+        lines.push_back(L"objetivo " + std::to_wstring(want) + L" fps · capa " + number(cost_ms, 2) + L" ms");
+        if (g_opt.next_height && g_opt.next_height != g_opt.height) pending = L"al volver a abrir: " + size(u32(g_opt.next_height * 16 / 9), u32(g_opt.next_height));
     }
     constexpr float kLeft = 16, kTop = 16, kPad = 12, kHead = 44, kLine = 26, kGraphH = 80, kBar = 2;
     constexpr u32 kFrames = 240;
     const float w = level >= 2 ? kPad * 2 + kFrames * kBar : 250;
-    const float h = kPad * 2 + kHead + (level >= 2 ? kGraphH + 8 + kLine * float(lines.size()) : 0);
+    const float h = kPad * 2 + kHead + (level >= 2 ? kGraphH + 8 + kLine * float(lines.size() + !pending.empty()) : 0);
 
     rt->BeginDraw();
     rt->SetTransform(D2D1::Matrix3x2F::Scale(float(g_opt.width) / 1920, float(g_opt.height) / 1080));  // coordenadas de 1920x1080, como el menú
@@ -123,6 +130,7 @@ void overlay_draw(ID3D11Texture2D* back) {
         fill(x, base - float(target) * scale - 1, x + kFrames * kBar, base - float(target) * scale, D2D1::ColorF(1, 1, 1, 0.5f));
         y = base + 8;
         for (const std::wstring& l : lines) write(l, text, x, y, x + kFrames * kBar, y + kLine, white), y += kLine;
+        if (!pending.empty()) write(pending, text, x, y, x + kFrames * kBar, y + kLine, warn);
     }
     HRESULT hr = rt->EndDraw();
     if (hr == D2DERR_RECREATE_TARGET) overlay_release();  // se rehace en el siguiente fotograma
