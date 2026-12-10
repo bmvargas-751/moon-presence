@@ -1133,7 +1133,14 @@ static void trace_draw(u64 a0, u64 st, const char* what, u64 a, u64 b, u64 c) {
     for (u64 r : w.rtvs) if (r + 1 > 1) rt += shown(r) + " ";
     for (u32 i = 0; i < 14; i++) if (w.vs.cbs[i]) cb += std::to_string(i) + "=" + shown(w.vs.cbs[i]) + " ";
     for (u32 i = 0; i < 64; i++) if (w.ps.srvs[i]) sr += std::to_string(i) + "=" + shown(w.ps.srvs[i]) + " ";
-    if (!g_opt.snap_ps.empty() && shader_key(w.ps.shader).starts_with(g_opt.snap_ps)) {  // constantes y vértices tal como están al dibujar
+    auto snapped = [](const std::string& key) {  // --snap-ps CLAVE,CLAVE…
+        for (size_t at = 0, end; at < g_opt.snap_ps.size(); at = end + 1) {
+            end = std::min(g_opt.snap_ps.find(',', at), g_opt.snap_ps.size());
+            if (end > at && key.compare(0, end - at, g_opt.snap_ps, at, end - at) == 0) return true;
+        }
+        return false;
+    };
+    if (!g_opt.snap_ps.empty() && snapped(shader_key(w.ps.shader))) {  // constantes y vértices tal como están al dibujar
         flush_maps(ctx(a0));  // los vértices de este dibujo, ya subidos
         std::lock_guard lock(g_once_lock);
         auto snap = [&](u64 p, const std::string& what, u32 from = 0) {  // 1 KB desde «from»

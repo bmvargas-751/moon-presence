@@ -1470,13 +1470,18 @@ Los destellos dorados del suelo mojado de `zone2` desaparecen en fotogramas suel
 | `50` | `61`–`66` / `11`–`12` | `176` / `19` | `94` / `10` |
 | `55`–`60` | `11`–`16` / `1` (casi sin brillos) | `72` / `1` | `16` / `0` |
 
-- El corte va por velocidad de giro, no por fotograma: a 60 fps sale igual. Por debajo de `45` los brillos están siempre; desde `55` casi nunca; en `50` van y vienen.
+- Con giro `40`–`45` la cámara no gira: el mando cae en la zona muerta (seis volcados en 30 s dan la misma cámara). Los destellos parpadean en cuanto la cámara gira; desde `55`, que gira más deprisa, casi no quedan.
 - No es el desenfoque de movimiento (ajuste a `0`), ni las consultas de visibilidad (`--all-visible`), ni el agua (`03090c00621002e3`, mismos dibujos en las caídas), ni el reflejo plano (`--count-ps espejo`: `18` dibujos en todos los fotogramas). Tampoco el ritmo del host: los fotogramas de las caídas duran lo mismo que los demás (`32`–`35` ms).
 - Es determinista: desde el mismo arranque, las caídas salen en los mismos fotogramas.
 - Los destellos llegan ya más flojos a la entrada de YEBIS: máximo `3,44 → 3,26` y `3,00 → 2,09` en dos caídas; el pase de brillos, un `76`–`78` % menos (un `24` % en un par sin caída).
 - Los dos fotogramas de un par tienen los mismos pases.
 - Con `--null-srv 32` (el mapa de sombras de `4096`) o `57` (`R16G16_FLOAT` de `960x540`, borrada a `0,502`) no queda ningún destello. Con `30`, `54` o `55` siguen.
-- Los destellos son el sol en el agua. Solo `4` PS leen el atlas, y el del agua (`GXFlver_WaterBumpTri_FwdSdw`) calcula su propia sombra con `FC_ProjSpaceToShadowMatrix[4]` de `cbSceneParam` (nombres del DXBC de DS3 PC, `examen: igual`). El atlas sale igual en el fotograma con destellos y en el siguiente sin ellos: `34` dibujos en `4` cascadas de `2048`. Sin medir: si esa matriz es de otro fotograma que la cámara del agua. Siguiente: `--snap-ps` del agua en un par con caída.
+- Los destellos son el sol en el agua. Solo `4` PS leen el atlas, y el del agua (`GXFlver_WaterBumpTri_FwdSdw`) calcula su propia sombra con `FC_ProjSpaceToShadowMatrix[4]` de `cbSceneParam` (nombres del DXBC de DS3 PC, `examen: igual`). El atlas sale igual en el fotograma con destellos y en el siguiente sin ellos: `34` dibujos en `4` cascadas de `2048`. Con `--snap-ps 03090c00621002e3,01000800568fe8a0`, la matriz mundo→atlas que usa el agua (`FC_ProjSpaceToShadowMatrix` por su cámara) frente a la que dibuja cada cascada:
+  - En x coincide: menos de `1,5` px del atlas.
+  - En y y en profundidad no coincide.
+  - Con la cámara quieta, la cascada 1 del agua alterna cada fotograma entre `-6,9` y `-1,6` px; su dibujo al atlas no cambia.
+  - Girando, el desvío salta: en la cascada 2, de `-88` a `-5` px. En profundidad, hasta `-0,031`.
+  - Siguiente: de dónde saca el juego esa matriz para la vista principal.
 - Por ver también: si en PS4 pasa igual al girar a media velocidad.
 
 Herramientas: `pad.sh - dump,mid,burst` vuelca a mitad del giro y `frame.txt` lleva el número de cada Present. En el registro, «ráfaga N: X ms». `--count-ps espejo`. La carpeta `burst` se crea en cada orden. `flicker.py` cuenta las caídas de brillo. Los dos fotogramas de un volcado no se separan limpios en `frame.txt`: las listas del siguiente se graban antes del Present. `trip.sh --check --warp --no-draw`: `todo bien`.
