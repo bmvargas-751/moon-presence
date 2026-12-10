@@ -1,7 +1,7 @@
 #!/bin/bash
 # Mando de prueba para bbnative --live. Uso: host/pad.sh [w|a|s|d…] [botones] [ms] [giro x] [giro y] [texto]
 # texto: llega a la ventana como teclas, con los escapes de printf %b (\r es Intro, \e es Esc, \b es Retroceso).
-# w/a/s/d mueven la palanca izquierda (se pueden juntar); botones: cross,circle,… o -; look, con --no-draw, dibuja durante la orden; mid, la captura (y con dump, el volcado) a mitad de la orden; allvis cambia --all-visible en marcha; burst guarda cada fotograma de la orden en out/burst; tap suelta los botones a los 150 ms y deja la palanca (rodar: w circle,tap); idle alterna quitar todos los destinos sin salida (#62); giro: de -127 a 127.
+# w/a/s/d mueven la palanca izquierda (se pueden juntar); botones: cross,circle,… o -; look, con --no-draw, dibuja durante la orden; mid, la captura (y con dump, el volcado) a mitad de la orden; allvis cambia --all-visible en marcha; burst guarda cada fotograma de la orden en out/burst; tap suelta los botones a los 150 ms y deja la palanca (rodar: w circle,tap); idle alterna quitar y poner los destinos sin salida (#62, como --all-targets); giro: de -127 a 127.
 # Espera a que acabe y deja la pantalla en out/live.bmp.
 out=${BB_OUT:-${BB_HOST:-$HOME/bb-work/host}/out}
 lx=128 ly=128 bits=0

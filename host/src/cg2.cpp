@@ -1111,23 +1111,15 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
     SECTION(time, "·preparar el dibujo");
     const GuestState& w = *PTR(const GuestState, st);
     GuestState& n = c->now;
-    // Rodeo del #54: sin poner un destino al que el PS no escribe y que no mide lo mismo que los que escribe (--all-targets
-    // lo deja). Las partículas de agua dibujan a 960x540 con un segundo destino de 1920x1080 puesto: NVIDIA escribe en él
-    // y el anillo sale en la cuarta parte de arriba a la izquierda. Quitar todos los destinos sin salida (unos 400 dibujos
-    // por fotograma) no está comprobado: el Sueño cambia tanto entre arranques que no se ve si lo estropea.
+    // Sin poner los destinos a los que el PS no escribe, como GCN, que no los toca (--all-targets los pone). En D3D11 quedan
+    // sin definir y NVIDIA escribe en ellos: las partículas de agua dibujan a 960x540 con un segundo destino de 1920x1080 y
+    // el anillo salía en la cuarta parte de arriba a la izquierda (#54). Quitarlos todos no cambia nada medible en el Sueño,
+    // zone2 ni la clínica (#62).
     u8 keep = 0xFF;
     if (const Twin* pt = g_opt.idle_targets && w.ps.shader ? twin(w.ps.shader) : nullptr; pt && pt->targets) {
         u8 bound = 0;
         for (u32 i = 0; i < 8; i++) bound |= u8(w.rtvs[i] + 1 > 1) << i;
-        if (u8 idle = bound & ~pt->targets; idle && bound & pt->targets) {
-            auto size = [](u64 v) {
-                const Twin* t = twin(v);
-                const Twin* r = t && t->kind == Kind::View ? twin(t->of) : nullptr;
-                return r && r->kind == Kind::Texture ? u64(r->tex.Width) << 32 | r->tex.Height : 0;
-            };
-            const u64 want = g_opt.idle_targets == 2 ? 0 : size(w.rtvs[std::countr_zero(u32(bound & pt->targets))]);
-            for (u32 i = 0; i < 8; i++) if (idle >> i & 1 && (g_opt.idle_targets == 2 || (want && size(w.rtvs[i]) != want))) keep &= u8(~(1u << i));
-        }
+        if (bound & pt->targets) keep = u8(~(bound & ~pt->targets));
     }
     bool all = begin(c, false), targets = all || memcmp(n.rtvs, w.rtvs, sizeof n.rtvs + 8) || c->kept != keep;
     if (targets) {
@@ -2619,7 +2611,7 @@ void cg2_report(double frames) {
     if (u32 sky = g_sky_dropped.exchange(0)) logf("D3D: cielo quitado del reflejo plano (#54): %.1f dibujos por fotograma", sky / std::max(frames, 1.0));
     if (u32 lists = g_ring_lists.exchange(0)) logf("D3D: anillos en listas diferidas (#54): %.1f por fotograma, %.1f sin descartar al empezar%s", lists / std::max(frames, 1.0),
                                                   g_ring_cold.exchange(0) / std::max(frames, 1.0), g_opt.ring_discard ? " (--ring-discard: descartados)" : "");
-    if (u32 drop = g_targets_dropped.exchange(0)) logf("D3D: destinos sin escribir quitados (#54): %.1f dibujos por fotograma", drop / std::max(frames, 1.0));
+    if (u32 drop = g_targets_dropped.exchange(0)) logf("D3D: destinos sin escribir quitados (#62): %.1f dibujos por fotograma", drop / std::max(frames, 1.0));
     if (u32 water = g_water_nudged.exchange(0)) logf("D3D: agua adelantada %d unidades (#54): %.1f dibujos por fotograma", g_opt.water_bias, water / std::max(frames, 1.0));
     u64 t5 = process_time_us();
     logf("D3D: informe en %.1f ms: lecturas de la GPU %.1f, cuentas %.1f, gemelos %.1f (%zu entradas; candado %.2f seguido como mucho%s), repaso %.1f, resto %.1f",

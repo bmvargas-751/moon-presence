@@ -1583,6 +1583,21 @@ Datos en `~/bb-work/compare/54-roll`.
 
 El brillo medio sube con el tiempo (`72,0` → `75,2`), sin seguir al modo: es la niebla. En el Sueño, quitar todos los destinos sin salida no cambia nada medible. En `zone2`, igual: mismo modo, `2,70` a `4,23`; modo distinto, `1,99` a `3,01`. Girando en `zone2` (ráfagas de `3000` ms, una por modo): las dos, `88` fotogramas con brillos, `0` caídas y `0` sospechosos en `flicker.py`. Falta la clínica. Regresión con el cambio (por defecto, el mismo rodeo): `trip.sh` sin y con gráfica y `newgame.sh` (introducción en `40657` ms), `todo bien`. Instalado.
 
+### 2026-12-10 — Destinos sin salida: la clínica, y quitarlos todos por defecto (#62)
+
+`live.sh dream` y viaje a la clínica; un mismo arranque, `pad.sh - idle` alternando el rodeo del #54 (`1`) y quitar todos (`2`). Diferencia por canal y píxeles con algún canal a más de `20`, con un comparador nuevo (no da las mismas cifras que el de antes: solo vale dentro del arranque).
+
+| Clínica | Resultado |
+|---|---|
+| Quieta, mismo modo | media `1,33`–`1,50`; `22.535`–`40.089` píxeles |
+| Quieta, modo distinto | media `1,26`–`1,63`; `25.784`–`34.767` píxeles |
+| Girando, ráfaga de `3000` ms por modo | las dos: `90` fotogramas, `0` sospechosos y `0` caídas de brillo en `flicker.py` |
+| Dibujos con destinos quitados, modo `2` | `96`–`434` por fotograma según la vista, de unos `1.400` |
+
+En el Sueño, `zone2` y la clínica, quitarlos todos no cambia nada medible. Como GCN no toca un destino al que el shader no exporta, pasa a ser lo de por defecto: `--all-targets` los pone y `pad.sh - idle` lo alterna en marcha. El modo intermedio del #54 queda dentro y se quita, junto con `--idle-targets`.
+
+Regresión: `trip.sh --check --warp --no-draw` y `trip.sh`, `todo bien` (`1.399` dibujos por fotograma en la clínica, `440,6` con destinos quitados, `29,9` fps); `newgame.sh`, `todo bien` (introducción en `40641` ms, un tramo por debajo de 29 fps, sin capturas negras). Datos en `~/bb-work/compare/62/clinic`.
+
 ### 2026-12-10 — Pruebas de cierre de la noche
 
 Con todo lo de la rama: `trip.sh --check --warp --no-draw`, `trip.sh` y `newgame.sh` (introducción a `40,6` s, un tramo por debajo de 29 fps, sin capturas negras), `todo bien`. Instalado para jugar con `install.sh`. Repetidas con el rodeo del agua: las mismas cifras, `todo bien`; instalado otra vez.
