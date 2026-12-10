@@ -1524,6 +1524,7 @@ Siguiendo la tabla anterior, con variantes del agua cargadas con `--shader-pak`.
 - El VS del agua calcula la posición como en GCN: `v_mac_f32` sin fusionar, y en el DXBC `mul`/`add` con `precise`. El viewport va de `0` a `1` exactos. La diferencia está en cómo interpola la profundidad el rasterizador, que no controlamos.
 - Rodeo: los dibujos con uno de los `40` PS de agua de los pases hacia delante y de G-buffer (`GXFlver_Water*`), con `LESS`/`LESS_EQUAL`, llevan `--water-bias` unidades de D3D11 hacia la cámara. Por defecto `2`; basta `1`. Con `0` se quita.
 - En el registro: «rodeo del agua pegada al suelo (#54): 40 shaders» y «agua adelantada 2 unidades».
+- Girando a `60`: `31` fotogramas con brillos y `1` caída sin el rodeo; `28` y `0` con él. Que a esa velocidad haya pocos destellos no es el *z-fighting*: en `4` s la cámara deja de mirar hacia el sol.
 - El volcado enseña el sesgo que pide el juego (`rs … bN,M,K`) y el rango de profundidad del viewport con todas sus cifras.
 
 ### 2026-12-10 — Pruebas de cierre de la noche
