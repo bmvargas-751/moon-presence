@@ -131,7 +131,7 @@ static u32 scripted_buttons(u64 now) {
 }
 // --live: órdenes mientras se juega, para probar sin mando. out\\pad.txt lleva «número lx ly rx ry botones(hex) ms»;
 // cada número nuevo se aplica esos milisegundos y al acabar se guarda la pantalla en out\\live.bmp.
-std::atomic<bool> g_live_dump, g_live_shot;
+std::atomic<bool> g_live_dump, g_live_shot, g_live_burst;
 static std::atomic<u64> g_live_pad{0x80808080};  // palancas y, encima, botones
 static DWORD WINAPI live_thread(void*) {
     std::wstring path = g_opt.out + L"\\pad.txt";
@@ -151,11 +151,12 @@ static DWORD WINAPI live_thread(void*) {
         if (look) g_opt.no_draw = false;
         const bool mid = buttons >> 29 & 1;  // la captura, a mitad de la orden: con el mando aún movido
         if (buttons >> 28 & 1) g_opt.all_visible = !g_opt.all_visible, logf("live: consultas de visibilidad %s", g_opt.all_visible ? "siempre «visible»" : "a D3D11");
-        g_live_pad = u64(buttons & 0x0FFFFFFF) << 32 | (s[0] & 255) | (s[1] & 255) << 8 | (s[2] & 255) << 16 | (s[3] & 255) << 24;
+        g_live_burst = buttons >> 27 & 1;  // cada fotograma de la orden, reducido, a out/burst
+        g_live_pad = u64(buttons & 0x07FFFFFF) << 32 | (s[0] & 255) | (s[1] & 255) << 8 | (s[2] & 255) << 16 | (s[3] & 255) << 24;
         ms = std::clamp(ms, 0, 20000);
         if (mid) Sleep(ms / 2), g_live_shot = true, ms -= ms / 2;
         Sleep(ms);
-        g_live_pad = 0x80808080;
+        g_live_pad = 0x80808080, g_live_burst = false;
         if (buttons >> 31) g_live_dump = true;  // volcar el siguiente fotograma
         if (!mid) g_live_shot = true;
         while (look && g_live_shot) Sleep(5);

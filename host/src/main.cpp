@@ -152,6 +152,8 @@ int wmain(int argc, wchar_t** argv) {
         else if (a == L"--all-visible") g_opt.all_visible = true;
         else if (a == L"--reflect-sky") g_opt.no_reflect_sky = false;
         else if (a == L"--snap-ps" && i + 1 < argc) { std::wstring k = argv[++i]; g_opt.snap_ps.assign(k.begin(), k.end()); }
+        else if (a == L"--dump-on" && i + 1 < argc) { std::wstring k = argv[++i]; g_opt.dump_on.assign(k.begin(), k.end()); }
+        else if (a == L"--count-ps" && i + 1 < argc) { std::wstring k = argv[++i]; g_opt.count_ps.assign(k.begin(), k.end()); }
         else if (a == L"--null-srv" && i + 1 < argc) {  // «30,31»
             for (wchar_t *e, *p = argv[++i]; *p; p = *e ? e + 1 : e)
                 if (unsigned long n = wcstoul(p, &e, 10); n < 64 && e != p) g_opt.null_srvs |= 1ull << n; else break;

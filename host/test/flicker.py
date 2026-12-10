@@ -1,0 +1,19 @@
+"""Parpadeos: fotogramas sueltos que no se parecen a sus vecinos (A B A), en la mitad de abajo de cada captura.
+Uso: flicker.py carpeta [cuántos]     (carpeta: out-test/burst, de «pad.sh … burst»)
+Puntuación: lo que se aleja el fotograma de sus dos vecinos menos lo que se alejan ellos entre sí. Por encima de 0, sospechoso."""
+import os, struct, sys
+def gray(p):
+    d = open(p, 'rb').read(); w, h = struct.unpack_from('<ii', d, 18); h = abs(h); px = d[54:]
+    return [sum(px[(y * w + x) * 4:(y * w + x) * 4 + 3]) for y in range(0, h // 2, 4) for x in range(0, w, 4)]
+def dist(a, b): return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+folder = sys.argv[1]
+names = sorted(f for f in os.listdir(folder) if f.endswith('.bmp'))
+g = [gray(os.path.join(folder, f)) for f in names]
+rows = []
+for i in range(1, len(g) - 1):
+    a, b, c = dist(g[i - 1], g[i]), dist(g[i], g[i + 1]), dist(g[i - 1], g[i + 1])
+    rows.append((min(a, b) - c, names[i], a, b, c))
+rows.sort(reverse=True)
+print(f"{len(names)} fotogramas; {sum(r[0] > 0 for r in rows)} sospechosos")
+for s, n, a, b, c in rows[:int(sys.argv[2]) if len(sys.argv) > 2 else 8]:
+    print(f"{n}  {s:7.2f}  (antes {a:.2f}, después {b:.2f}, entre vecinos {c:.2f})")

@@ -60,6 +60,8 @@ struct Options {
     Trace trace = Trace::First;
     std::string stop_at;    // termina con código 0 al llamar a esta función
     std::string snap_ps;    // depuración: en el volcado, las constantes de los dibujos con este PS (principio de su clave), en el momento de dibujar
+    std::string dump_on;    // depuración: volcado del primer fotograma en que se dibuja con este PS (principio de su clave), pasado el segundo 45
+    std::string count_ps;   // depuración: cuántos dibujos con este PS (principio de su clave) ejecuta cada fotograma; una línea cuando cambia
     std::string input;      // pulsaciones de prueba: «40:cross,45:options»
     bool keep_destroyed = false;  // prueba: no soltar lo que el juego destruye
     double dump_at = 0;         // segundo en que se guardan todos los destinos de dibujo (depuración)
@@ -96,7 +98,7 @@ struct Options {
     int scaling = 0;                // la imagen, si la ventana no es del tamaño del juego: 0, la escala Windows; 1, el host, nítida (#44)
 };
 extern Options g_opt;
-extern std::atomic<bool> g_live_dump, g_live_shot;  // system.cpp: pide guardar la pantalla
+extern std::atomic<bool> g_live_dump, g_live_shot, g_live_burst;  // system.cpp: pide guardar la pantalla; burst, cada fotograma mientras dure la orden
 void live_start();
 struct PadState {  // pad.cpp: el mando, con los valores de la PS4
     u32 buttons = 0;

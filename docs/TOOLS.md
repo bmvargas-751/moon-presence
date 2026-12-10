@@ -92,6 +92,10 @@ host/run.sh --counts …              # valor de cada contador de partículas en
 host/run.sh --all-visible …         # las consultas de visibilidad dicen siempre «visible» (prueba)
 host/run.sh --snap-ps CLAVE …       # en el volcado, constantes del PS y del VS y vértices (desde su desplazamiento) de cada dibujo con ese PS, al dibujarlo; 1 KB por búfer, y la pila del juego que llega al dibujo
 host/run.sh --null-srv 30,31 …      # esas ranuras de textura, vacías en todas las etapas (prueba)
+host/run.sh --dump-on CLAVE …       # vuelca el primer fotograma en que se dibuja con ese PS, pasado el segundo 45. Con --snap-ps, además, los
+                                    # vértices en la memoria del juego al dibujar y al cerrar la lista (líneas «JUEGO vb» de frame.txt)
+host/run.sh --count-ps CLAVE …      # cuántos dibujos con ese PS ejecuta cada fotograma; una línea «cuenta PS» en el registro cuando cambia
+host/pad.sh - burst 1500            # con --live: cada fotograma de la orden, a 480x270, en out/burst (se junta con host/test/sheet.py)
 host/run.sh --reflect-sky …         # el cielo vuelve al reflejo plano del agua; sin la opción no se dibuja (rodeo del #54)
 host/run.sh --check --warp --no-draw …   # valida cada dibujo como la capa de depuración, por software y a 30 fps. Con --live, «host/pad.sh - look 9000» dibuja solo para esa captura
 host/run.sh --keep-destroyed …      # no suelta lo que el juego destruye ni lo que suelta YEBIS (prueba)

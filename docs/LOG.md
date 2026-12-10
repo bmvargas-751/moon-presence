@@ -1379,3 +1379,23 @@ No se ha encontrado qué hace distinto PS4. Rodeo: en el pase del espejo (`VC_Cl
 `trip.sh --check --warp --no-draw` y `trip.sh`, `todo bien`: `1.394` dibujos por fotograma en la clínica, `0` saltados.
 
 Sin medir: el agua al aire libre, que ahora tampoco refleja el cielo (#59). Instalado con `install.sh`; lo anterior, en `~/bb-work/respaldo/install-20261209-223924`.
+
+### 2026-12-10 — Anillos en el aire y parpadeos del agua (#54, sin reproducir)
+
+BB 1.09 (`941f887a…5ae7`), `live.sh zone2`, NVIDIA.
+
+**Anillos.** Los dibuja `GXFfxtessellateSoftTexture` (PS `00060c009865c971`): unos 100 dibujos por fotograma, de 2 a 15 partículas, con niebla y salpicaduras.
+
+| Medido | Resultado |
+|---|---|
+| Vértices que lee la GPU frente a la memoria del juego al dibujar (`--snap-ps`) | `130` de `130` iguales; los otros `65`, de la última lista, aún no se habían ejecutado al volcar |
+| Escrituras del juego tras mandar el dibujo, hasta cerrar la lista | `0` números cambiados |
+| Camino teselado (`0x8056ccf90`) | Lo enciende siempre `0x801f774a1` (`r9d = 1`, vía `0x8022fd1d0` y `0x8028ec700`): también en PS4 |
+| Orientación de cada partícula | La elige el efecto (`+0x4c`, en `0x802a926e0`): cámara, matriz del emisor o un eje fijo |
+| Partículas de los volcados (quieto y atacando en el agua) | Todas de cara a la cámara: la tercera columna de su matriz es el frente horizontal de la cámara (`0,249 0 0,969`, a `14,4°`) |
+
+El host pasa los vértices tal cual. Los anillos del vídeo, al recibir un golpe, no han salido aquí sin un enemigo.
+
+**Parpadeos.** `--count-ps` con el agua (`GXFlver_WaterBumpTri_FwdSdw`, `03090c00621002e3`): de `1` a `3` dibujos por fotograma según lo que entra en vista, nunca `0`, rodando y girando la cámara. `135` fotogramas seguidos (`pad.sh … burst`) sin ninguno suelto distinto de sus vecinos (`flicker.py`).
+
+Herramientas nuevas: `--dump-on`, `--count-ps`, `pad.sh … burst` y `host/test/flicker.py`. `trip.sh --check --warp --no-draw`, `todo bien`.

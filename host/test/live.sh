@@ -27,7 +27,7 @@ case $save in
     same) ;;
     *) echo "partida desconocida: $save" >&2; exit 1 ;;
 esac
-rm -rf "$log" "$BB_OUT/pad.txt" "$BB_OUT"/slow-*.bmp "$BB_OUT/timeline"
+rm -rf "$log" "$BB_OUT/pad.txt" "$BB_OUT"/slow-*.bmp "$BB_OUT/timeline" "$BB_OUT/burst"
 nohup timeout $((secs + 40)) "$repo/host/run.sh" --seconds "$secs" --mute --live --monitor "${MONITOR:-2}" "${input[@]}" "$@" >/dev/null 2>&1 &
 for _ in $(seq 90); do nap 1; grep -aq "salud: $until[0-9] s" "$log" 2>/dev/null && exit 0; done
 echo "el juego no arranca; registro en $log" >&2; exit 1

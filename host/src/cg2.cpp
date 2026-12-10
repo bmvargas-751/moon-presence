@@ -235,6 +235,13 @@ static HookStat g_original_stat{"·método original de CG2"};  // --hitches: lo 
 static std::map<std::string, u32> g_once;
 static std::map<std::string, ID3D11Buffer*> g_ps_constants;  // --dump-at, con g_once_lock
 static std::vector<std::pair<std::string, ID3D11Buffer*>> g_ps_snaps;  // --snap-ps: copias en el momento del dibujo, con g_once_lock
+struct GuestSnap {  // --snap-ps: los vértices en la memoria del juego, al dibujar y al cerrar la lista
+    std::string name;
+    const void* ctx;
+    const u8* at;
+    std::vector<u8> then, later;
+};
+static std::vector<GuestSnap> g_guest_snaps;  // con g_once_lock
 void complain(const char* fmt, ...) {
     char buf[300];
     va_list ap;
@@ -307,6 +314,14 @@ std::string shader_key(u64 p) {
     Twin* t = p ? twin(p) : nullptr;
     return t ? code_key(t->code) : p ? "?" : "-";
 }
+// --dump-on y --count-ps: los PS cuya clave empieza por la pedida. Se miran una vez al crear cada shader, no en cada dibujo.
+static u8 watched_code(const std::vector<u8>* code) {
+    if (!code || (g_opt.dump_on.empty() && g_opt.count_ps.empty())) return 0;
+    std::string k = code_key(code);
+    return u8((!g_opt.dump_on.empty() && k.starts_with(g_opt.dump_on)) | (!g_opt.count_ps.empty() && k.starts_with(g_opt.count_ps)) << 1);
+}
+static std::atomic<bool> g_dump_armed{true};
+static std::atomic<u32> g_counted;  // --count-ps: dibujos ejecutados desde el último Present
 
 // ---- Formatos.
 static DXGI_FORMAT depth_base(u32 f) {
@@ -689,6 +704,7 @@ static ID3D11SamplerState* engine_sampler(u16 at) {
         else if (HRESULT hr = g_dev->Create##name(code->data(), code->size(), nullptr, &s); FAILED(hr)) complain("Create" #name ": %08lx", hr); \
         Twin* t = put(*PTR(u64, a1), Kind::Shader, s);                                                 \
         t->code = code, check_shader(s, code), named_samplers(t, a2, a3);                              \
+        t->watched = !strcmp(#name, "PixelShader") ? watched_code(code) : 0;                          \
         if (!strcmp(#name, "HullShader")) t->patch = std::clamp(*PTR(const u32, a2 + 0x58), 1u, 32u);  \
         return 0;                                                                                      \
     }
@@ -808,7 +824,9 @@ struct Ctx {
     u32 generation[2]{};
     std::vector<Piece> written; // por el juego, desde el último dibujo
     std::unordered_map<const Twin*, std::array<float, 3>> planes;  // --no-reflect-sky: el plano de recorte de cada cbSceneParam
+    std::unordered_map<const Twin*, const u8*> ring_base;  // --snap-ps: dónde escribe el juego cada anillo en este contexto
     u32 draws = 0, skipped = 0;
+    u32 counted = 0;           // --count-ps: dibujos con ese PS en la lista que se está grabando
     u64 sent = 0, lost = 0;    // lo mismo, sin volver a 0: lo miran las consultas de visibilidad
     std::vector<Mark> marks;   // depuración (--gpu-marks)
     u32 named[6]{};            // por etapa: ranuras vacías con el muestreador del motor puesto (named_samplers)
@@ -923,6 +941,7 @@ static void flush_maps(Ctx* c) {
             continue;
         }
         // Como DS3 en PC: descartar al empezar cada vuelta o lista, y añadir sin pisar.
+        if (!g_opt.snap_ps.empty()) c->ring_base[p.t] = p.data;
         ID3D11Buffer* b = buffer(p.t);
         D3D11_MAPPED_SUBRESOURCE m;
         HRESULT hr = b ? c->d3d->Map(b, 0, p.discard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m) : E_FAIL;
@@ -1060,6 +1079,11 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
     if (all || n.depth != w.depth || n.ref != w.ref) c->d3d->OMSetDepthStencilState(depth_state(w.depth), w.ref), n.depth = w.depth, n.ref = w.ref;
     if (ok && g_opt.no_reflect_sky && sky_in_mirror(c, w)) return false;  // rodeo del #54: sin contar como saltado
     if (ok) g_all_draws.fetch_add(1, std::memory_order_relaxed);
+    if (u8 seen = ok && w.ps.shader ? twin(w.ps.shader)->watched : 0) {
+        if (seen & 1 && !g_tracing && process_time_us() > 45000000 && g_dump_armed.exchange(false))
+            logf("volcado: aparece el PS %s", g_opt.dump_on.c_str()), g_live_dump = true;
+        if (seen & 2) c->d3d == g_imm ? void(g_counted++) : void(c->counted++);
+    }
     return ok ? (c->draws++, c->sent++, true) : (c->skipped++, c->lost++, false);
 }
 template <class T> static T* view(u64 p) { return object<T>(p, Kind::View); }
@@ -1117,6 +1141,13 @@ static void trace_draw(u64 a0, u64 st, const char* what, u64 a, u64 b, u64 c) {
         for (u32 i = 0; i < 14; i++) snap(w.ps.cbs[i], "b" + std::to_string(i));
         for (u32 i = 0; i < 14; i++) snap(w.vs.cbs[i], "vsb" + std::to_string(i));
         snap(w.vbs[0], "vb", w.offsets[0]);
+        Ctx* cx = ctx(a0);
+        Twin* vt = w.vbs[0] ? twin(w.vbs[0]) : nullptr;
+        if (auto it = vt ? cx->ring_base.find(vt) : cx->ring_base.end(); it != cx->ring_base.end() && w.offsets[0] < vt->buf.ByteWidth) {
+            const u8* at = it->second + w.offsets[0];
+            u32 n = std::min(1024u, vt->buf.ByteWidth - w.offsets[0]);
+            g_guest_snaps.push_back({std::to_string(g_ps_snaps.size() - 1), cx, at, std::vector<u8>(at, at + n), {}});
+        }
     }
     if (!w.dsv) {  // posproceso del motor: también los filtros y, al acabar, el contenido de las constantes del PS
         std::lock_guard lock(g_once_lock);
@@ -1493,6 +1524,11 @@ HOOK(Ctx_FinishCommandList) {
     ID3D11CommandList* l = nullptr;
     if (c->d3d == g_imm) return complain("FinishCommandList en el contexto inmediato"), r;
     flush_maps(c);
+    if (g_tracing && !g_opt.snap_ps.empty()) {  // --snap-ps: ¿escribe el juego los vértices después de mandar el dibujo?
+        std::lock_guard lock(g_once_lock);
+        for (GuestSnap& g : g_guest_snaps)
+            if (g.ctx == c && g.later.empty()) g.later.assign(g.at, g.at + g.then.size());
+    }
     HRESULT hr = c->d3d->FinishCommandList(FALSE, &l);
     if (FAILED(hr)) complain("FinishCommandList: %08lx", hr);
     c->valid[0] = c->valid[1] = false;
@@ -1501,7 +1537,7 @@ HOOK(Ctx_FinishCommandList) {
         std::lock_guard lock(g_mark_lock);
         g_list_marks[l] = std::move(c->marks), c->marks.clear();
     }
-    put(a2, Kind::List, l, false);
+    put(a2, Kind::List, l, false)->counted = std::exchange(c->counted, 0);
     return r;
 }
 static void execute(Ctx* c, u64 list) {
@@ -1509,6 +1545,7 @@ static void execute(Ctx* c, u64 list) {
     if (g_tracing) trace(0, "Execute %llx %s", list, t && t->kind == Kind::List && t->obj ? "" : "NADA");
     if (t && t->kind == Kind::List && t->obj) {
         c->d3d->ExecuteCommandList(static_cast<ID3D11CommandList*>(t->obj), FALSE), c->valid[0] = c->valid[1] = false;
+        if (t->counted) c->d3d == g_imm ? void(g_counted += t->counted) : void(c->counted += t->counted);
         std::lock_guard lock(g_mark_lock);
         if (auto it = g_list_marks.find(t->obj); it != g_list_marks.end()) {
             for (auto& k : it->second) c->marks.push_back(std::move(k));
@@ -1737,6 +1774,7 @@ static void read_shots() {  // con g_imm_lock, en cada Present: las copias que l
             }
             if (!k.camera.empty()) write_later(out_path("camera.txt"), std::vector<u8>(k.camera.begin(), k.camera.end()));  // antes que la imagen
             if (k.name.starts_with("timeline")) write_later(out_path(k.name + ".bmp"), std::move(bmp), 8);  // --hitches: la tira, a 240x135
+            else if (k.name.starts_with("burst")) write_later(out_path(k.name + ".bmp"), std::move(bmp), 4);  // pad.sh … burst: a 480x270
             else write_later(out_path(k.name + ".bmp"), std::move(bmp));
         } else {
             complain("captura: Map %08lx", hr);
@@ -1820,6 +1858,19 @@ static void dump_constants() {
         trace(0, "INSTANTE ps #%s (%u)%s", name.c_str(), d.ByteWidth, text.c_str());
     }
     g_ps_snaps.clear();
+    for (GuestSnap& g : g_guest_snaps) {  // el mismo trozo en la memoria del juego: lo que valía al dibujar y al cerrar la lista
+        u32 moved = 0;
+        for (size_t i = 0; i + 4 <= g.later.size(); i += 4) moved += memcmp(&g.then[i], &g.later[i], 4) != 0;
+        std::string text;
+        char f[32];
+        for (size_t i = 0; i + 4 <= g.then.size(); i += 4) {
+            float v;
+            memcpy(&v, &g.then[i], 4);
+            snprintf(f, sizeof f, i % 16 ? " %g" : " | %g", v), text += f;
+        }
+        trace(0, "JUEGO vb #%s: al cerrar la lista, %s%s", g.name.c_str(), g.later.empty() ? "sin cerrar" : (std::to_string(moved) + " números distintos").c_str(), text.c_str());
+    }
+    g_guest_snaps.clear();
 }
 static void dump_targets() {
     dump_constants();
@@ -2033,6 +2084,12 @@ HOOK(Swap_Present) {
             if (FILE* f = _wfopen((g_opt.out + L"\\frame.txt").c_str(), L"wb")) fwrite(g_trace.data(), 1, g_trace.size(), f), fclose(f);
         }
     }
+    if (!g_opt.count_ps.empty()) {  // una línea cuando cambia, con el número de Present
+        static u32 last = ~0u, lines;
+        u32 n = g_counted.exchange(0);
+        if (n != last && lines < 20000) lines++, logf("cuenta PS %s: %u dibujos (Present %u)", g_opt.count_ps.c_str(), n, g_presents.load());
+        last = n;
+    }
     u64 r = o_Swap_Present(PASS);
     release_retired(), report_layer();
     g_render_thread = GetCurrentThreadId();
@@ -2054,6 +2111,13 @@ HOOK(Swap_Present) {
         if (scaled && swap) shot_later(swap, "live-out", false);  // la imagen escalada, tal cual sale (#44)
     }
     if (back && n % 300 == 0 && !g_opt.play) shot_later(back, "shot" + std::to_string(n / 300), false);
+    if (back && g_live_burst) {  // pad.sh … burst: cada fotograma de la orden, numerado desde el arranque
+        static bool made = CreateDirectoryW(out_path("burst").c_str(), nullptr) || true;
+        (void)made;
+        char b[32];
+        snprintf(b, sizeof b, "burst\\%06u", n);
+        shot_later(back, b, false);
+    }
     static u64 g_next_strip;
     if (back && g_opt.hitches && process_time_us() >= g_next_strip) {  // una por segundo, en out/timeline: host/test/timeline.py
         static bool made = CreateDirectoryW(out_path("timeline").c_str(), nullptr) || true;

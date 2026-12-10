@@ -1,12 +1,12 @@
 #!/bin/bash
 # Mando de prueba para bbnative --live. Uso: host/pad.sh [w|a|s|d…] [botones] [ms] [giro x] [giro y] [texto]
 # texto: llega a la ventana como teclas, con los escapes de printf %b (\r es Intro, \e es Esc, \b es Retroceso).
-# w/a/s/d mueven la palanca izquierda (se pueden juntar); botones: cross,circle,… o -; look, con --no-draw, dibuja durante la orden; mid, la captura a mitad de la orden; allvis cambia --all-visible en marcha; giro: de -127 a 127.
+# w/a/s/d mueven la palanca izquierda (se pueden juntar); botones: cross,circle,… o -; look, con --no-draw, dibuja durante la orden; mid, la captura a mitad de la orden; allvis cambia --all-visible en marcha; burst guarda cada fotograma de la orden en out/burst; giro: de -127 a 127.
 # Espera a que acabe y deja la pantalla en out/live.bmp.
 out=${BB_OUT:-${BB_HOST:-$HOME/bb-work/host}/out}
 lx=128 ly=128 bits=0
 [[ $1 == *w* ]] && ly=0; [[ $1 == *s* ]] && ly=255; [[ $1 == *a* ]] && lx=0; [[ $1 == *d* ]] && lx=255
-declare -A b=([l3]=2 [r3]=4 [options]=8 [up]=16 [right]=32 [down]=64 [left]=128 [l2]=256 [r2]=512 [l1]=1024 [r1]=2048 [triangle]=4096 [circle]=8192 [cross]=16384 [square]=32768 [touch]=1048576 [dump]=2147483648 [look]=1073741824 [mid]=536870912 [allvis]=268435456)
+declare -A b=([l3]=2 [r3]=4 [options]=8 [up]=16 [right]=32 [down]=64 [left]=128 [l2]=256 [r2]=512 [l1]=1024 [r1]=2048 [triangle]=4096 [circle]=8192 [cross]=16384 [square]=32768 [touch]=1048576 [dump]=2147483648 [look]=1073741824 [mid]=536870912 [allvis]=268435456 [burst]=134217728)
 for k in ${2//,/ }; do [[ $k == - ]] || bits=$((bits | ${b[$k]:?botón desconocido: $k})); done
 rm -f "$out/live.bmp"
 text=${6:+ $(printf '%b' "$6")}
