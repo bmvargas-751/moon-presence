@@ -1438,3 +1438,17 @@ Herramientas nuevas: `--dump-on`, `--count-ps`, `pad.sh … burst` y `host/test/
 | `trip.sh --check --warp --no-draw` y `trip.sh` | `todo bien` |
 
 Queda la prueba jugando: el usuario marca un fallo y el agente lo ve con `watch.sh`, sin cerrar el juego.
+
+### 2026-12-10 — El rodeo del cielo costaba 11 ms por fotograma (#61)
+
+`sky_in_mirror` (rodeo del #54) sacaba en cada dibujo la clave del PS, y `code_key` recorre todo el `.pak` para encontrarla. Ahora busca una vez los códigos de los dos PS del cielo (`2` en los `.pak`) y en cada dibujo solo compara el puntero. Una línea nueva cada 10 s dice cuánto cielo quita: así se ve dónde actúa el rodeo (#59).
+
+`live.sh zone2 70 --hitches`, NVIDIA a 1080p (BB 1.09, `941f887a…5ae7`). Ms de host por fotograma, últimos tres tramos de 10 s:
+
+| | «main» | los demás | cielo quitado por fotograma |
+|---|---|---|---|
+| Antes, con el rodeo | `2,5` | `14,9` | `6,0` (por software) |
+| `--reflect-sky` | `0,9` | `5,4` | — |
+| Ahora, con el rodeo | `1,0` | `5,8` | `6,0` |
+
+`trip.sh --check --warp --no-draw` y `trip.sh`: `todo bien`.

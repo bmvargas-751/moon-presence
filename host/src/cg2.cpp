@@ -1013,9 +1013,20 @@ static bool begin(Ctx* c, bool compute) {  // ¿hay que ponerlo todo?
 // su malla de reflejo se acaba (alcantarillas de m24_01), asoma un cielo de atardecer que PS4 no enseña.
 // El pase del espejo es el que lleva plano de recorte: VC_ClipPlane, cb8[49] del VS (la vista principal, 0 0 0 0|1).
 // El cielo, GXFlver_Col_Fwd y GXFlver_Col_FwdSdw_[A] (BB 1.09, 941f887a…5ae7).
+static std::atomic<u32> g_sky_dropped;  // dibujos del cielo quitados del reflejo, desde el último informe
+// Sus códigos se buscan en los .pak una vez; en cada dibujo se compara solo el puntero. Sacar la clave en cada dibujo
+// recorría el .pak entero: unos 11 ms de host por fotograma (#61).
 static bool sky_in_mirror(Ctx* c, const GuestState& w) {
-    std::string ps = shader_key(w.ps.shader);
-    if (!ps.starts_with("00070c00899ea4dd") && !ps.starts_with("010a0c00df505476")) return false;
+    static const std::vector<const std::vector<u8>*> sky = [] {
+        std::vector<const std::vector<u8>*> v;
+        for (auto& [k, code] : g_pak)
+            if (k.starts_with(std::string("\x00\x07\x0c\x00\x89\x9e\xa4\xdd", 8)) || k.starts_with(std::string("\x01\x0a\x0c\x00\xdf\x50\x54\x76", 8)))
+                v.push_back(&code);
+        logf("D3D: rodeo del cielo en el reflejo (#54): %zu shaders", v.size());
+        return v;
+    }();
+    const Twin* ps = w.ps.shader ? twin(w.ps.shader) : nullptr;
+    if (!ps || std::find(sky.begin(), sky.end(), ps->code) == sky.end()) return false;
     const Twin* t = w.vs.cbs[8] ? twin(w.vs.cbs[8]) : nullptr;
     auto it = t ? c->planes.find(t) : c->planes.end();
     if (it == c->planes.end()) return false;
@@ -1077,7 +1088,7 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
     if (all || memcmp(n.scissors, w.scissors, sizeof n.scissors)) c->d3d->RSSetScissorRects(16, w.scissors), memcpy(n.scissors, w.scissors, sizeof n.scissors);
     if (all || n.blend != w.blend || memcmp(n.factor, w.factor, 16)) c->d3d->OMSetBlendState(blend_state(w.blend), w.factor, ~0u), n.blend = w.blend, memcpy(n.factor, w.factor, 16);
     if (all || n.depth != w.depth || n.ref != w.ref) c->d3d->OMSetDepthStencilState(depth_state(w.depth), w.ref), n.depth = w.depth, n.ref = w.ref;
-    if (ok && g_opt.no_reflect_sky && sky_in_mirror(c, w)) return false;  // rodeo del #54: sin contar como saltado
+    if (ok && g_opt.no_reflect_sky && sky_in_mirror(c, w)) return g_sky_dropped++, false;  // rodeo del #54: sin contar como saltado
     if (ok) g_all_draws.fetch_add(1, std::memory_order_relaxed);
     if (u8 seen = ok && w.ps.shader ? twin(w.ps.shader)->watched : 0) {
         if (seen & 1 && !g_tracing && process_time_us() > 45000000 && g_dump_armed.exchange(false))
@@ -2487,6 +2498,7 @@ void cg2_report(double frames) {
          skipped / std::max(frames, 1.0), size_t(g_live), g_missing.load(), g_dev->GetDeviceRemovedReason());
     logf("D3D: visibilidad: %.1f respuestas por fotograma, %.1f tapadas, %u tardías", g_answered.exchange(0) / std::max(frames, 1.0),
          g_hidden.exchange(0) / std::max(frames, 1.0), g_late.exchange(0));
+    if (u32 sky = g_sky_dropped.exchange(0)) logf("D3D: cielo quitado del reflejo plano (#54): %.1f dibujos por fotograma", sky / std::max(frames, 1.0));
     u64 t5 = process_time_us();
     logf("D3D: informe en %.1f ms: lecturas de la GPU %.1f, cuentas %.1f, gemelos %.1f (%zu entradas; candado %.2f seguido como mucho%s), repaso %.1f, resto %.1f",
          (t5 - t0) / 1e3, (t1 - t0) / 1e3, (t2 - t1) / 1e3, (t3 - t2) / 1e3, entries, longest / 1e3, whole ? "" : ", sin terminar", (t4 - t3) / 1e3, (t5 - t4) / 1e3);
