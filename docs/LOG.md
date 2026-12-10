@@ -1633,4 +1633,18 @@ Arreglo: con `--dlc CARPETA` (`run.sh` lo pone si existe `~/bb-work/bb-dlc`), el
 | Igual, con `BB_DLC=` | `todo bien`; lista vacía, como antes |
 | El usuario, en una copia de `user-dream` | El mensajero del regalo, junto al tocón, da los dos sombreros, y los mensajeros los llevan |
 
+Regresión: `newgame.sh`, `todo bien` (introducción en `40664` ms, un tramo por debajo de 29 fps, sin capturas negras). `trip.sh`, la primera vez, se quedó junto a la lápida sin viajar (`0` archivos de la clínica), como una pasada del #63; con DLC, `--check --warp --no-draw` sí viaja. Repetida, `todo bien` (`894` archivos de la clínica, `30,1` fps).
+
 Lo que dicen los guiones del juego: la opción del regalo es el botón de acción `6025`, del evento `12105064` del Sueño. Sale si está encendido `6900`, `6901` o `6902` y ese regalo no se ha cogido; no mira la historia. El mensajero que da la entrada a The Old Hunters pide `6899` y dos indicadores más, que serán los de vencer a Vicaria Amelia. Sin una partida que llegue hasta ahí, la zona queda por probar.
+
+### 2026-12-10 — Mapa del flujo del juego (#70)
+
+`tools/flow/flow.py` lee el juego instalado y responde qué dispara algo y de qué depende, sin abrir el juego. Lectores propios, medidos con la 1.09: BND4, FMG, PARAMDEF y PARAM (las `65` tablas cuadran con su definición), EMEVD (con las copias que arranca cada `InitializeEvent`), conversaciones y MSB (nombre, posición y número de entidad). Del código toma las llamadas a las funciones que escriben y leen indicadores (`0x8013cfcc0` y `0x8013cfd80`, BB 1.09, `941f887a…5ae7`), con el número fijo o «base + variable». Índice y salida, en `~/bb-work/flow`.
+
+| Índice | Cifra |
+|---|---|
+| Eventos / copias en marcha | `2290` / `5513` |
+| Conversaciones / entidades de mapa | `271` / `85.002` |
+| Referencias a indicadores | eventos `12.653`, parámetros `7.531`, conversaciones `2.478`, código `130` |
+
+Prueba, la pregunta del #65: `flow.py text` con el texto de la opción del regalo da, sin más, el botón `6025`, la entidad y su sitio en el Sueño, el evento `12105064` con sus condiciones, y que `6900` lo escribe el código (`0x801fb556c`, `6900 + n`). `flow.py lot 10040` da el objeto de entrada a The Old Hunters y el evento que lo entrega (`12101028`); este pide `9801`, que solo leen los eventos: lo pondrá el código con un número calculado, que la herramienta aún no sigue.

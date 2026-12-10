@@ -52,6 +52,7 @@ python3 -I tools/rosetta/gxmap.py --mode same --a ~/bb-work/ds3ps4/export --b ~/
 | `tools/inventory/ps4nid.py` | NID de PS4 a partir de un nombre (verificado con 4 NIDs conocidos) |
 | `tools/inventory/ps4elf.py` | SELF en claro → ELF en memoria; imports por biblioteca; `--scan`: SSE4a, TLS, syscall, rdtsc |
 | `tools/inventory/assets.py` | Tipos de archivo de `dvdroot_ps4` por cabecera; anota enlaces rotos |
+| `tools/flow/flow.py` | Flujo del juego (#70): `build` lee eventos, conversaciones, parámetros, mapas, textos y llamadas del código a `~/bb-work/flow`; `text`, `flag`, `entity`, `event`, `lot` y `talk` dicen qué dispara algo y de qué depende |
 | `tools/rosetta/texutil.py` | Empareja los 2.551 shaders de YEBIS de BB y DS3 PC, con controles barajados |
 | `tools/rosetta/anchors.py` | RTTI, cadenas, `.cpp` y binarios de shader compartidos entre los tres ejecutables |
 | `tools/ghidra/ps4flat.py` | ELF de PS4 → ELF corriente para Ghidra (`0x800000000` + vaddr): relocalizaciones aplicadas, imports con nombre, `.eh_frame` |
