@@ -119,6 +119,8 @@ bool ime_pad(u32& buttons);             // ime.cpp: true si el cuadro de texto e
 void savedata_exit(const char* why);   // savedata.cpp: sale cuando no hay ninguna partida montada (como mucho, 5 s)
 void settings_load();                  // menu.cpp: lee g_opt.settings
 bool menu_pad(u32& buttons);            // menu.cpp: Back + Start abre y cierra el menú; true si está abierto y se queda el mando
+bool menu_touch_swallowed();            // menu.cpp: Back pulsado en una combinación: el dedo tampoco llega al panel táctil
+void mark_fault();                      // cg2.cpp: Back + LB, «aquí hay un fallo»: captura, últimas miniaturas y volcado en out/marks
 bool menu_key(UINT msg, WPARAM wp);     // menu.cpp: F1 abre y cierra; true si el menú usa la tecla
 void window_place();                   // cg2.cpp: coloca la ventana según g_opt.window y g_opt.monitor
 int window_monitors();                 // cg2.cpp: cuántas pantallas hay

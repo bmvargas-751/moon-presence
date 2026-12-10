@@ -1697,7 +1697,8 @@ static void save_shot(ID3D11Texture2D* src, const char* name) {  // depuración:
 struct Shot { ID3D11Texture2D* st; std::string name, camera; };
 static std::deque<Shot> g_unread;              // copiadas y sin leer, en orden; con g_imm_lock
 static std::vector<ID3D11Texture2D*> g_spare;  // texturas de lectura para reutilizar; con g_imm_lock
-struct OutFile { std::wstring path; std::vector<u8> data; u32 shrink = 1; };
+enum class Out { Write, Recent, Marked };  // escribir; guardar entre las 10 últimas miniaturas; escribir esas miniaturas en la carpeta path
+struct OutFile { std::wstring path; std::vector<u8> data; u32 shrink = 1; Out what = Out::Write; };
 static std::vector<u8> shrunk(const std::vector<u8>& bmp, u32 k) {  // un BMP de 32 bits de arriba abajo, k veces más pequeño (media de k×k)
     const auto* i = reinterpret_cast<const BITMAPINFOHEADER*>(bmp.data() + 14);
     u32 w = u32(i->biWidth) / k, h = u32(-i->biHeight) / k, src_w = u32(i->biWidth);
@@ -1728,18 +1729,28 @@ static DWORD WINAPI file_writer(void*) {
             g_files.pop_front();
         }
         if (f.shrink > 1) f.data = shrunk(f.data, f.shrink);
-        std::wstring tmp = f.path + L".tmp";
-        FILE* o = _wfopen(tmp.c_str(), L"wb");
-        if (!o) continue;
-        bool ok = fwrite(f.data.data(), 1, f.data.size(), o) == f.data.size();
-        if (fclose(o) == 0 && ok) MoveFileExW(tmp.c_str(), f.path.c_str(), MOVEFILE_REPLACE_EXISTING);
+        static std::deque<OutFile> recent;  // las 10 últimas miniaturas (#58); solo este hilo
+        if (f.what == Out::Recent) {
+            recent.push_back(std::move(f));
+            if (recent.size() > 10) recent.pop_front();
+            continue;
+        }
+        auto write = [](const std::wstring& path, const std::vector<u8>& data) {
+            std::wstring tmp = path + L".tmp";
+            FILE* o = _wfopen(tmp.c_str(), L"wb");
+            if (!o) return;
+            bool ok = fwrite(data.data(), 1, data.size(), o) == data.size();
+            if (fclose(o) == 0 && ok) MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+        };
+        if (f.what == Out::Marked) for (const OutFile& r : recent) write(f.path + L"\\" + r.path, r.data);
+        else write(f.path, f.data);
     }
 }
-static void write_later(std::wstring path, std::vector<u8> data, u32 shrink = 1) {
+static void write_later(std::wstring path, std::vector<u8> data, u32 shrink = 1, Out what = Out::Write) {
     static bool started = (CloseHandle(CreateThread(nullptr, 0, file_writer, nullptr, 0, nullptr)), true);
     (void)started;
     std::lock_guard lock(g_files_lock);
-    g_files.push_back({std::move(path), std::move(data), shrink});
+    g_files.push_back({std::move(path), std::move(data), shrink, what});
     g_files_cv.notify_one();
 }
 static void shot_later(ID3D11Texture2D* src, std::string name, bool camera) {  // con g_imm_lock
@@ -1775,6 +1786,7 @@ static void read_shots() {  // con g_imm_lock, en cada Present: las copias que l
             if (!k.camera.empty()) write_later(out_path("camera.txt"), std::vector<u8>(k.camera.begin(), k.camera.end()));  // antes que la imagen
             if (k.name.starts_with("timeline")) write_later(out_path(k.name + ".bmp"), std::move(bmp), 8);  // --hitches: la tira, a 240x135
             else if (k.name.starts_with("burst")) write_later(out_path(k.name + ".bmp"), std::move(bmp), 4);  // pad.sh … burst: a 480x270
+            else if (k.name.starts_with("recent:")) write_later(widen(k.name.substr(7) + ".bmp"), std::move(bmp), 8, Out::Recent);  // #58: a 240x135
             else write_later(out_path(k.name + ".bmp"), std::move(bmp));
         } else {
             complain("captura: Map %08lx", hr);
@@ -1891,6 +1903,13 @@ static void dump_targets() {
     D3D11_SAMPLER_DESC sd{D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, 0, 1, D3D11_COMPARISON_NEVER, {}, 0, 100};
     g_dev->CreateSamplerState(&sd, &smp);
     CreateDirectoryW((g_opt.out + L"\\rt").c_str(), nullptr);
+    std::wstring rt = g_opt.out + L"\\rt\\";  // los de un volcado anterior, fuera: cada volcado deja solo los suyos
+    WIN32_FIND_DATAW old;
+    if (HANDLE h = FindFirstFileW((rt + L"*.bmp").c_str(), &old); h != INVALID_HANDLE_VALUE) {
+        do DeleteFileW((rt + old.cFileName).c_str());
+        while (FindNextFileW(h, &old));
+        FindClose(h);
+    }
     std::vector<std::pair<u64, Twin*>> all;  // copia: dentro se vuelve a pedir el cerrojo
     {
         std::shared_lock lock(g_twins_lock);
@@ -2066,6 +2085,9 @@ static void scale_draw(ID3D11Texture2D* back) {
     if (SUCCEEDED(d->FinishCommandList(FALSE, &list))) g_imm->ExecuteCommandList(list, TRUE), list->Release();  // TRUE: el contexto del juego queda como estaba
     d->Release(), rtv->Release();
 }
+static std::atomic<bool> g_mark;
+static std::string g_mark_dump;  // la carpeta de la marca que espera su volcado; solo en Present
+void mark_fault() { g_mark = true; }
 HOOK(Swap_Present) {
     telemetry_present_begin();
     apply_flip_mode();
@@ -2082,6 +2104,11 @@ HOOK(Swap_Present) {
             dump_targets();
             std::lock_guard lock(g_trace_lock);
             if (FILE* f = _wfopen((g_opt.out + L"\\frame.txt").c_str(), L"wb")) fwrite(g_trace.data(), 1, g_trace.size(), f), fclose(f);
+            if (!g_mark_dump.empty()) {  // el volcado de una marca (#58), a su carpeta
+                MoveFileW(out_path("frame.txt").c_str(), out_path(g_mark_dump + "\\frame.txt").c_str());
+                MoveFileW(out_path("rt").c_str(), out_path(g_mark_dump + "\\rt").c_str());
+                logf("marca: volcado en %s", g_mark_dump.c_str()), g_mark_dump.clear();
+            }
         }
     }
     if (!g_opt.count_ps.empty()) {  // una línea cuando cambia, con el número de Present
@@ -2117,6 +2144,31 @@ HOOK(Swap_Present) {
         char b[32];
         snprintf(b, sizeof b, "burst\\%06u", n);
         shot_later(back, b, false);
+    }
+    // #58: con --live, una miniatura por segundo, en memoria (las 10 últimas). Back + LB (mark_fault) las guarda en
+    // out/marks/HHMMSS con la captura entera, la hora y la cámara (mark.txt), y el volcado de los dos fotogramas siguientes.
+    static u64 g_next_recent;
+    if (back && g_opt.live && process_time_us() >= g_next_recent) {
+        g_next_recent = process_time_us() / 1000000 * 1000000 + 1000000;
+        char b[32];
+        snprintf(b, sizeof b, "recent:%06llu", g_next_recent / 1000000 - 1);
+        shot_later(back, b, false);
+    }
+    if (back && g_mark.exchange(false)) {
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        char dir[32];
+        snprintf(dir, sizeof dir, "marks\\%02u%02u%02u", st.wHour, st.wMinute, st.wSecond);
+        CreateDirectoryW(out_path("marks").c_str(), nullptr), CreateDirectoryW(out_path(dir).c_str(), nullptr);
+        char text[160];
+        snprintf(text, sizeof text, "%04u-%02u-%02u %02u:%02u:%02u; segundo %.1f del juego; Present %u; cámara ", st.wYear, st.wMonth, st.wDay,
+                 st.wHour, st.wMinute, st.wSecond, process_time_us() / 1e6, n);
+        std::string info = text + camera_text();
+        write_later(out_path(std::string(dir) + "\\mark.txt"), std::vector<u8>(info.begin(), info.end()));
+        write_later(out_path(dir), {}, 1, Out::Marked);
+        shot_later(back, std::string(dir) + "\\shot", false);
+        if (!g_tracing && g_mark_dump.empty()) g_mark_dump = dir, g_live_dump = true;  // empieza en el Present siguiente
+        logf("marca: %s, %s", dir, info.c_str());
     }
     static u64 g_next_strip;
     if (back && g_opt.hitches && process_time_us() >= g_next_strip) {  // una por segundo, en out/timeline: host/test/timeline.py

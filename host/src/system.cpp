@@ -146,6 +146,7 @@ static DWORD WINAPI live_thread(void*) {
         fclose(f);
         if (n < 7 || id == last) continue;
         last = id;
+        if (g_opt.play) buttons &= 0xA8000000, s[0] = s[1] = s[2] = s[3] = 128, n = 7;  // al jugar, solo capturas, ráfagas y volcados (#58)
         if (wchar_t w[256]; n == 8 && MultiByteToWideChar(CP_UTF8, 0, text, -1, w, 256)) window_type(w);  // texto: como teclas
         const bool look = g_opt.no_draw && buttons >> 30 & 1;  // con --no-draw: dibuja solo durante esta orden
         if (look) g_opt.no_draw = false;
@@ -171,7 +172,7 @@ HLE(int, scePadReadState, (int, u8* d)) {
     if (u32(live) == 0x80808080) memcpy(d + 4, pad.sticks, 4);
     else memcpy(d + 4, &live, 4);
     d[8] = pad.l2, d[9] = pad.r2;
-    if (pad.touch) {  // un dedo, en el centro de esa mitad del panel (1920x943)
+    if (pad.touch && !menu_touch_swallowed()) {  // un dedo, en el centro de esa mitad del panel (1920x943)
         u16 at[2] = {u16(pad.touch == 2 ? 1440 : 480), 470};
         d[0x34] = 1, memcpy(d + 0x3C, at, 4);
     }

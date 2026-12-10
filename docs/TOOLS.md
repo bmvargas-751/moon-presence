@@ -83,6 +83,10 @@ host/gate3.sh 40                    # puerta de la fase 3
 host/gate4.sh 31                    # puerta de la fase 4 (continúa la partida de ~/bb-work/host/user)
 host/run.sh --selftest              # 33 comprobaciones (libkernel y mando)
 host/play.sh                        # para jugar: pantalla completa y mando por XInput; usa la partida de ~/bb-work/host/user
+                                    # Back + LB marca un fallo: out/marks/HHMMSS con la captura, las 10 últimas miniaturas (una por segundo),
+                                    # mark.txt (hora, Present, cámara) y el volcado (frame.txt y rt); el volcado para el juego unos 2 s
+host/watch.sh                       # mientras el usuario juega: marcas, fallos, avisos de D3D y la salud cada 10 s; acaba con el juego
+host/pad.sh - - 200                 # al jugar, el canal en vivo solo pide capturas (out/live.bmp), «dump» y «burst»; el mando no se toca
 host/run.sh --seconds 80 --input 5:cross,24:cross,27:cross,30:cross,33:cross   # continuar partida sin manos
 host/run.sh --seconds 70 --dump-at 64 --input …  # lo que recibe D3D11 en 2 fotogramas (out/frame.txt) y los destinos (out/rt; las profundidades, también exactas en 24 bits, _z.bmp)
 host/run.sh --seconds 600 --live --input …   # mando por órdenes: host/pad.sh [w|a|s|d|-] [botones|-] [ms] [giro x] [giro y]; deja out/live.bmp
@@ -147,6 +151,7 @@ python3 -I host/test/timeline.py [--around]  # tras una prueba con --hitches: ho
                                     # y cargas marcados (out-test/timeline-N.png); --around, una fila por tirón (tirones.png)
 python3 -I host/test/walk.py -200.6,210   # lleva al personaje a ese punto (x,z) y dice dónde está; sin puntos, solo lo dice. --live deja la cámara en out-test/camera.txt
 host/test/live.sh dream 1200        # abre en vivo la partida del Sueño; «new», sin datos de guardado
+host/test/live.sh zone2 open        # sin límite y con sonido, para que el usuario la coja con el mando; BB_OUT=…/out-test host/watch.sh la sigue
 COLS=4 host/test/step.sh "w - 800" "- cross 150" "- - 300 90 0"   # mueve, pulsa, gira; capturas en out-test/live.png
 host/test/close.sh                  # cierra la prueba como quien cierra la ventana; si no responde, a la fuerza
 host/test/install.sh                # pasa lo probado a lo que se juega, con copia de lo anterior

@@ -1414,3 +1414,27 @@ Herramientas nuevas: `--dump-on`, `--count-ps`, `pad.sh … burst` y `host/test/
 | `--settings` con `monitor = 1`, `fps = 30`, `motion_blur = 0`, más `--monitor 2 --flip-mode 2` | `monitor=2 fps=60 motion_blur=0` |
 | `trip.sh --check --warp --no-draw` y `trip.sh` | `todo bien` |
 | `newgame.sh` | `todo bien`: la introducción acaba a los `40,6` s, un tramo por debajo de 29 fps, como antes |
+
+### 2026-12-10 — Seguir en vivo lo que se juega y marcar fallos con el mando (#58)
+
+- `play.sh` abre con `--live`. Al jugar, el canal solo deja pasar capturas, `dump` y `burst`: ni botones, ni palancas, ni texto.
+- Back + LB marca un fallo. Con `--live` se guarda una miniatura por segundo en memoria (las `10` últimas, a `240x135`). La marca escribe en `out/marks/HHMMSS`:
+  - la captura entera (`shot.bmp`);
+  - las miniaturas;
+  - `mark.txt`, con la hora, el segundo, el Present y la cámara;
+  - el volcado de los dos fotogramas siguientes (`frame.txt` y `rt`).
+- Cada volcado vacía antes `out/rt`. Hasta ahora se juntaban los de volcados anteriores: en la primera prueba salieron `1099` archivos.
+- `host/watch.sh` sigue el registro: marcas, fallos, avisos de D3D y la salud. Termina cuando se cierra el juego.
+- `live.sh … open` deja la prueba abierta y con sonido. La salud cada `10` s al jugar ya salía desde el #24.
+
+| Prueba (`zone2`) | Resultado |
+|---|---|
+| `--warp --no-draw`: `step.sh "- touch,l1 300"` | `marks/023013`: `10` miniaturas, `shot.bmp` de `1920x1080`, `mark.txt`, `frame.txt` de `2,3` MB |
+| `--play`, mismo canal: `w - 2500` | la cámara no se mueve (`-194.17 -59.05 -59.27`). Sin `--play`, sí (`-193.40 -58.76 -54.32`) |
+| `--play`: `- dump 1500` | `77` destinos, `91` archivos en `rt`, solo los suyos |
+| `open`, a los `121` s | sigue abierta, sin «cumplidos» |
+| `watch.sh` | ve la marca y su volcado; al cerrar, «el juego se ha cerrado», sin procesos colgados |
+| Con la gráfica | marca y volcado bien, brillo medio `79` en la captura y `78` en las miniaturas. El tramo del volcado baja a `24,3` fps |
+| `trip.sh --check --warp --no-draw` y `trip.sh` | `todo bien` |
+
+Queda la prueba jugando: el usuario marca un fallo y el agente lo ve con `watch.sh`, sin cerrar el juego.
