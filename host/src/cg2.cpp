@@ -1116,7 +1116,7 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
     // y el anillo sale en la cuarta parte de arriba a la izquierda. Quitar todos los destinos sin salida (unos 400 dibujos
     // por fotograma) no está comprobado: el Sueño cambia tanto entre arranques que no se ve si lo estropea.
     u8 keep = 0xFF;
-    if (const Twin* pt = !g_opt.all_targets && w.ps.shader ? twin(w.ps.shader) : nullptr; pt && pt->targets) {
+    if (const Twin* pt = g_opt.idle_targets && w.ps.shader ? twin(w.ps.shader) : nullptr; pt && pt->targets) {
         u8 bound = 0;
         for (u32 i = 0; i < 8; i++) bound |= u8(w.rtvs[i] + 1 > 1) << i;
         if (u8 idle = bound & ~pt->targets; idle && bound & pt->targets) {
@@ -1125,8 +1125,8 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
                 const Twin* r = t && t->kind == Kind::View ? twin(t->of) : nullptr;
                 return r && r->kind == Kind::Texture ? u64(r->tex.Width) << 32 | r->tex.Height : 0;
             };
-            const u64 want = size(w.rtvs[std::countr_zero(u32(bound & pt->targets))]);
-            for (u32 i = 0; i < 8; i++) if (idle >> i & 1 && want && size(w.rtvs[i]) != want) keep &= u8(~(1u << i));
+            const u64 want = g_opt.idle_targets == 2 ? 0 : size(w.rtvs[std::countr_zero(u32(bound & pt->targets))]);
+            for (u32 i = 0; i < 8; i++) if (idle >> i & 1 && (g_opt.idle_targets == 2 || (want && size(w.rtvs[i]) != want))) keep &= u8(~(1u << i));
         }
     }
     bool all = begin(c, false), targets = all || memcmp(n.rtvs, w.rtvs, sizeof n.rtvs + 8) || c->kept != keep;

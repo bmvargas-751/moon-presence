@@ -152,9 +152,15 @@ static DWORD WINAPI live_thread(void*) {
         if (look) g_opt.no_draw = false;
         const bool mid = buttons >> 29 & 1;  // la captura, a mitad de la orden: con el mando aún movido
         if (buttons >> 28 & 1) g_opt.all_visible = !g_opt.all_visible, logf("live: consultas de visibilidad %s", g_opt.all_visible ? "siempre «visible»" : "a D3D11");
+        if (buttons >> 25 & 1) {  // idle: alterna entre quitar todos los destinos sin salida y lo que había (#62)
+            static int before = 1;
+            if (g_opt.idle_targets != 2) before = std::exchange(g_opt.idle_targets, 2);
+            else g_opt.idle_targets = before;
+            logf("live: destinos sin salida, modo %d", g_opt.idle_targets);
+        }
         g_live_burst = buttons >> 27 & 1;  // cada fotograma de la orden, reducido, a out/burst
         const u64 sticks = (s[0] & 255) | (s[1] & 255) << 8 | (s[2] & 255) << 16 | (s[3] & 255) << 24;
-        g_live_pad = u64(buttons & 0x03FFFFFF) << 32 | sticks;
+        g_live_pad = u64(buttons & 0x01FFFFFF) << 32 | sticks;
         ms = std::clamp(ms, 0, 20000);
         if (buttons >> 26 & 1) {  // tap: los botones, solo los primeros 150 ms; las palancas, toda la orden (rodar)
             const int held = std::min(ms, 150);

@@ -1572,6 +1572,17 @@ Herramientas: `pad.sh … tap`; `--ring-discard` (prueba: descartar el anillo al
 
 Datos en `~/bb-work/compare/54-roll`.
 
+### 2026-12-10 — Destinos sin salida: primera medida en el Sueño (#62)
+
+`pad.sh - idle 800` alterna en marcha entre el rodeo del #54 (modo `1`) y quitar todos los destinos sin salida (modo `2`, `--idle-targets`). En el Sueño, un mismo arranque, cámara quieta, cinco capturas alternando modos:
+
+| Comparación | Diferencia media | Píxeles que cambian más de `20` |
+|---|---|---|
+| Mismo modo (`1`–`1`, `1`–`1`, `2`–`2`) | `8,56`, `5,59`, `7,36` | `174.067`, `53.145`, `117.501` |
+| Modo distinto | `4,50` a `5,20` | `29.217` a `44.587` |
+
+El brillo medio sube con el tiempo (`72,0` → `75,2`), sin seguir al modo: es la niebla. En el Sueño, quitar todos los destinos sin salida no cambia nada medible. Falta en otras zonas. Regresión con el cambio (por defecto, el mismo rodeo): `trip.sh` sin y con gráfica y `newgame.sh` (introducción en `40657` ms), `todo bien`. Instalado.
+
 ### 2026-12-10 — Pruebas de cierre de la noche
 
 Con todo lo de la rama: `trip.sh --check --warp --no-draw`, `trip.sh` y `newgame.sh` (introducción a `40,6` s, un tramo por debajo de 29 fps, sin capturas negras), `todo bien`. Instalado para jugar con `install.sh`. Repetidas con el rodeo del agua: las mismas cifras, `todo bien`; instalado otra vez.
