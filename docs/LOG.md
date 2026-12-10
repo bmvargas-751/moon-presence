@@ -1361,3 +1361,21 @@ Cambios:
 
 Sin medir: los dos fotogramas de B junto al informe, `0,5` y `1,2 ms` por encima de 40.
 Instalado con `install.sh`; lo anterior, en `~/bb-work/respaldo/install-20261209-154830`.
+
+### 2026-12-09 — La mancha de atardecer del agua de las alcantarillas (#54, rodeo)
+
+BB 1.09 (`941f887a…5ae7`), `live.sh zone2`. El reflejo plano del agua solo dibuja las piezas que el MSB marca para él: 24 de las 4.056 de `m24_01_00_01`, entre ellas el cielo. Para esta alcantarilla son mallas hechas para el reflejo (`m060068`, paredes y techo). Donde esa malla se acaba, el reflejo enseña el cielo de atardecer, cuya niebla es débil por datos (`FC_ExtFogParam.x = 0,034`). Eso es la mancha, y también los cambios de oscuro a naranja del fondo al girar la cámara.
+
+| Comprobado | Resultado |
+|---|---|
+| Plano de recorte del espejo (`cb8[49]`) | Correcto: conserva lo que está por encima del agua (`-60,278`) |
+| Proyección de `m060068` desde su FLVER con la matriz copiada | Igual que la profundidad y el G-buffer del reflejo |
+| Sin recorte de caras | Sin cambio |
+| Shaders del cielo, VS y PS | `examen: igual` frente a DS3 PC |
+| Vídeo de PS4 de la zona | Sin mancha |
+
+No se ha encontrado qué hace distinto PS4. Rodeo: en el pase del espejo (`VC_ClipPlane` distinto de cero en `cbSceneParam`, copiado al hacer `UpdateSubresource`), no se dibujan `GXFlver_Col_Fwd` ni `GXFlver_Col_FwdSdw_[A]`. Va por defecto; `--reflect-sky` lo quita. Con el rodeo, la textura del reflejo queda sin cielo y el usuario, moviendo la cámara en el sitio, ya no ve ni la mancha ni los cambios a naranja.
+
+`trip.sh --check --warp --no-draw` y `trip.sh`, `todo bien`: `1.394` dibujos por fotograma en la clínica, `0` saltados.
+
+Sin medir: el agua al aire libre, que ahora tampoco refleja el cielo (#59). Instalado con `install.sh`; lo anterior, en `~/bb-work/respaldo/install-20261209-223924`.

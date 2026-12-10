@@ -83,12 +83,16 @@ host/gate4.sh 31                    # puerta de la fase 4 (continúa la partida 
 host/run.sh --selftest              # 33 comprobaciones (libkernel y mando)
 host/play.sh                        # para jugar: pantalla completa y mando por XInput; usa la partida de ~/bb-work/host/user
 host/run.sh --seconds 80 --input 5:cross,24:cross,27:cross,30:cross,33:cross   # continuar partida sin manos
-host/run.sh --seconds 70 --dump-at 64 --input …  # lo que recibe D3D11 en 2 fotogramas (out/frame.txt) y los destinos (out/rt)
+host/run.sh --seconds 70 --dump-at 64 --input …  # lo que recibe D3D11 en 2 fotogramas (out/frame.txt) y los destinos (out/rt; las profundidades, también exactas en 24 bits, _z.bmp)
 host/run.sh --seconds 600 --live --input …   # mando por órdenes: host/pad.sh [w|a|s|d|-] [botones|-] [ms] [giro x] [giro y]; deja out/live.bmp
 host/pad.sh - dump 1500             # con --live: vuelca el fotograma siguiente
 host/pad.sh - mid 400 127 0         # con --live: la captura a mitad de la orden, con el mando aún movido (el desenfoque al girar)
 host/run.sh --gpu-marks …           # si la GPU se cae, dice por qué dibujo iba; --debug-layer, la capa de D3D11
 host/run.sh --counts …              # valor de cada contador de partículas en cada paso, a out/counts.txt
+host/run.sh --all-visible …         # las consultas de visibilidad dicen siempre «visible» (prueba)
+host/run.sh --snap-ps CLAVE …       # en el volcado, constantes del PS y del VS y vértices (desde su desplazamiento) de cada dibujo con ese PS, al dibujarlo; 1 KB por búfer, y la pila del juego que llega al dibujo
+host/run.sh --null-srv 30,31 …      # esas ranuras de textura, vacías en todas las etapas (prueba)
+host/run.sh --reflect-sky …         # el cielo vuelve al reflejo plano del agua; sin la opción no se dibuja (rodeo del #54)
 host/run.sh --check --warp --no-draw …   # valida cada dibujo como la capa de depuración, por software y a 30 fps. Con --live, «host/pad.sh - look 9000» dibuja solo para esa captura
 host/run.sh --keep-destroyed …      # no suelta lo que el juego destruye ni lo que suelta YEBIS (prueba)
 host/run.sh --monitor 2 …           # la ventana, en el segundo monitor (1 es el principal; los demás, de izquierda a derecha). Las pruebas en vivo abren en el 2
