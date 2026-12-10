@@ -1042,9 +1042,10 @@ static bool in_mirror(Ctx* c, const GuestState& w) {  // el dibujo va al reflejo
 }
 // #54, rodeo: el agua del suelo mojado (GXFlver_Water*, pases hacia delante y de G-buffer; BB 1.09 941f887a…5ae7) va
 // pegada al suelo, sin desplazamiento de profundidad y con LESS_EQUAL. En PS4 pasa entera. Aquí, al girar la cámara
-// despacio, en fotogramas sueltos falla la prueba a franjas y se apagan los destellos del sol (el parpadeo). La posición
-// se calcula igual que en GCN (v_mac_f32, sin fusionar, precise): la diferencia está en el rasterizador. Se adelanta
-// --water-bias unidades de D3D11; los pases con EQUAL no se tocan.
+// despacio, en fotogramas sueltos falla la prueba a franjas y se apagan los destellos del sol (el parpadeo). Su VS y
+// el del suelo calculan la posición igual que en GCN (mul y add con precise, como v_mac_f32) y con la misma cadena: la
+// diferencia viene del rasterizador o de que las dos mallas no coinciden (sin medir). Se adelanta --water-bias unidades
+// de D3D11; los pases con EQUAL no se tocan.
 static std::atomic<u32> g_water_nudged;  // dibujos de agua adelantados, desde el último informe
 static bool water_nudge(const GuestState& w) {
     static const std::vector<const std::vector<u8>*> water = [] {

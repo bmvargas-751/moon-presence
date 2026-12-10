@@ -1521,7 +1521,7 @@ Siguiendo la tabla anterior, con variantes del agua cargadas con `--shader-pak`.
 | Sin opciones, ya con el rodeo (`2`) | `118` | `0` |
 
 - Con los mapas de normales pintados tal cual, la caída sigue, y en ese fotograma el agua sale a franjas diagonales. Es *z-fighting*: la capa de agua va pegada al suelo, sin sesgo de profundidad (`b0,0,0` en el volcado, que ahora lo enseña) y con `LESS_EQUAL`. En fotogramas sueltos su profundidad queda un ULP por detrás de la del suelo.
-- El VS del agua calcula la posición como en GCN: `v_mac_f32` sin fusionar, y en el DXBC `mul`/`add` con `precise`. El viewport va de `0` a `1` exactos. La diferencia está en cómo interpola la profundidad el rasterizador, que no controlamos.
+- El VS del agua calcula la posición como en GCN: `v_mac_f32` sin fusionar, y en el DXBC `mul`/`add` con `precise`. El VS del G-buffer más usado en `zone2` (`01070c00cbaaa69d`) hace la misma cadena, operación por operación. El viewport va de `0` a `1` exactos. Queda el rasterizador, o que las dos mallas no coincidan: sin medir, como si PS4 también falla.
 - Rodeo: los dibujos con uno de los `40` PS de agua de los pases hacia delante y de G-buffer (`GXFlver_Water*`), con `LESS`/`LESS_EQUAL`, llevan `--water-bias` unidades de D3D11 hacia la cámara. Por defecto `2`; basta `1`. Con `0` se quita.
 - En el registro: «rodeo del agua pegada al suelo (#54): 40 shaders» y «agua adelantada 2 unidades».
 - Girando a `60`: `31` fotogramas con brillos y `1` caída sin el rodeo; `28` y `0` con él. Que a esa velocidad haya pocos destellos no es el *z-fighting*: en `4` s la cámara deja de mirar hacia el sol.
