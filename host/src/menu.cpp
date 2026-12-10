@@ -17,6 +17,7 @@
 namespace {
 enum : u32 { kOptions = 0x8, kUp = 0x10, kRight = 0x20, kDown = 0x40, kLeft = 0x80, kCircle = 0x2000, kCross = 0x4000, kTouch = 0x100000 };
 constexpr u32 kChord = kTouch | kOptions;  // Back + Start en el mando de Xbox
+constexpr u32 kMark = kTouch | 0x400;      // Back + LB: «aquí hay un fallo» (#58). Mejor Back primero: LB solo ya llega al juego
 
 // ---- Lo que se guarda: settings.ini, «clave = valor» por línea
 enum { kWindow, kMonitor, kFps, kAniso, kBlur, kAberration, kSound, kRes, kScale, kSaved };
@@ -237,6 +238,11 @@ bool menu_pad(u32& b) {
         open(), g_held = g_tap = 0, g_swallow = raw, b = 0;
         return true;
     }
+    if ((raw & kMark) == kMark && down & kMark) {  // en cualquier orden: lo que siga pulsado no llega al juego hasta soltarlo
+        g_held = g_tap = 0, g_swallow = raw, b = 0;
+        mark_fault();
+        return false;
+    }
     if (down & kChord) g_held |= down & kChord, g_since = now;
     // La suelta, antes que el plazo: si llegan en la misma lectura, el toque no se pierde. Dura dos lecturas a 30 fps.
     if (u32 gone = g_held & ~raw) g_tap |= gone, g_tap_until = now + 80000, g_held &= ~gone;
@@ -244,6 +250,11 @@ bool menu_pad(u32& b) {
     if (g_tap && now >= g_tap_until) g_tap = 0;
     b = (raw & ~g_held & ~g_swallow) | g_tap;
     return false;
+}
+
+bool menu_touch_swallowed() {
+    std::lock_guard lock(g_lock);
+    return g_swallow & kTouch;
 }
 
 bool menu_key(UINT, WPARAM wp) {

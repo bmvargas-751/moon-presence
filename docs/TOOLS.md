@@ -77,21 +77,38 @@ python3 -I tools/host/pack.py --names ~/bb-work/ext/ps4-names-4.00.txt --out ~/b
 tools/shaders/ds3test.sh [filtro]       # examina el traductor: DS3 PS4 traducido frente al DXBC de From, por software (3 min). Pasarlo tras tocar hlsl.py
 tools/shaders/all.sh $BB/dvdroot_ps4   # todos los shaders, a los .pak de ~/bb-work/host/modules-test; se reanuda. A modules (con lo que se juega), a mano
 host/build.sh                       # bbnative.exe en ~/bb-work/host (llvm-mingw en ~/tools)
+~/bb-work/host/bbnative.exe --help  # todas las opciones que acepta, de la tabla de host/src/main.cpp; las de abajo, con ejemplos
 host/run.sh --seconds 12            # registro en ~/bb-work/host/out/run.log; a los 12 s, volcado de hilos
 host/gate3.sh 40                    # puerta de la fase 3
 host/gate4.sh 31                    # puerta de la fase 4 (continúa la partida de ~/bb-work/host/user)
 host/run.sh --selftest              # 33 comprobaciones (libkernel y mando)
 host/play.sh                        # para jugar: pantalla completa y mando por XInput; usa la partida de ~/bb-work/host/user
+                                    # Back + LB marca un fallo: out/marks/HHMMSS con la captura, las 10 últimas miniaturas (una por segundo),
+                                    # mark.txt (hora, Present, cámara) y el volcado (frame.txt y rt); el volcado para el juego unos 2 s
+host/watch.sh                       # mientras el usuario juega: marcas, fallos, avisos de D3D y la salud cada 10 s; acaba con el juego
+host/pad.sh - - 200                 # al jugar, el canal en vivo solo pide capturas (out/live.bmp), «dump» y «burst»; el mando no se toca
 host/run.sh --seconds 80 --input 5:cross,24:cross,27:cross,30:cross,33:cross   # continuar partida sin manos
 host/run.sh --seconds 70 --dump-at 64 --input …  # lo que recibe D3D11 en 2 fotogramas (out/frame.txt) y los destinos (out/rt; las profundidades, también exactas en 24 bits, _z.bmp)
 host/run.sh --seconds 600 --live --input …   # mando por órdenes: host/pad.sh [w|a|s|d|-] [botones|-] [ms] [giro x] [giro y]; deja out/live.bmp
 host/pad.sh - dump 1500             # con --live: vuelca el fotograma siguiente
 host/pad.sh - mid 400 127 0         # con --live: la captura a mitad de la orden, con el mando aún movido (el desenfoque al girar)
+host/pad.sh - dump,mid,burst 5000 50 0   # el volcado también a mitad de la orden: dos fotogramas girando; frame.txt marca «Present N», el número de su captura en out/burst
 host/run.sh --gpu-marks …           # si la GPU se cae, dice por qué dibujo iba; --debug-layer, la capa de D3D11
 host/run.sh --counts …              # valor de cada contador de partículas en cada paso, a out/counts.txt
 host/run.sh --all-visible …         # las consultas de visibilidad dicen siempre «visible» (prueba)
-host/run.sh --snap-ps CLAVE …       # en el volcado, constantes del PS y del VS y vértices (desde su desplazamiento) de cada dibujo con ese PS, al dibujarlo; 1 KB por búfer, y la pila del juego que llega al dibujo
+host/run.sh --snap-ps CLAVE,… …       # en el volcado, constantes del PS y del VS y vértices (desde su desplazamiento) de cada dibujo con ese PS, al dibujarlo; 1 KB por búfer, y la pila del juego que llega al dibujo
+host/run.sh --shader-pak RUTA …    # prueba: los shaders de ese .pak (bbfxc.exe CARPETA PAK, con su list.tsv) sustituyen a los de los módulos
 host/run.sh --null-srv 30,31 …      # esas ranuras de textura, vacías en todas las etapas (prueba)
+host/run.sh --dump-on CLAVE …       # vuelca el primer fotograma en que se dibuja con ese PS, pasado el segundo 45. Con --snap-ps, además, los
+                                    # vértices en la memoria del juego al dibujar y al cerrar la lista (líneas «JUEGO vb» de frame.txt)
+host/run.sh --count-ps CLAVE …      # cuántos dibujos con ese PS ejecuta cada fotograma; una línea «cuenta PS» en el registro cuando cambia. «espejo»: los del reflejo plano, con cualquier PS
+host/pad.sh - burst 1500            # con --live: cada fotograma de la orden, a 480x270, en out/burst (se junta con host/test/sheet.py); en el registro, «ráfaga N: X ms», lo que duró cada uno
+host/pad.sh w circle,tap,burst 1500 # tap: los botones, solo los primeros 150 ms, y la palanca toda la orden. Así rueda: el juego pide soltar el círculo con la palanca empujada
+python3 -I host/test/flicker.py out-test/burst   # fotogramas sueltos que no se parecen a sus vecinos (A B A), en la mitad de abajo
+host/run.sh --water-bias N …      # unidades de profundidad que se adelanta el agua pegada al suelo (rodeo del #54; por defecto 2, 0 lo quita)
+host/run.sh --all-targets …        # pone todos los destinos, también los que el PS no escribe y miden distinto (sin la opción se quitan: rodeo del #54, los anillos en el aire)
+host/run.sh --ring-discard …       # prueba del #54: descarta cada anillo de vértices la primera vez que lo escribe una lista diferida
+host/run.sh --idle-targets …       # prueba del #62: quita todos los destinos a los que el PS no escribe; en marcha, pad.sh - idle 800 lo alterna con el modo de antes
 host/run.sh --reflect-sky …         # el cielo vuelve al reflejo plano del agua; sin la opción no se dibuja (rodeo del #54)
 host/run.sh --check --warp --no-draw …   # valida cada dibujo como la capa de depuración, por software y a 30 fps. Con --live, «host/pad.sh - look 9000» dibuja solo para esa captura
 host/run.sh --keep-destroyed …      # no suelta lo que el juego destruye ni lo que suelta YEBIS (prueba)
@@ -142,6 +159,7 @@ python3 -I host/test/timeline.py [--around]  # tras una prueba con --hitches: ho
                                     # y cargas marcados (out-test/timeline-N.png); --around, una fila por tirón (tirones.png)
 python3 -I host/test/walk.py -200.6,210   # lleva al personaje a ese punto (x,z) y dice dónde está; sin puntos, solo lo dice. --live deja la cámara en out-test/camera.txt
 host/test/live.sh dream 1200        # abre en vivo la partida del Sueño; «new», sin datos de guardado
+host/test/live.sh zone2 open        # sin límite y con sonido, para que el usuario la coja con el mando; BB_OUT=…/out-test host/watch.sh la sigue
 COLS=4 host/test/step.sh "w - 800" "- cross 150" "- - 300 90 0"   # mueve, pulsa, gira; capturas en out-test/live.png
 host/test/close.sh                  # cierra la prueba como quien cierra la ventana; si no responde, a la fuerza
 host/test/install.sh                # pasa lo probado a lo que se juega, con copia de lo anterior

@@ -1379,3 +1379,210 @@ No se ha encontrado qué hace distinto PS4. Rodeo: en el pase del espejo (`VC_Cl
 `trip.sh --check --warp --no-draw` y `trip.sh`, `todo bien`: `1.394` dibujos por fotograma en la clínica, `0` saltados.
 
 Sin medir: el agua al aire libre, que ahora tampoco refleja el cielo (#59). Instalado con `install.sh`; lo anterior, en `~/bb-work/respaldo/install-20261209-223924`.
+
+### 2026-12-10 — Anillos en el aire y parpadeos del agua (#54, sin reproducir)
+
+BB 1.09 (`941f887a…5ae7`), `live.sh zone2`, NVIDIA.
+
+**Anillos.** Los dibuja `GXFfxtessellateSoftTexture` (PS `00060c009865c971`): unos 100 dibujos por fotograma, de 2 a 15 partículas, con niebla y salpicaduras.
+
+| Medido | Resultado |
+|---|---|
+| Vértices que lee la GPU frente a la memoria del juego al dibujar (`--snap-ps`) | `130` de `130` iguales; los otros `65`, de la última lista, aún no se habían ejecutado al volcar |
+| Escrituras del juego tras mandar el dibujo, hasta cerrar la lista | `0` números cambiados |
+| Camino teselado (`0x8056ccf90`) | Lo enciende siempre `0x801f774a1` (`r9d = 1`, vía `0x8022fd1d0` y `0x8028ec700`): también en PS4 |
+| Orientación de cada partícula | La elige el efecto (`+0x4c`, en `0x802a926e0`): cámara, matriz del emisor o un eje fijo |
+| Partículas de los volcados (quieto y atacando en el agua) | Todas de cara a la cámara: la tercera columna de su matriz es el frente horizontal de la cámara (`0,249 0 0,969`, a `14,4°`) |
+
+El host pasa los vértices tal cual. Los anillos del vídeo, al recibir un golpe, no han salido aquí sin un enemigo.
+
+**Parpadeos.** `--count-ps` con el agua (`GXFlver_WaterBumpTri_FwdSdw`, `03090c00621002e3`): de `1` a `3` dibujos por fotograma según lo que entra en vista, nunca `0`, rodando y girando la cámara. `135` fotogramas seguidos (`pad.sh … burst`) sin ninguno suelto distinto de sus vecinos (`flicker.py`).
+
+Herramientas nuevas: `--dump-on`, `--count-ps`, `pad.sh … burst` y `host/test/flicker.py`. `trip.sh --check --warp --no-draw`, `todo bien`.
+
+### 2026-12-10 — `build.sh` sin objetos de archivos borrados (#55)
+
+`host/build.sh` enlaza la lista de objetos de los `.cpp` y `.c` que existen, y borra de `obj/` los que ya no tienen fuente. Probado en una copia de `host/` con un `.cpp` de más: en carpeta nueva, `39` objetos; al borrar el `.cpp`, «quitado zz_probe.o» y su función ya no está en el ejecutable (`0` apariciones).
+
+### 2026-12-10 — Opciones del host en una tabla (#57)
+
+`wmain` lee las opciones de una tabla (`kOptions`, `host/src/main.cpp`): nombre, clase (interruptor, entero, número o texto), cómo se llama el valor, una línea de ayuda y qué cambia en `g_opt`. Las mismas `36` opciones que antes, más `--help`, que las lista. Un solo recorrido, dos veces: primero `--play`, `--settings` y `--help`, para cargar `settings.ini`; luego las demás, que mandan sobre el archivo. Avisa de la opción desconocida, del valor que falta y del que no vale (`--monitor x`, `--null-srv 70`).
+
+| Prueba | Resultado |
+|---|---|
+| `bbnative --help` | `37` filas, código `0` |
+| `--settings` con `monitor = 1`, `fps = 30`, `motion_blur = 0`, más `--monitor 2 --flip-mode 2` | `monitor=2 fps=60 motion_blur=0` |
+| `trip.sh --check --warp --no-draw` y `trip.sh` | `todo bien` |
+| `newgame.sh` | `todo bien`: la introducción acaba a los `40,6` s, un tramo por debajo de 29 fps, como antes |
+
+### 2026-12-10 — Seguir en vivo lo que se juega y marcar fallos con el mando (#58)
+
+- `play.sh` abre con `--live`. Al jugar, el canal solo deja pasar capturas, `dump` y `burst`: ni botones, ni palancas, ni texto.
+- Back + LB marca un fallo. Con `--live` se guarda una miniatura por segundo en memoria (las `10` últimas, a `240x135`). La marca escribe en `out/marks/HHMMSS`:
+  - la captura entera (`shot.bmp`);
+  - las miniaturas;
+  - `mark.txt`, con la hora, el segundo, el Present y la cámara;
+  - el volcado de los dos fotogramas siguientes (`frame.txt` y `rt`).
+- Cada volcado vacía antes `out/rt`. Hasta ahora se juntaban los de volcados anteriores: en la primera prueba salieron `1099` archivos.
+- `host/watch.sh` sigue el registro: marcas, fallos, avisos de D3D y la salud. Termina cuando se cierra el juego.
+- `live.sh … open` deja la prueba abierta y con sonido. La salud cada `10` s al jugar ya salía desde el #24.
+
+| Prueba (`zone2`) | Resultado |
+|---|---|
+| `--warp --no-draw`: `step.sh "- touch,l1 300"` | `marks/023013`: `10` miniaturas, `shot.bmp` de `1920x1080`, `mark.txt`, `frame.txt` de `2,3` MB |
+| `--play`, mismo canal: `w - 2500` | la cámara no se mueve (`-194.17 -59.05 -59.27`). Sin `--play`, sí (`-193.40 -58.76 -54.32`) |
+| `--play`: `- dump 1500` | `77` destinos, `91` archivos en `rt`, solo los suyos |
+| `open`, a los `121` s | sigue abierta, sin «cumplidos» |
+| `watch.sh` | ve la marca y su volcado; al cerrar, «el juego se ha cerrado», sin procesos colgados |
+| Con la gráfica | marca y volcado bien, brillo medio `79` en la captura y `78` en las miniaturas. El tramo del volcado baja a `24,3` fps |
+| `trip.sh --check --warp --no-draw` y `trip.sh` | `todo bien` |
+
+Queda la prueba jugando: el usuario marca un fallo y el agente lo ve con `watch.sh`, sin cerrar el juego.
+
+### 2026-12-10 — El rodeo del cielo costaba 11 ms por fotograma (#61)
+
+`sky_in_mirror` (rodeo del #54) sacaba en cada dibujo la clave del PS, y `code_key` recorre todo el `.pak` para encontrarla. Ahora busca una vez los códigos de los dos PS del cielo (`2` en los `.pak`) y en cada dibujo solo compara el puntero. Una línea nueva cada 10 s dice cuánto cielo quita: así se ve dónde actúa el rodeo (#59).
+
+`live.sh zone2 70 --hitches`, NVIDIA a 1080p (BB 1.09, `941f887a…5ae7`). Ms de host por fotograma, últimos tres tramos de 10 s:
+
+| | «main» | los demás | cielo quitado por fotograma |
+|---|---|---|---|
+| Antes, con el rodeo | `2,5` | `14,9` | `6,0` (por software) |
+| `--reflect-sky` | `0,9` | `5,4` | — |
+| Ahora, con el rodeo | `1,0` | `5,8` | `6,0` |
+
+`trip.sh --check --warp --no-draw` y `trip.sh`: `todo bien`. A 60 fps (`--flip-mode 2`), `zone2` va a `59,9`–`60,0`; el host, `0,9` ms de «main» y `5` de los demás, más la espera dentro del Present (`15` ms).
+
+Dónde actúa el rodeo, en el #59: `6,0` dibujos por fotograma en `user-zone2`, `4,7` en `user-zone` y `0` en `user-patio` y `user-zone-m24`.
+
+### 2026-12-10 — `flicker.py`, probado (#54)
+
+Miraba la mitad de arriba: las capturas del host van de arriba abajo (alto negativo en el BMP). Corregido. Con un parpadeo puesto a mano (el fotograma 6 de 12 cambiado por el 85 de la ráfaga) lo marca con `18,09`; el siguiente da `-1,01`. Una ráfaga de `90` fotogramas en `zone2`, el personaje quieto y con la gráfica: `0` sospechosos.
+
+### 2026-12-10 — Parpadeo del agua: reproducido girando la cámara (#54, sin causa)
+
+Los destellos dorados del suelo mojado de `zone2` desaparecen en fotogramas sueltos al girar la cámara. Medido con `pad.sh - burst 4000 GIRO 0`, NVIDIA, contando con `flicker.py` los píxeles casi blancos de la mitad de abajo. Caída suelta: menos de 1/2,5 de sus dos vecinos.
+
+| Giro (de `127`) | 30 fps: con brillos / caídas | 60 fps | 30 fps, sin desenfoque |
+|---|---|---|---|
+| `40` | `118` / `0` | `238` / `0` | `118` / `0` |
+| `45` | `118` / `0` | — | — |
+| `50` | `61`–`66` / `11`–`12` | `176` / `19` | `94` / `10` |
+| `55`–`60` | `11`–`16` / `1` (casi sin brillos) | `72` / `1` | `16` / `0` |
+
+- Con giro `40`–`45` la cámara no gira: el mando cae en la zona muerta (seis volcados en 30 s dan la misma cámara). Los destellos parpadean en cuanto la cámara gira; desde `55`, que gira más deprisa, casi no quedan.
+- No es el desenfoque de movimiento (ajuste a `0`), ni las consultas de visibilidad (`--all-visible`), ni el agua (`03090c00621002e3`, mismos dibujos en las caídas), ni el reflejo plano (`--count-ps espejo`: `18` dibujos en todos los fotogramas). Tampoco el ritmo del host: los fotogramas de las caídas duran lo mismo que los demás (`32`–`35` ms).
+- Es determinista: desde el mismo arranque, las caídas salen en los mismos fotogramas.
+- Los destellos llegan ya más flojos a la entrada de YEBIS: máximo `3,44 → 3,26` y `3,00 → 2,09` en dos caídas; el pase de brillos, un `76`–`78` % menos (un `24` % en un par sin caída).
+- Los dos fotogramas de un par tienen los mismos pases.
+- Con `--null-srv 32` (el mapa de sombras de `4096`) o `57` (`R16G16_FLOAT` de `960x540`, borrada a `0,502`) no queda ningún destello. Con `30`, `54` o `55` siguen.
+- Los destellos son el sol en el agua. Solo `4` PS leen el atlas, y el del agua (`GXFlver_WaterBumpTri_FwdSdw`) calcula su propia sombra con `FC_ProjSpaceToShadowMatrix[4]` de `cbSceneParam` (nombres del DXBC de DS3 PC, `examen: igual`). El atlas sale igual en el fotograma con destellos y en el siguiente sin ellos: `34` dibujos en `4` cascadas de `2048`. Con `--snap-ps 03090c00621002e3,01000800568fe8a0`, la matriz mundo→atlas que usa el agua (`FC_ProjSpaceToShadowMatrix` por su cámara) frente a la que dibuja cada cascada:
+  - En x coincide: menos de `1,5` px del atlas.
+  - En y y en profundidad no coincide.
+  - Con la cámara quieta, la cascada 1 del agua alterna cada fotograma entre `-6,9` y `-1,6` px; su dibujo al atlas no cambia.
+  - Girando, el desvío salta: en la cascada 2, de `-88` a `-5` px. En profundidad, hasta `-0,031`.
+  - No es la causa: ver «la sombra descartada», más abajo.
+- Por ver también: si en PS4 pasa igual al girar a media velocidad.
+
+Herramientas: `pad.sh - dump,mid,burst` vuelca a mitad del giro y `frame.txt` lleva el número de cada Present. En el registro, «ráfaga N: X ms». `--count-ps espejo`. La carpeta `burst` se crea en cada orden. `flicker.py` cuenta las caídas de brillo. Los dos fotogramas de un volcado no se separan limpios en `frame.txt`: las listas del siguiente se graban antes del Present. `trip.sh --check --warp --no-draw`: `todo bien`.
+
+### 2026-12-10 — Parpadeo del agua: la sombra descartada (#54, sin causa)
+
+Nueva opción `--shader-pak RUTA`: los shaders de un `.pak` de `bbfxc.exe` sustituyen a los de los módulos. Ráfagas de `4000` ms girando a `50` en `zone2`, contadas con `flicker.py`:
+
+| Prueba | Con brillos | Caídas |
+|---|---|---|
+| Normal | `66` | `11` |
+| Agua con la sombra forzada a «iluminado» (las 4 `SampleCmp` del atlas a `1`) | `75` | `9` |
+| Agua con la sombra forzada a «en sombra» (a `0`) | `0` | `0` |
+| `--null-srv 54` (reflejo plano, `960x540`) | `96` | `8` |
+| `--null-srv 55` (copia del color de la escena) | `70` | `10` |
+| `--null-srv 30,31` (cubemap) | `82` | `10` |
+| `--null-srv 56` (copia de la profundidad) | `0` | `0` |
+| Sin `GXFfxtessellateSoftTexture` (`00060c009865c971` con `discard`) | `70` | `10` |
+
+- La sombra y su matriz no causan las caídas: con la sombra forzada siguen. El desvío de `FC_ProjSpaceToShadowMatrix` medido antes es real, pero no es esto.
+- En la caída, los destellos bajan a la vez en toda la mitad de abajo, y el suelo mojado se ve liso y azulado.
+- `--snap-ps` del agua y de tres PS del G-buffer en un par con caída (`1971`: `73`, `1972`: `15`): el suelo y el agua usan la misma `cbSceneParam` en los dos fotogramas. Solo difieren los dibujos del reflejo, que llevan plano de recorte.
+- La copia de profundidad que lee el agua (`t56`) se hace en el mismo punto en todos los fotogramas, tras todos los dibujos del G-buffer salvo `2`.
+- Las constantes del agua que cambian entre fotogramas cambian igual en los pares con caída y sin ella. Las filas con basura (`b1` fila `6`, `b5` fila `7`, `b6` filas `6`–`12`) no las lee el shader de BB.
+- Sin `t56` no queda ningún destello. El agua mezcla según la profundidad del suelo que tiene debajo.
+
+### 2026-12-10 — Parpadeo del agua: z-fighting con el suelo; rodeo (#54)
+
+Siguiendo la tabla anterior, con variantes del agua cargadas con `--shader-pak`. Ráfagas de `4000` ms girando a `50` en `zone2`:
+
+| Prueba | Con brillos | Caídas |
+|---|---|---|
+| Grosor del agua forzado a `1` (sin mezclar con la escena) | `116` | `12` |
+| Mitad derecha: el agua pinta sus mapas de normales | — | `16` (también en esa mitad) |
+| VS del agua con `z - 2e-6·w` | `118` | `0` |
+| `--water-bias 1`, `4` o `16` (rodeo) | `118` | `0` |
+| Sin opciones, ya con el rodeo (`2`) | `118` | `0` |
+
+- Con los mapas de normales pintados tal cual, la caída sigue, y en ese fotograma el agua sale a franjas diagonales. Es *z-fighting*: la capa de agua va pegada al suelo, sin sesgo de profundidad (`b0,0,0` en el volcado, que ahora lo enseña) y con `LESS_EQUAL`. En fotogramas sueltos su profundidad queda un ULP por detrás de la del suelo.
+- El VS del agua calcula la posición como en GCN: `v_mac_f32` sin fusionar, y en el DXBC `mul`/`add` con `precise`. El VS del G-buffer más usado en `zone2` (`01070c00cbaaa69d`) hace la misma cadena, operación por operación. El viewport va de `0` a `1` exactos. Queda el rasterizador, o que las dos mallas no coincidan: sin medir, como si PS4 también falla.
+- Rodeo: los dibujos con uno de los `40` PS de agua de los pases hacia delante y de G-buffer (`GXFlver_Water*`), con `LESS`/`LESS_EQUAL`, llevan `--water-bias` unidades de D3D11 hacia la cámara. Por defecto `2`; basta `1`. Con `0` se quita.
+- En el registro: «rodeo del agua pegada al suelo (#54): 40 shaders» y «agua adelantada 2 unidades».
+- A `60` fps, girando a `50`: `233` fotogramas con brillos y `0` caídas (antes, `176` y `19`).
+- En `user-zone` (patio de `m24_01`, de noche), la cámara quieta: sin el rodeo, el agua falla la prueba en casi todo el suelo y solo quedan restos punteados y a rayas. Con él se ven los reflejos de las ondas, con bordes rojos y cian de la aberración cromática hacia el borde de la pantalla. Diferencia media `3,3` de 255; `48.448` píxeles cambian más de `20`. La comparación del #59 en ese patio se hizo sin el rodeo. Repetida con él, con y sin `--reflect-sky`: diferencia media `4,3`, casi toda por la niebla y las ondas, que cambian entre arranques. No se distingue el efecto del cielo (#59).
+- Girando a `60`: `31` fotogramas con brillos y `1` caída sin el rodeo; `28` y `0` con él. Que a esa velocidad haya pocos destellos no es el *z-fighting*: en `4` s la cámara deja de mirar hacia el sol.
+- El volcado enseña el sesgo que pide el juego (`rs … bN,M,K`) y el rango de profundidad del viewport con todas sus cifras.
+
+### 2026-12-10 — Destellos en el Sueño, medida parcial (#3)
+
+`live.sh dream`: `720` fotogramas en seis ráfagas, girando, andando y quieto, junto a velas, flores y el farol. `flicker.py` no marca ninguno suelto. Píxeles que se encienden un solo fotograma (más de `120` niveles sobre los dos vecinos): `0` con la cámara quieta; girando, cielo entre ramas y flores, y el halo del farol al desplazarse. Ningún destello rojo ni amarillo. Falta la media hora jugando.
+
+### 2026-12-10 — Anillos del agua: se reproducen rodando (#54)
+
+Pista del usuario: rodando por el agua también salen gotas donde no deben. `pad.sh` no hacía rodar: el juego rueda al soltar el círculo con la palanca aún empujada, y `pad.sh` soltaba los dos a la vez. Nuevo botón falso `tap`: los botones solo los primeros `150` ms y la palanca toda la orden.
+
+En `live.sh zone2`: `s circle,tap 1500`, `a circle,tap 1500` y `d circle,tap,mid 1100`. En la tercera voltereta sale, en `3` de `3` arranques, un anillo blanco tumbado a media altura delante de la pared, lejos del personaje (fotogramas `1418`–`1424`). Es el de `1.png`. Las salpicaduras de los pies salen donde tocan.
+
+| Descartado | Cómo |
+|---|---|
+| Que los vértices del juego pongan el anillo en el aire | Proyectados con la ViewProj de su `vsb0` (`GXFfxtessellateSoftTexture`, `GXFfxtessellateTexture`, `GXFfxsoftTexture`, `GXFfxtexture`, `GXFfxsoftTextureGlowD`): ninguno cae sobre el anillo |
+| `GXFlver_Col_Fwd_[A]` y `GXFlver_Col_FwdSSdw` | Teñidos con `--shader-pak`: el anillo sigue blanco |
+
+Lo pinta `GXFfxtexture` (PS `00050c008ddf2c83`, VS `02030c001134804d`): teñido de cian solo ese PS, el anillo sale como un disco plano de ocho lados, a media altura delante de la pared. En el volcado, los vértices copiados de sus `12` dibujos (tiras de `4` u `8`, de `56` bytes) proyectan junto a los pies, sobre el agua, donde debería estar. Por qué sale en otro sitio, medido:
+
+| Medido | Resultado |
+|---|---|
+| Anillos de vértices en listas diferidas | Todas las listas empiezan descartando: `0,0` sin descarte por fotograma (`8,3` listas). No es eso |
+| Vértices que lee la GPU (copia en la propia lista al dibujar) | Los mismos que proyectan en los pies. El VS solo multiplica por las filas `0`–`3` de `cb0` |
+| Destinos de esos dibujos | `13` de `18`: el `R16G16` de `960x540` (las ondas) y, en la ranura `1`, el RGBA de `1920x1080` del pase hacia delante. Viewport `960x540` |
+| PS y mezcla | El PS solo escribe `SV_Target0`. Mezcla sin independencia (`ind0`) y máscara completa |
+| Color del anillo con el PS teñido de cian | `(75, 249, 241)`: lleva azul, así que no viene del `R16G16` |
+| Posición | La mitad exacta de la de sus vértices: pies hacia `(1000, 950)`, anillo hacia `(500, 475)` |
+
+GCN no toca un destino al que el shader no exporta. En D3D11 queda sin definir, y la NVIDIA escribe en él. Con el viewport de `960x540`, lo escrito en el destino de `1920x1080` cae en la cuarta parte de arriba a la izquierda: el anillo en el aire.
+
+Rodeo (por defecto; `--all-targets` lo quita): no se pone un destino al que el PS no escribe y que no mide lo mismo que el primero en que escribe. Las salidas de cada PS se leen de su firma (`OSGN`, por el nombre `SV_Target`: en el binario no lleva valor de sistema). Actúa en `0,2` dibujos por fotograma en `zone2`.
+
+| Receta del anillo, mismo ejecutable | Fotogramas con píxeles blancos en la mitad de arriba |
+|---|---|
+| `--all-targets` | `8` de `45` |
+| Con el rodeo | `0` de `45` |
+
+Probado y descartado: quitar todos los destinos sin salida. Actuaba en unos `400` dibujos por fotograma y no está comprobado que no estropee nada: el Sueño cambia tanto entre arranques (`11,6` de media entre dos arranques iguales) que la comparación no sirve.
+
+Regresión con el rodeo: `trip.sh --check --warp --no-draw`, `trip.sh` y `newgame.sh` (introducción en `40684` ms), `todo bien`. Instalado (respaldo `install-20261210-082448`).
+
+Herramientas: `pad.sh … tap`; `--ring-discard` (prueba: descartar el anillo al empezar cada lista); la traza del dibujo lleva `ind` y `m1` (mezcla independiente y máscara del destino `1`); el informe, «anillos en listas diferidas» y «destinos sin escribir quitados».
+
+Datos en `~/bb-work/compare/54-roll`.
+
+### 2026-12-10 — Destinos sin salida: primera medida en el Sueño (#62)
+
+`pad.sh - idle 800` alterna en marcha entre el rodeo del #54 (modo `1`) y quitar todos los destinos sin salida (modo `2`, `--idle-targets`). En el Sueño, un mismo arranque, cámara quieta, cinco capturas alternando modos:
+
+| Comparación | Diferencia media | Píxeles que cambian más de `20` |
+|---|---|---|
+| Mismo modo (`1`–`1`, `1`–`1`, `2`–`2`) | `8,56`, `5,59`, `7,36` | `174.067`, `53.145`, `117.501` |
+| Modo distinto | `4,50` a `5,20` | `29.217` a `44.587` |
+
+El brillo medio sube con el tiempo (`72,0` → `75,2`), sin seguir al modo: es la niebla. En el Sueño, quitar todos los destinos sin salida no cambia nada medible. En `zone2`, igual: mismo modo, `2,70` a `4,23`; modo distinto, `1,99` a `3,01`. Girando en `zone2` (ráfagas de `3000` ms, una por modo): las dos, `88` fotogramas con brillos, `0` caídas y `0` sospechosos en `flicker.py`. Falta la clínica. Regresión con el cambio (por defecto, el mismo rodeo): `trip.sh` sin y con gráfica y `newgame.sh` (introducción en `40657` ms), `todo bien`. Instalado.
+
+### 2026-12-10 — Pruebas de cierre de la noche
+
+Con todo lo de la rama: `trip.sh --check --warp --no-draw`, `trip.sh` y `newgame.sh` (introducción a `40,6` s, un tramo por debajo de 29 fps, sin capturas negras), `todo bien`. Instalado para jugar con `install.sh`. Repetidas con el rodeo del agua: las mismas cifras, `todo bien`; instalado otra vez.

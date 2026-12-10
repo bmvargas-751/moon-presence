@@ -131,7 +131,7 @@ static u32 scripted_buttons(u64 now) {
 }
 // --live: órdenes mientras se juega, para probar sin mando. out\\pad.txt lleva «número lx ly rx ry botones(hex) ms»;
 // cada número nuevo se aplica esos milisegundos y al acabar se guarda la pantalla en out\\live.bmp.
-std::atomic<bool> g_live_dump, g_live_shot;
+std::atomic<bool> g_live_dump, g_live_shot, g_live_burst;
 static std::atomic<u64> g_live_pad{0x80808080};  // palancas y, encima, botones
 static DWORD WINAPI live_thread(void*) {
     std::wstring path = g_opt.out + L"\\pad.txt";
@@ -146,17 +146,30 @@ static DWORD WINAPI live_thread(void*) {
         fclose(f);
         if (n < 7 || id == last) continue;
         last = id;
+        if (g_opt.play) buttons &= 0xA8000000, s[0] = s[1] = s[2] = s[3] = 128, n = 7;  // al jugar, solo capturas, ráfagas y volcados (#58)
         if (wchar_t w[256]; n == 8 && MultiByteToWideChar(CP_UTF8, 0, text, -1, w, 256)) window_type(w);  // texto: como teclas
         const bool look = g_opt.no_draw && buttons >> 30 & 1;  // con --no-draw: dibuja solo durante esta orden
         if (look) g_opt.no_draw = false;
         const bool mid = buttons >> 29 & 1;  // la captura, a mitad de la orden: con el mando aún movido
         if (buttons >> 28 & 1) g_opt.all_visible = !g_opt.all_visible, logf("live: consultas de visibilidad %s", g_opt.all_visible ? "siempre «visible»" : "a D3D11");
-        g_live_pad = u64(buttons & 0x0FFFFFFF) << 32 | (s[0] & 255) | (s[1] & 255) << 8 | (s[2] & 255) << 16 | (s[3] & 255) << 24;
+        if (buttons >> 25 & 1) {  // idle: alterna entre quitar todos los destinos sin salida y lo que había (#62)
+            static int before = 1;
+            if (g_opt.idle_targets != 2) before = std::exchange(g_opt.idle_targets, 2);
+            else g_opt.idle_targets = before;
+            logf("live: destinos sin salida, modo %d", g_opt.idle_targets);
+        }
+        g_live_burst = buttons >> 27 & 1;  // cada fotograma de la orden, reducido, a out/burst
+        const u64 sticks = (s[0] & 255) | (s[1] & 255) << 8 | (s[2] & 255) << 16 | (s[3] & 255) << 24;
+        g_live_pad = u64(buttons & 0x01FFFFFF) << 32 | sticks;
         ms = std::clamp(ms, 0, 20000);
-        if (mid) Sleep(ms / 2), g_live_shot = true, ms -= ms / 2;
+        if (buttons >> 26 & 1) {  // tap: los botones, solo los primeros 150 ms; las palancas, toda la orden (rodar)
+            const int held = std::min(ms, 150);
+            Sleep(held), ms -= held, g_live_pad = sticks;
+        }
+        if (mid) Sleep(ms / 2), g_live_shot = true, g_live_dump = buttons >> 31, ms -= ms / 2;  // con mid, también el volcado
         Sleep(ms);
-        g_live_pad = 0x80808080;
-        if (buttons >> 31) g_live_dump = true;  // volcar el siguiente fotograma
+        g_live_pad = 0x80808080, g_live_burst = false;
+        if (buttons >> 31 && !mid) g_live_dump = true;  // volcar el siguiente fotograma
         if (!mid) g_live_shot = true;
         while (look && g_live_shot) Sleep(5);
         if (look) g_opt.no_draw = true;
@@ -170,7 +183,7 @@ HLE(int, scePadReadState, (int, u8* d)) {
     if (u32(live) == 0x80808080) memcpy(d + 4, pad.sticks, 4);
     else memcpy(d + 4, &live, 4);
     d[8] = pad.l2, d[9] = pad.r2;
-    if (pad.touch) {  // un dedo, en el centro de esa mitad del panel (1920x943)
+    if (pad.touch && !menu_touch_swallowed()) {  // un dedo, en el centro de esa mitad del panel (1920x943)
         u16 at[2] = {u16(pad.touch == 2 ? 1440 : 480), 470};
         d[0x34] = 1, memcpy(d + 0x3C, at, 4);
     }

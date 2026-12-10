@@ -59,7 +59,10 @@ struct Options {
     std::wstring out;       // run.log y secuencias
     Trace trace = Trace::First;
     std::string stop_at;    // termina con código 0 al llamar a esta función
+    std::wstring shader_pak;  // prueba: un .pak cuyos shaders sustituyen a los de los módulos
     std::string snap_ps;    // depuración: en el volcado, las constantes de los dibujos con este PS (principio de su clave), en el momento de dibujar
+    std::string dump_on;    // depuración: volcado del primer fotograma en que se dibuja con este PS (principio de su clave), pasado el segundo 45
+    std::string count_ps;   // depuración: cuántos dibujos con este PS (principio de su clave) ejecuta cada fotograma; una línea cuando cambia
     std::string input;      // pulsaciones de prueba: «40:cross,45:options»
     bool keep_destroyed = false;  // prueba: no soltar lo que el juego destruye
     double dump_at = 0;         // segundo en que se guardan todos los destinos de dibujo (depuración)
@@ -67,6 +70,9 @@ struct Options {
     bool warp = false;         // D3D11 por software: no toca la gráfica
     bool no_draw = false;      // prepara cada dibujo, pero no lo manda
     bool all_visible = false;  // depuración: las consultas de visibilidad siempre dicen «visible»
+    int idle_targets = 1;         // destinos a los que el PS no escribe: 0, se ponen (--all-targets); 1, se quitan los que miden distinto (rodeo del #54); 2, se quitan todos (#62)
+    bool ring_discard = false;    // prueba del #54: descartar cada anillo la primera vez que lo escribe una lista diferida
+    int water_bias = 2;           // rodeo del #54: unidades de profundidad que se adelanta el agua pegada al suelo (basta 1)
     bool no_reflect_sky = true;   // rodeo del #54: sin cielo en el reflejo plano del agua; --reflect-sky lo devuelve
     unsigned long long null_srvs = 0;  // depuración: estas ranuras de textura (0 a 63) se enlazan vacías, en todas las etapas
     bool counts = false;       // depuración: valor de cada contador de partículas en cada paso, a out/counts.txt
@@ -96,7 +102,7 @@ struct Options {
     int scaling = 0;                // la imagen, si la ventana no es del tamaño del juego: 0, la escala Windows; 1, el host, nítida (#44)
 };
 extern Options g_opt;
-extern std::atomic<bool> g_live_dump, g_live_shot;  // system.cpp: pide guardar la pantalla
+extern std::atomic<bool> g_live_dump, g_live_shot, g_live_burst;  // system.cpp: pide guardar la pantalla; burst, cada fotograma mientras dure la orden
 void live_start();
 struct PadState {  // pad.cpp: el mando, con los valores de la PS4
     u32 buttons = 0;
@@ -117,6 +123,8 @@ bool ime_pad(u32& buttons);             // ime.cpp: true si el cuadro de texto e
 void savedata_exit(const char* why);   // savedata.cpp: sale cuando no hay ninguna partida montada (como mucho, 5 s)
 void settings_load();                  // menu.cpp: lee g_opt.settings
 bool menu_pad(u32& buttons);            // menu.cpp: Back + Start abre y cierra el menú; true si está abierto y se queda el mando
+bool menu_touch_swallowed();            // menu.cpp: Back pulsado en una combinación: el dedo tampoco llega al panel táctil
+void mark_fault();                      // cg2.cpp: Back + LB, «aquí hay un fallo»: captura, últimas miniaturas y volcado en out/marks
 bool menu_key(UINT msg, WPARAM wp);     // menu.cpp: F1 abre y cierra; true si el menú usa la tecla
 void window_place();                   // cg2.cpp: coloca la ventana según g_opt.window y g_opt.monitor
 int window_monitors();                 // cg2.cpp: cuántas pantallas hay

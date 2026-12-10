@@ -235,6 +235,13 @@ static HookStat g_original_stat{"·método original de CG2"};  // --hitches: lo 
 static std::map<std::string, u32> g_once;
 static std::map<std::string, ID3D11Buffer*> g_ps_constants;  // --dump-at, con g_once_lock
 static std::vector<std::pair<std::string, ID3D11Buffer*>> g_ps_snaps;  // --snap-ps: copias en el momento del dibujo, con g_once_lock
+struct GuestSnap {  // --snap-ps: los vértices en la memoria del juego, al dibujar y al cerrar la lista
+    std::string name;
+    const void* ctx;
+    const u8* at;
+    std::vector<u8> then, later;
+};
+static std::vector<GuestSnap> g_guest_snaps;  // con g_once_lock
 void complain(const char* fmt, ...) {
     char buf[300];
     va_list ap;
@@ -247,8 +254,8 @@ void complain(const char* fmt, ...) {
 
 // ---- Shaders traducidos (shaders.pak, de tools/shaders).
 static std::map<std::string, std::vector<u8>> g_pak;
-static void load_pak(const wchar_t* name) {
-    std::wstring path = g_opt.modules + L"\\" + name;
+static void load_pak(const wchar_t* name, bool replace = false) {  // replace: sus shaders sustituyen a los ya cargados
+    std::wstring path = replace ? name : g_opt.modules + L"\\" + name;
     FILE* f = _wfopen(path.c_str(), L"rb");
     if (!f) return logf("D3D: falta %ls", path.c_str());
     std::vector<u8> all;
@@ -260,7 +267,10 @@ static void load_pak(const wchar_t* name) {
         u32 size;
         memcpy(&size, &all[at + 12], 4);
         if (at + 16 + size > all.size()) break;
-        g_pak.emplace(std::string(reinterpret_cast<char*>(&all[at]), 12), std::vector<u8>(&all[at + 16], &all[at + 16] + size));
+        std::string key(reinterpret_cast<char*>(&all[at]), 12);
+        std::vector<u8> code(&all[at + 16], &all[at + 16] + size);
+        if (replace) g_pak.insert_or_assign(key, std::move(code));
+        else g_pak.emplace(key, std::move(code));
         at += 16 + size;
     }
     fclose(f);
@@ -307,6 +317,14 @@ std::string shader_key(u64 p) {
     Twin* t = p ? twin(p) : nullptr;
     return t ? code_key(t->code) : p ? "?" : "-";
 }
+// --dump-on y --count-ps: los PS cuya clave empieza por la pedida. Se miran una vez al crear cada shader, no en cada dibujo.
+static u8 watched_code(const std::vector<u8>* code) {
+    if (!code || (g_opt.dump_on.empty() && g_opt.count_ps.empty())) return 0;
+    std::string k = code_key(code);
+    return u8((!g_opt.dump_on.empty() && k.starts_with(g_opt.dump_on)) | (!g_opt.count_ps.empty() && k.starts_with(g_opt.count_ps)) << 1);
+}
+static std::atomic<bool> g_dump_armed{true};
+static std::atomic<u32> g_counted;  // --count-ps: dibujos ejecutados desde el último Present
 
 // ---- Formatos.
 static DXGI_FORMAT depth_base(u32 f) {
@@ -597,19 +615,20 @@ static ID3D11DepthStencilState* depth_state(u64 p) {  // la descripción está e
         return o;
     });
 }
-static ID3D11RasterizerState* raster_state(u64 p) {  // la descripción está en +8, con el desplazamiento de profundidad en float
-    return state<ID3D11RasterizerState, 0x22>(p, [](const u8* b, const u32* w) {
+static ID3D11RasterizerState* raster_state(u64 p, bool nudge = false) {  // la descripción está en +8, con el desplazamiento de profundidad en float
+    return state<ID3D11RasterizerState, 0x22>(p, [nudge](const u8* b, const u32* w) {
         float bias[3];
         memcpy(bias, w + 2, 12);
         D3D11_RASTERIZER_DESC d{};
         d.FillMode = w[6] ? D3D11_FILL_WIREFRAME : D3D11_FILL_SOLID, d.CullMode = D3D11_CULL_MODE(w[7] + 1), d.FrontCounterClockwise = b[0x20];
         d.DepthBias = INT(bias[0]), d.DepthBiasClamp = bias[1], d.SlopeScaledDepthBias = bias[2];
+        if (nudge) d.DepthBias -= g_opt.water_bias;  // rodeo del #54: el agua, hacia la cámara
         d.DepthClipEnable = b[0x21], d.ScissorEnable = b[0x15], d.MultisampleEnable = b[0x14];
         ID3D11RasterizerState* o = nullptr;
         HRESULT hr = g_dev->CreateRasterizerState(&d, &o);
         if (FAILED(hr)) complain("CreateRasterizerState %u %u: %08lx", w[6], w[7], hr);
         return o;
-    });
+    }, nudge ? 'w' : 0);
 }
 static ID3D11SamplerState* sampler_state(u64 p) {  // S# de GCN, y desde +0x10 los números de la descripción
     return state<ID3D11SamplerState, 0x30>(p, [](const u8*, const u32* w) {
@@ -679,6 +698,31 @@ static ID3D11SamplerState* engine_sampler(u16 at) {
     u64 g = *PTR(u64, 0x8055406C8), table = g ? *PTR(u64, g + 0x250) : 0;
     return table ? sampler_state(*PTR(u64, table + at)) : nullptr;
 }
+// Destinos a los que escribe un PS: los SV_TargetN de su firma de salida (OSGN). GCN no toca un destino al que el shader
+// no exporta; D3D11 lo deja sin definir y NVIDIA escribe en él (#54). Sin firma legible, todos.
+static u8 written_targets(const std::vector<u8>* code) {
+    if (!code || code->size() < 32 || memcmp(code->data(), "DXBC", 4)) return 0xFF;
+    const u8* d = code->data();
+    const size_t size = code->size();
+    u32 chunks;
+    memcpy(&chunks, d + 28, 4);
+    for (u32 i = 0; i < chunks && 32 + 4 * (i + 1) <= size; i++) {
+        u32 at, len, count;
+        memcpy(&at, d + 32 + 4 * i, 4);
+        if (size_t(at) + 16 > size || memcmp(d + at, "OSGN", 4)) continue;
+        memcpy(&len, d + at + 4, 4), memcpy(&count, d + at + 8, 4);
+        const u8* c = d + at + 8;
+        u8 m = 0;
+        const size_t end = std::min(size, size_t(at) + 8 + len);
+        for (u32 k = 0; k < count && size_t(at) + 8 + 8 + 24 * (k + 1) <= end; k++) {
+            u32 name, reg;  // en el binario, SV_Target no lleva valor de sistema: se reconoce por el nombre
+            memcpy(&name, c + 8 + 24 * k, 4), memcpy(&reg, c + 8 + 24 * k + 16, 4);
+            if (size_t(at) + 8 + name + 10 <= end && !_strnicmp(reinterpret_cast<const char*>(c + name), "SV_Target", 10) && reg < 8) m |= u8(1u << reg);
+        }
+        return m;
+    }
+    return 0xFF;
+}
 #define SHADER(name, Iface)                                                                            \
     HOOK(Dev_Create##name) {                                                                           \
         u64 r = o_Dev_Create##name(PASS);                                                              \
@@ -689,6 +733,8 @@ static ID3D11SamplerState* engine_sampler(u16 at) {
         else if (HRESULT hr = g_dev->Create##name(code->data(), code->size(), nullptr, &s); FAILED(hr)) complain("Create" #name ": %08lx", hr); \
         Twin* t = put(*PTR(u64, a1), Kind::Shader, s);                                                 \
         t->code = code, check_shader(s, code), named_samplers(t, a2, a3);                              \
+        t->watched = !strcmp(#name, "PixelShader") ? watched_code(code) : 0;                          \
+        if (!strcmp(#name, "PixelShader")) t->targets = written_targets(code);                         \
         if (!strcmp(#name, "HullShader")) t->patch = std::clamp(*PTR(const u32, a2 + 0x58), 1u, 32u);  \
         return 0;                                                                                      \
     }
@@ -808,7 +854,12 @@ struct Ctx {
     u32 generation[2]{};
     std::vector<Piece> written; // por el juego, desde el último dibujo
     std::unordered_map<const Twin*, std::array<float, 3>> planes;  // --no-reflect-sky: el plano de recorte de cada cbSceneParam
+    std::unordered_map<const Twin*, const u8*> ring_base;  // --snap-ps: dónde escribe el juego cada anillo en este contexto
+    std::unordered_set<const Twin*> ring_open;  // anillos ya escritos en la lista que se graba (#54)
+    u8 kept = 0xFF;            // destinos que dejó puestos el último dibujo (written_targets)
+    bool dropped = false;      // y si quitó alguno del juego
     u32 draws = 0, skipped = 0;
+    u32 counted = 0;           // --count-ps: dibujos con ese PS en la lista que se está grabando
     u64 sent = 0, lost = 0;    // lo mismo, sin volver a 0: lo miran las consultas de visibilidad
     std::vector<Mark> marks;   // depuración (--gpu-marks)
     u32 named[6]{};            // por etapa: ranuras vacías con el muestreador del motor puesto (named_samplers)
@@ -916,6 +967,8 @@ static void update(Ctx* c, Twin* t, u32 sub, const D3D11_BOX* box, const void* s
     c->d3d->UpdateSubresource(res, sub, t->kind == Kind::Buffer && t->buf.BindFlags & 4 ? nullptr : box, src, row, slice);
     if (g_opt.live && t->kind == Kind::Buffer && t->buf.BindFlags & 4 && t->buf.ByteWidth == 864) read_camera(static_cast<const float*>(src));
 }
+static std::atomic<u32> g_targets_dropped;  // #54: dibujos con algún destino del juego quitado (el PS no escribe en él)
+static std::atomic<u32> g_ring_lists, g_ring_cold;  // #54: listas que escriben en un anillo, y las que empiezan sin descartar
 static void flush_maps(Ctx* c) {
     for (const Piece& p : c->written) {
         if (!p.t->ring) {
@@ -923,9 +976,14 @@ static void flush_maps(Ctx* c) {
             continue;
         }
         // Como DS3 en PC: descartar al empezar cada vuelta o lista, y añadir sin pisar.
+        if (!g_opt.snap_ps.empty()) c->ring_base[p.t] = p.data;
+        // En un contexto diferido, D3D11 pide descartar antes de añadir sin pisar; si no, la memoria que toca no está definida.
+        const bool first = c->d3d != g_imm && c->ring_open.insert(p.t).second;
+        if (first) g_ring_lists++, g_ring_cold += !p.discard;
+        const bool discard = p.discard || (first && g_opt.ring_discard);
         ID3D11Buffer* b = buffer(p.t);
         D3D11_MAPPED_SUBRESOURCE m;
-        HRESULT hr = b ? c->d3d->Map(b, 0, p.discard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m) : E_FAIL;
+        HRESULT hr = b ? c->d3d->Map(b, 0, discard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m) : E_FAIL;
         if (FAILED(hr)) complain("anillo de %u bytes, bind %x, descarte %d: %08lx", p.t->buf.ByteWidth, p.t->buf.BindFlags, p.discard, hr);
         else memcpy(static_cast<u8*>(m.pData) + p.from, p.data + p.from, p.to - p.from), c->d3d->Unmap(b, 0);
     }
@@ -994,26 +1052,96 @@ static bool begin(Ctx* c, bool compute) {  // ¿hay que ponerlo todo?
 // su malla de reflejo se acaba (alcantarillas de m24_01), asoma un cielo de atardecer que PS4 no enseña.
 // El pase del espejo es el que lleva plano de recorte: VC_ClipPlane, cb8[49] del VS (la vista principal, 0 0 0 0|1).
 // El cielo, GXFlver_Col_Fwd y GXFlver_Col_FwdSdw_[A] (BB 1.09, 941f887a…5ae7).
+static bool in_mirror(Ctx* c, const GuestState& w);
+static std::atomic<u32> g_sky_dropped;  // dibujos del cielo quitados del reflejo, desde el último informe
+// Sus códigos se buscan en los .pak una vez; en cada dibujo se compara solo el puntero. Sacar la clave en cada dibujo
+// recorría el .pak entero: unos 11 ms de host por fotograma (#61).
 static bool sky_in_mirror(Ctx* c, const GuestState& w) {
-    std::string ps = shader_key(w.ps.shader);
-    if (!ps.starts_with("00070c00899ea4dd") && !ps.starts_with("010a0c00df505476")) return false;
+    static const std::vector<const std::vector<u8>*> sky = [] {
+        std::vector<const std::vector<u8>*> v;
+        for (auto& [k, code] : g_pak)
+            if (k.starts_with(std::string("\x00\x07\x0c\x00\x89\x9e\xa4\xdd", 8)) || k.starts_with(std::string("\x01\x0a\x0c\x00\xdf\x50\x54\x76", 8)))
+                v.push_back(&code);
+        logf("D3D: rodeo del cielo en el reflejo (#54): %zu shaders", v.size());
+        return v;
+    }();
+    const Twin* ps = w.ps.shader ? twin(w.ps.shader) : nullptr;
+    return ps && std::find(sky.begin(), sky.end(), ps->code) != sky.end() && in_mirror(c, w);
+}
+static bool in_mirror(Ctx* c, const GuestState& w) {  // el dibujo va al reflejo plano
     const Twin* t = w.vs.cbs[8] ? twin(w.vs.cbs[8]) : nullptr;
     auto it = t ? c->planes.find(t) : c->planes.end();
     if (it == c->planes.end()) return false;
     auto [x, y, z] = it->second;
     return x != 0 || y != 0 || z != 0;
 }
+// #54, rodeo: el agua del suelo mojado (GXFlver_Water*, pases hacia delante y de G-buffer; BB 1.09 941f887a…5ae7) va
+// pegada al suelo, sin desplazamiento de profundidad y con LESS_EQUAL. En PS4 pasa entera. Aquí, al girar la cámara
+// despacio, en fotogramas sueltos falla la prueba a franjas y se apagan los destellos del sol (el parpadeo). Su VS y
+// el del suelo calculan la posición igual que en GCN (mul y add con precise, como v_mac_f32) y con la misma cadena: la
+// diferencia viene del rasterizador o de que las dos mallas no coinciden (sin medir). Se adelanta --water-bias unidades
+// de D3D11; los pases con EQUAL no se tocan.
+static std::atomic<u32> g_water_nudged;  // dibujos de agua adelantados, desde el último informe
+static bool water_nudge(const GuestState& w) {
+    static const std::vector<const std::vector<u8>*> water = [] {
+        const char* keys =  // claves de esos PS: 8 bytes en hexadecimal, cada una seguida de un espacio
+        "020d0c00c4c2121b 020d0c00e1411cec 020e0c00a481ba1c 020e0c00b71e79b2 020e0c00d705a25f 02100c004071af94 "
+        "02100c00abc14e0b 02100c00bb85fbeb 02100c00c7ee8ba6 03090c000cc40658 03090c00621002e3 03090c00963785bd "
+        "03090c009d819cf7 03090c00d20c08c3 03090c00f1a37d1c 030a0c001db4c352 030a0c0022736fc3 030a0c00a3fe7ed5 "
+        "030a0c00cb2de568 030a0c00e7361d0c 030d0c007cbf78b9 030d0c00cba86491 030d0c00e6a032e2 030e0c0004626679 "
+        "030e0c00d65bd852 03100c00bab87fc1 04090c002b7c55f1 04090c003712bbb2 04090c003758edd6 04090c005a023874 "
+        "04090c0072abf0a9 04090c008a8e4942 04090c009f0b3592 04090c00ab1f2809 04090c00c48595e5 04090c00c65b2e9f "
+        "04090c00d46176c5 04090c00de12bf18 04090c00e13307a2 04090c00fc9c6e1e ";
+        std::vector<const std::vector<u8>*> v;
+        for (const char* p = keys; *p; p++) {
+            std::string bin(12, '\0');
+            for (size_t i = 0; i < 8; i++, p += 2) bin[i] = char(std::stoi(std::string(p, 2), nullptr, 16));
+            if (auto it = g_pak.find(bin); it != g_pak.end()) v.push_back(&it->second);
+        }
+        logf("D3D: rodeo del agua pegada al suelo (#54): %zu shaders", v.size());
+        return v;
+    }();
+    const Twin* ps = w.ps.shader ? twin(w.ps.shader) : nullptr;
+    if (!ps || std::find(water.begin(), water.end(), ps->code) == water.end()) return false;
+    D3D11_DEPTH_STENCIL_DESC d{};
+    if (auto* o = depth_state(w.depth)) o->GetDesc(&d);
+    return d.DepthEnable && (d.DepthFunc == D3D11_COMPARISON_LESS || d.DepthFunc == D3D11_COMPARISON_LESS_EQUAL);
+}
 static bool ready(Ctx* c, u64 st) {  // antes de dibujar
     SECTION(time, "·preparar el dibujo");
     const GuestState& w = *PTR(const GuestState, st);
     GuestState& n = c->now;
-    bool all = begin(c, false), targets = all || memcmp(n.rtvs, w.rtvs, sizeof n.rtvs + 8);
+    // Rodeo del #54: sin poner un destino al que el PS no escribe y que no mide lo mismo que los que escribe (--all-targets
+    // lo deja). Las partículas de agua dibujan a 960x540 con un segundo destino de 1920x1080 puesto: NVIDIA escribe en él
+    // y el anillo sale en la cuarta parte de arriba a la izquierda. Quitar todos los destinos sin salida (unos 400 dibujos
+    // por fotograma) no está comprobado: el Sueño cambia tanto entre arranques que no se ve si lo estropea.
+    u8 keep = 0xFF;
+    if (const Twin* pt = g_opt.idle_targets && w.ps.shader ? twin(w.ps.shader) : nullptr; pt && pt->targets) {
+        u8 bound = 0;
+        for (u32 i = 0; i < 8; i++) bound |= u8(w.rtvs[i] + 1 > 1) << i;
+        if (u8 idle = bound & ~pt->targets; idle && bound & pt->targets) {
+            auto size = [](u64 v) {
+                const Twin* t = twin(v);
+                const Twin* r = t && t->kind == Kind::View ? twin(t->of) : nullptr;
+                return r && r->kind == Kind::Texture ? u64(r->tex.Width) << 32 | r->tex.Height : 0;
+            };
+            const u64 want = g_opt.idle_targets == 2 ? 0 : size(w.rtvs[std::countr_zero(u32(bound & pt->targets))]);
+            for (u32 i = 0; i < 8; i++) if (idle >> i & 1 && (g_opt.idle_targets == 2 || (want && size(w.rtvs[i]) != want))) keep &= u8(~(1u << i));
+        }
+    }
+    bool all = begin(c, false), targets = all || memcmp(n.rtvs, w.rtvs, sizeof n.rtvs + 8) || c->kept != keep;
     if (targets) {
         ID3D11RenderTargetView* v[8];
-        for (u32 i = 0; i < 8; i++) v[i] = object<ID3D11RenderTargetView>(w.rtvs[i], Kind::View);
+        u32 dropped = 0;
+        for (u32 i = 0; i < 8; i++) {
+            v[i] = keep >> i & 1 ? object<ID3D11RenderTargetView>(w.rtvs[i], Kind::View) : nullptr;
+            dropped += w.rtvs[i] && !(keep >> i & 1);
+        }
         c->d3d->OMSetRenderTargets(8, v, object<ID3D11DepthStencilView>(w.dsv, Kind::View));
         memcpy(n.rtvs, w.rtvs, sizeof n.rtvs + 8);
+        c->kept = keep, c->dropped = dropped != 0;
     }
+    if (c->dropped) g_targets_dropped++;
     u64 old_vs = n.vs.shader;
     // Al cambiar de destinos D3D11 suelta las texturas que pasan a ser destino: se vuelven a poner todas.
     if (all || targets || memcmp(&n.vs, &w.vs, sizeof(Stage))) bind_VS(c, w.vs, all, targets);
@@ -1049,7 +1177,8 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
         c->d3d->IASetVertexBuffers(0, 32, b, w.strides, w.offsets);
         memcpy(n.vbs, w.vbs, sizeof n.vbs + sizeof n.strides + sizeof n.offsets);
     }
-    if (all || n.raster != w.raster) c->d3d->RSSetState(raster_state(w.raster)), n.raster = w.raster;
+    const bool nudge = g_opt.water_bias && water_nudge(w);  // rodeo del #54; el bit bajo distingue el estado adelantado
+    if (const u64 raster = w.raster | nudge; all || n.raster != raster) c->d3d->RSSetState(raster_state(w.raster, nudge)), n.raster = raster;
     if (all || memcmp(n.viewports, w.viewports, sizeof n.viewports)) {
         u32 k = 16;
         while (k > 1 && w.viewports[k - 1].Width <= 0) k--;
@@ -1058,8 +1187,16 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
     if (all || memcmp(n.scissors, w.scissors, sizeof n.scissors)) c->d3d->RSSetScissorRects(16, w.scissors), memcpy(n.scissors, w.scissors, sizeof n.scissors);
     if (all || n.blend != w.blend || memcmp(n.factor, w.factor, 16)) c->d3d->OMSetBlendState(blend_state(w.blend), w.factor, ~0u), n.blend = w.blend, memcpy(n.factor, w.factor, 16);
     if (all || n.depth != w.depth || n.ref != w.ref) c->d3d->OMSetDepthStencilState(depth_state(w.depth), w.ref), n.depth = w.depth, n.ref = w.ref;
-    if (ok && g_opt.no_reflect_sky && sky_in_mirror(c, w)) return false;  // rodeo del #54: sin contar como saltado
+    if (ok && g_opt.no_reflect_sky && sky_in_mirror(c, w)) return g_sky_dropped++, false;  // rodeo del #54: sin contar como saltado
+    if (ok && nudge) g_water_nudged++;
     if (ok) g_all_draws.fetch_add(1, std::memory_order_relaxed);
+    if (u8 seen = ok && w.ps.shader ? twin(w.ps.shader)->watched : 0) {
+        if (seen & 1 && !g_tracing && process_time_us() > 45000000 && g_dump_armed.exchange(false))
+            logf("volcado: aparece el PS %s", g_opt.dump_on.c_str()), g_live_dump = true;
+        if (seen & 2) c->d3d == g_imm ? void(g_counted++) : void(c->counted++);
+    }
+    static const bool mirror = g_opt.count_ps == "espejo";  // --count-ps espejo: los dibujos del reflejo plano, con cualquier PS
+    if (ok && mirror && in_mirror(c, w)) c->d3d == g_imm ? void(g_counted++) : void(c->counted++);
     return ok ? (c->draws++, c->sent++, true) : (c->skipped++, c->lost++, false);
 }
 template <class T> static T* view(u64 p) { return object<T>(p, Kind::View); }
@@ -1093,7 +1230,14 @@ static void trace_draw(u64 a0, u64 st, const char* what, u64 a, u64 b, u64 c) {
     for (u64 r : w.rtvs) if (r + 1 > 1) rt += shown(r) + " ";
     for (u32 i = 0; i < 14; i++) if (w.vs.cbs[i]) cb += std::to_string(i) + "=" + shown(w.vs.cbs[i]) + " ";
     for (u32 i = 0; i < 64; i++) if (w.ps.srvs[i]) sr += std::to_string(i) + "=" + shown(w.ps.srvs[i]) + " ";
-    if (!g_opt.snap_ps.empty() && shader_key(w.ps.shader).starts_with(g_opt.snap_ps)) {  // constantes y vértices tal como están al dibujar
+    auto snapped = [](const std::string& key) {  // --snap-ps CLAVE,CLAVE…
+        for (size_t at = 0, end; at < g_opt.snap_ps.size(); at = end + 1) {
+            end = std::min(g_opt.snap_ps.find(',', at), g_opt.snap_ps.size());
+            if (end > at && key.compare(0, end - at, g_opt.snap_ps, at, end - at) == 0) return true;
+        }
+        return false;
+    };
+    if (!g_opt.snap_ps.empty() && snapped(shader_key(w.ps.shader))) {  // constantes y vértices tal como están al dibujar
         flush_maps(ctx(a0));  // los vértices de este dibujo, ya subidos
         std::lock_guard lock(g_once_lock);
         auto snap = [&](u64 p, const std::string& what, u32 from = 0) {  // 1 KB desde «from»
@@ -1117,6 +1261,13 @@ static void trace_draw(u64 a0, u64 st, const char* what, u64 a, u64 b, u64 c) {
         for (u32 i = 0; i < 14; i++) snap(w.ps.cbs[i], "b" + std::to_string(i));
         for (u32 i = 0; i < 14; i++) snap(w.vs.cbs[i], "vsb" + std::to_string(i));
         snap(w.vbs[0], "vb", w.offsets[0]);
+        Ctx* cx = ctx(a0);
+        Twin* vt = w.vbs[0] ? twin(w.vbs[0]) : nullptr;
+        if (auto it = vt ? cx->ring_base.find(vt) : cx->ring_base.end(); it != cx->ring_base.end() && w.offsets[0] < vt->buf.ByteWidth) {
+            const u8* at = it->second + w.offsets[0];
+            u32 n = std::min(1024u, vt->buf.ByteWidth - w.offsets[0]);
+            g_guest_snaps.push_back({std::to_string(g_ps_snaps.size() - 1), cx, at, std::vector<u8>(at, at + n), {}});
+        }
     }
     if (!w.dsv) {  // posproceso del motor: también los filtros y, al acabar, el contenido de las constantes del PS
         std::lock_guard lock(g_once_lock);
@@ -1132,12 +1283,14 @@ static void trace_draw(u64 a0, u64 st, const char* what, u64 a, u64 b, u64 c) {
     if (auto* o = depth_state(w.depth)) o->GetDesc(&dd);
     if (auto* o = raster_state(w.raster)) o->GetDesc(&rd);
     if (auto* o = blend_state(w.blend)) o->GetDesc(&bd);
+    float bias[3] = {};  // el desplazamiento de profundidad tal como lo pide el juego
+    if (w.raster + 1 > 1) memcpy(bias, PTR(const u8, w.raster) + 8, sizeof bias);
     Twin* l = w.layout ? twin(w.layout) : nullptr;
-    trace(a0, "%s %llu %llu %llu | rt %s| ds %s z%d%d f%d s%d | vs %s ps %s hs %s gs %s | top %u lay %s%zu vb %s/%u+%u ib %s f%u+%u | vp %.0f,%.0f %.0fx%.0f %.2f-%.2f sc%d %ld,%ld-%ld,%ld | rs f%d c%d ccw%d clip%d | bl %d m%x | vscb %s| pssr %s",
+    trace(a0, "%s %llu %llu %llu | rt %s| ds %s z%d%d f%d s%d | vs %s ps %s hs %s gs %s | top %u lay %s%zu vb %s/%u+%u ib %s f%u+%u | vp %.0f,%.0f %.0fx%.0f %.9g-%.9g sc%d %ld,%ld-%ld,%ld | rs f%d c%d ccw%d clip%d b%g,%g,%g | bl %d m%x ind%d m1%x | vscb %s| pssr %s",
           what, a, b, c, rt.c_str(), shown(w.dsv).c_str(), dd.DepthEnable, dd.DepthWriteMask, dd.DepthFunc, dd.StencilEnable, shader_key(w.vs.shader).c_str(), shader_key(w.ps.shader).c_str(), shader_key(w.hs.shader).c_str(), shader_key(w.gs.shader).c_str(),
           w.topology, l && layout_for(l, twin(w.vs.shader)) ? "" : "NO", l ? l->elems.size() : 0, shown(w.vbs[0]).c_str(), w.strides[0], w.offsets[0], shown(w.ib).c_str(), w.ib_format, w.ib_offset,
           w.viewports[0].TopLeftX, w.viewports[0].TopLeftY, w.viewports[0].Width, w.viewports[0].Height, w.viewports[0].MinDepth, w.viewports[0].MaxDepth, rd.ScissorEnable, w.scissors[0].left, w.scissors[0].top, w.scissors[0].right, w.scissors[0].bottom,
-          rd.FillMode, rd.CullMode, rd.FrontCounterClockwise, rd.DepthClipEnable, bd.RenderTarget[0].BlendEnable, bd.RenderTarget[0].RenderTargetWriteMask, cb.c_str(), sr.c_str());
+          rd.FillMode, rd.CullMode, rd.FrontCounterClockwise, rd.DepthClipEnable, bias[0], bias[1], bias[2], bd.RenderTarget[0].BlendEnable, bd.RenderTarget[0].RenderTargetWriteMask, bd.IndependentBlendEnable, bd.RenderTarget[1].RenderTargetWriteMask, cb.c_str(), sr.c_str());
 }
 static void mark(Ctx* c, const char* name, const GuestState& w, u32 n, u32 m) {
     if (!g_opt.gpu_marks) return;
@@ -1493,15 +1646,21 @@ HOOK(Ctx_FinishCommandList) {
     ID3D11CommandList* l = nullptr;
     if (c->d3d == g_imm) return complain("FinishCommandList en el contexto inmediato"), r;
     flush_maps(c);
+    if (g_tracing && !g_opt.snap_ps.empty()) {  // --snap-ps: ¿escribe el juego los vértices después de mandar el dibujo?
+        std::lock_guard lock(g_once_lock);
+        for (GuestSnap& g : g_guest_snaps)
+            if (g.ctx == c && g.later.empty()) g.later.assign(g.at, g.at + g.then.size());
+    }
     HRESULT hr = c->d3d->FinishCommandList(FALSE, &l);
     if (FAILED(hr)) complain("FinishCommandList: %08lx", hr);
     c->valid[0] = c->valid[1] = false;
     c->planes.clear();  // cada lista vuelve a escribir sus constantes; así no queda ningún gemelo ya suelto
+    c->ring_open.clear();
     if (!c->marks.empty()) {
         std::lock_guard lock(g_mark_lock);
         g_list_marks[l] = std::move(c->marks), c->marks.clear();
     }
-    put(a2, Kind::List, l, false);
+    put(a2, Kind::List, l, false)->counted = std::exchange(c->counted, 0);
     return r;
 }
 static void execute(Ctx* c, u64 list) {
@@ -1509,6 +1668,7 @@ static void execute(Ctx* c, u64 list) {
     if (g_tracing) trace(0, "Execute %llx %s", list, t && t->kind == Kind::List && t->obj ? "" : "NADA");
     if (t && t->kind == Kind::List && t->obj) {
         c->d3d->ExecuteCommandList(static_cast<ID3D11CommandList*>(t->obj), FALSE), c->valid[0] = c->valid[1] = false;
+        if (t->counted) c->d3d == g_imm ? void(g_counted += t->counted) : void(c->counted += t->counted);
         std::lock_guard lock(g_mark_lock);
         if (auto it = g_list_marks.find(t->obj); it != g_list_marks.end()) {
             for (auto& k : it->second) c->marks.push_back(std::move(k));
@@ -1660,7 +1820,8 @@ static void save_shot(ID3D11Texture2D* src, const char* name) {  // depuración:
 struct Shot { ID3D11Texture2D* st; std::string name, camera; };
 static std::deque<Shot> g_unread;              // copiadas y sin leer, en orden; con g_imm_lock
 static std::vector<ID3D11Texture2D*> g_spare;  // texturas de lectura para reutilizar; con g_imm_lock
-struct OutFile { std::wstring path; std::vector<u8> data; u32 shrink = 1; };
+enum class Out { Write, Recent, Marked };  // escribir; guardar entre las 10 últimas miniaturas; escribir esas miniaturas en la carpeta path
+struct OutFile { std::wstring path; std::vector<u8> data; u32 shrink = 1; Out what = Out::Write; };
 static std::vector<u8> shrunk(const std::vector<u8>& bmp, u32 k) {  // un BMP de 32 bits de arriba abajo, k veces más pequeño (media de k×k)
     const auto* i = reinterpret_cast<const BITMAPINFOHEADER*>(bmp.data() + 14);
     u32 w = u32(i->biWidth) / k, h = u32(-i->biHeight) / k, src_w = u32(i->biWidth);
@@ -1691,18 +1852,28 @@ static DWORD WINAPI file_writer(void*) {
             g_files.pop_front();
         }
         if (f.shrink > 1) f.data = shrunk(f.data, f.shrink);
-        std::wstring tmp = f.path + L".tmp";
-        FILE* o = _wfopen(tmp.c_str(), L"wb");
-        if (!o) continue;
-        bool ok = fwrite(f.data.data(), 1, f.data.size(), o) == f.data.size();
-        if (fclose(o) == 0 && ok) MoveFileExW(tmp.c_str(), f.path.c_str(), MOVEFILE_REPLACE_EXISTING);
+        static std::deque<OutFile> recent;  // las 10 últimas miniaturas (#58); solo este hilo
+        if (f.what == Out::Recent) {
+            recent.push_back(std::move(f));
+            if (recent.size() > 10) recent.pop_front();
+            continue;
+        }
+        auto write = [](const std::wstring& path, const std::vector<u8>& data) {
+            std::wstring tmp = path + L".tmp";
+            FILE* o = _wfopen(tmp.c_str(), L"wb");
+            if (!o) return;
+            bool ok = fwrite(data.data(), 1, data.size(), o) == data.size();
+            if (fclose(o) == 0 && ok) MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+        };
+        if (f.what == Out::Marked) for (const OutFile& r : recent) write(f.path + L"\\" + r.path, r.data);
+        else write(f.path, f.data);
     }
 }
-static void write_later(std::wstring path, std::vector<u8> data, u32 shrink = 1) {
+static void write_later(std::wstring path, std::vector<u8> data, u32 shrink = 1, Out what = Out::Write) {
     static bool started = (CloseHandle(CreateThread(nullptr, 0, file_writer, nullptr, 0, nullptr)), true);
     (void)started;
     std::lock_guard lock(g_files_lock);
-    g_files.push_back({std::move(path), std::move(data), shrink});
+    g_files.push_back({std::move(path), std::move(data), shrink, what});
     g_files_cv.notify_one();
 }
 static void shot_later(ID3D11Texture2D* src, std::string name, bool camera) {  // con g_imm_lock
@@ -1737,6 +1908,8 @@ static void read_shots() {  // con g_imm_lock, en cada Present: las copias que l
             }
             if (!k.camera.empty()) write_later(out_path("camera.txt"), std::vector<u8>(k.camera.begin(), k.camera.end()));  // antes que la imagen
             if (k.name.starts_with("timeline")) write_later(out_path(k.name + ".bmp"), std::move(bmp), 8);  // --hitches: la tira, a 240x135
+            else if (k.name.starts_with("burst")) write_later(out_path(k.name + ".bmp"), std::move(bmp), 4);  // pad.sh … burst: a 480x270
+            else if (k.name.starts_with("recent:")) write_later(widen(k.name.substr(7) + ".bmp"), std::move(bmp), 8, Out::Recent);  // #58: a 240x135
             else write_later(out_path(k.name + ".bmp"), std::move(bmp));
         } else {
             complain("captura: Map %08lx", hr);
@@ -1820,6 +1993,19 @@ static void dump_constants() {
         trace(0, "INSTANTE ps #%s (%u)%s", name.c_str(), d.ByteWidth, text.c_str());
     }
     g_ps_snaps.clear();
+    for (GuestSnap& g : g_guest_snaps) {  // el mismo trozo en la memoria del juego: lo que valía al dibujar y al cerrar la lista
+        u32 moved = 0;
+        for (size_t i = 0; i + 4 <= g.later.size(); i += 4) moved += memcmp(&g.then[i], &g.later[i], 4) != 0;
+        std::string text;
+        char f[32];
+        for (size_t i = 0; i + 4 <= g.then.size(); i += 4) {
+            float v;
+            memcpy(&v, &g.then[i], 4);
+            snprintf(f, sizeof f, i % 16 ? " %g" : " | %g", v), text += f;
+        }
+        trace(0, "JUEGO vb #%s: al cerrar la lista, %s%s", g.name.c_str(), g.later.empty() ? "sin cerrar" : (std::to_string(moved) + " números distintos").c_str(), text.c_str());
+    }
+    g_guest_snaps.clear();
 }
 static void dump_targets() {
     dump_constants();
@@ -1840,6 +2026,13 @@ static void dump_targets() {
     D3D11_SAMPLER_DESC sd{D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, 0, 1, D3D11_COMPARISON_NEVER, {}, 0, 100};
     g_dev->CreateSamplerState(&sd, &smp);
     CreateDirectoryW((g_opt.out + L"\\rt").c_str(), nullptr);
+    std::wstring rt = g_opt.out + L"\\rt\\";  // los de un volcado anterior, fuera: cada volcado deja solo los suyos
+    WIN32_FIND_DATAW old;
+    if (HANDLE h = FindFirstFileW((rt + L"*.bmp").c_str(), &old); h != INVALID_HANDLE_VALUE) {
+        do DeleteFileW((rt + old.cFileName).c_str());
+        while (FindNextFileW(h, &old));
+        FindClose(h);
+    }
     std::vector<std::pair<u64, Twin*>> all;  // copia: dentro se vuelve a pedir el cerrojo
     {
         std::shared_lock lock(g_twins_lock);
@@ -2015,6 +2208,9 @@ static void scale_draw(ID3D11Texture2D* back) {
     if (SUCCEEDED(d->FinishCommandList(FALSE, &list))) g_imm->ExecuteCommandList(list, TRUE), list->Release();  // TRUE: el contexto del juego queda como estaba
     d->Release(), rtv->Release();
 }
+static std::atomic<bool> g_mark;
+static std::string g_mark_dump;  // la carpeta de la marca que espera su volcado; solo en Present
+void mark_fault() { g_mark = true; }
 HOOK(Swap_Present) {
     telemetry_present_begin();
     apply_flip_mode();
@@ -2025,13 +2221,24 @@ HOOK(Swap_Present) {
         std::lock_guard lock(g_trace_lock);
         g_trace.clear();
     } else if (g_tracing) {
-        trace(0, "Present");
+        trace(0, "Present %u", g_presents.load() + 1);  // el número de la captura de ese fotograma (burst)
         if (++frames == 2) {
             g_tracing = false;
             dump_targets();
             std::lock_guard lock(g_trace_lock);
             if (FILE* f = _wfopen((g_opt.out + L"\\frame.txt").c_str(), L"wb")) fwrite(g_trace.data(), 1, g_trace.size(), f), fclose(f);
+            if (!g_mark_dump.empty()) {  // el volcado de una marca (#58), a su carpeta
+                MoveFileW(out_path("frame.txt").c_str(), out_path(g_mark_dump + "\\frame.txt").c_str());
+                MoveFileW(out_path("rt").c_str(), out_path(g_mark_dump + "\\rt").c_str());
+                logf("marca: volcado en %s", g_mark_dump.c_str()), g_mark_dump.clear();
+            }
         }
+    }
+    if (!g_opt.count_ps.empty()) {  // una línea cuando cambia, con el número de Present
+        static u32 last = ~0u, lines;
+        u32 n = g_counted.exchange(0);
+        if (n != last && lines < 20000) lines++, logf("cuenta PS %s: %u dibujos (Present %u)", g_opt.count_ps.c_str(), n, g_presents.load());
+        last = n;
     }
     u64 r = o_Swap_Present(PASS);
     release_retired(), report_layer();
@@ -2054,6 +2261,43 @@ HOOK(Swap_Present) {
         if (scaled && swap) shot_later(swap, "live-out", false);  // la imagen escalada, tal cual sale (#44)
     }
     if (back && n % 300 == 0 && !g_opt.play) shot_later(back, "shot" + std::to_string(n / 300), false);
+    static bool bursting;
+    if (back && g_live_burst) {  // pad.sh … burst: cada fotograma de la orden, numerado desde el arranque
+        if (!bursting) CreateDirectoryW(out_path("burst").c_str(), nullptr);  // en cada orden: la carpeta se puede borrar entre dos
+        char b[32];
+        snprintf(b, sizeof b, "burst\\%06u", n);
+        shot_later(back, b, false);
+        static u64 last;  // lo que ha durado cada fotograma, de Present a Present: para cruzarlo con las capturas
+        u64 now = process_time_us();
+        if (bursting) logf("ráfaga %06u: %.1f ms", n, (now - last) / 1000.0);
+        last = now;
+    }
+    bursting = back && g_live_burst;
+    // #58: con --live, una miniatura por segundo, en memoria (las 10 últimas). Back + LB (mark_fault) las guarda en
+    // out/marks/HHMMSS con la captura entera, la hora y la cámara (mark.txt), y el volcado de los dos fotogramas siguientes.
+    static u64 g_next_recent;
+    if (back && g_opt.live && process_time_us() >= g_next_recent) {
+        g_next_recent = process_time_us() / 1000000 * 1000000 + 1000000;
+        char b[32];
+        snprintf(b, sizeof b, "recent:%06llu", g_next_recent / 1000000 - 1);
+        shot_later(back, b, false);
+    }
+    if (back && g_mark.exchange(false)) {
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        char dir[32];
+        snprintf(dir, sizeof dir, "marks\\%02u%02u%02u", st.wHour, st.wMinute, st.wSecond);
+        CreateDirectoryW(out_path("marks").c_str(), nullptr), CreateDirectoryW(out_path(dir).c_str(), nullptr);
+        char text[160];
+        snprintf(text, sizeof text, "%04u-%02u-%02u %02u:%02u:%02u; segundo %.1f del juego; Present %u; cámara ", st.wYear, st.wMonth, st.wDay,
+                 st.wHour, st.wMinute, st.wSecond, process_time_us() / 1e6, n);
+        std::string info = text + camera_text();
+        write_later(out_path(std::string(dir) + "\\mark.txt"), std::vector<u8>(info.begin(), info.end()));
+        write_later(out_path(dir), {}, 1, Out::Marked);
+        shot_later(back, std::string(dir) + "\\shot", false);
+        if (!g_tracing && g_mark_dump.empty()) g_mark_dump = dir, g_live_dump = true;  // empieza en el Present siguiente
+        logf("marca: %s, %s", dir, info.c_str());
+    }
     static u64 g_next_strip;
     if (back && g_opt.hitches && process_time_us() >= g_next_strip) {  // una por segundo, en out/timeline: host/test/timeline.py
         static bool made = CreateDirectoryW(out_path("timeline").c_str(), nullptr) || true;
@@ -2220,6 +2464,7 @@ void cg2_install() {
     load_pak(L"yebis.pak");     // posproceso: los de DS3 PC (tools/shaders/yebis.py)
     load_pak(L"yebis-bb.pak");  // y los que cambiaron, traducidos de BB
     load_pak(L"eboot.pak");     // Scaleform y sueltos del eboot (tools/shaders/embedded.py)
+    if (!g_opt.shader_pak.empty()) load_pak(g_opt.shader_pak.c_str(), true);  // --shader-pak (prueba)
     create_device();
     make_args();
     size_t done = 0;
@@ -2371,6 +2616,11 @@ void cg2_report(double frames) {
          skipped / std::max(frames, 1.0), size_t(g_live), g_missing.load(), g_dev->GetDeviceRemovedReason());
     logf("D3D: visibilidad: %.1f respuestas por fotograma, %.1f tapadas, %u tardías", g_answered.exchange(0) / std::max(frames, 1.0),
          g_hidden.exchange(0) / std::max(frames, 1.0), g_late.exchange(0));
+    if (u32 sky = g_sky_dropped.exchange(0)) logf("D3D: cielo quitado del reflejo plano (#54): %.1f dibujos por fotograma", sky / std::max(frames, 1.0));
+    if (u32 lists = g_ring_lists.exchange(0)) logf("D3D: anillos en listas diferidas (#54): %.1f por fotograma, %.1f sin descartar al empezar%s", lists / std::max(frames, 1.0),
+                                                  g_ring_cold.exchange(0) / std::max(frames, 1.0), g_opt.ring_discard ? " (--ring-discard: descartados)" : "");
+    if (u32 drop = g_targets_dropped.exchange(0)) logf("D3D: destinos sin escribir quitados (#54): %.1f dibujos por fotograma", drop / std::max(frames, 1.0));
+    if (u32 water = g_water_nudged.exchange(0)) logf("D3D: agua adelantada %d unidades (#54): %.1f dibujos por fotograma", g_opt.water_bias, water / std::max(frames, 1.0));
     u64 t5 = process_time_us();
     logf("D3D: informe en %.1f ms: lecturas de la GPU %.1f, cuentas %.1f, gemelos %.1f (%zu entradas; candado %.2f seguido como mucho%s), repaso %.1f, resto %.1f",
          (t5 - t0) / 1e3, (t1 - t0) / 1e3, (t2 - t1) / 1e3, (t3 - t2) / 1e3, entries, longest / 1e3, whole ? "" : ", sin terminar", (t4 - t3) / 1e3, (t5 - t4) / 1e3);
