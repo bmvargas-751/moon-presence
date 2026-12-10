@@ -1527,6 +1527,10 @@ Siguiendo la tabla anterior, con variantes del agua cargadas con `--shader-pak`.
 - Girando a `60`: `31` fotogramas con brillos y `1` caída sin el rodeo; `28` y `0` con él. Que a esa velocidad haya pocos destellos no es el *z-fighting*: en `4` s la cámara deja de mirar hacia el sol.
 - El volcado enseña el sesgo que pide el juego (`rs … bN,M,K`) y el rango de profundidad del viewport con todas sus cifras.
 
+### 2026-12-10 — Destellos en el Sueño, medida parcial (#3)
+
+`live.sh dream`: `720` fotogramas en seis ráfagas, girando, andando y quieto, junto a velas, flores y el farol. `flicker.py` no marca ninguno suelto. Píxeles que se encienden un solo fotograma (más de `120` niveles sobre los dos vecinos): `0` con la cámara quieta; girando, cielo entre ramas y flores, y el halo del farol al desplazarse. Ningún destello rojo ni amarillo. Falta la media hora jugando.
+
 ### 2026-12-10 — Pruebas de cierre de la noche
 
 Con todo lo de la rama: `trip.sh --check --warp --no-draw`, `trip.sh` y `newgame.sh` (introducción a `40,6` s, un tramo por debajo de 29 fps, sin capturas negras), `todo bien`. Instalado para jugar con `install.sh`. Repetidas con el rodeo del agua: las mismas cifras, `todo bien`; instalado otra vez.
