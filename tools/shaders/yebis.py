@@ -9,6 +9,11 @@ declaradas como las de DS3 para que enlacen con sus shaders de vértices.
 Uso: python3 -I tools/shaders/yebis.py --bb SPRJ.flat.elf --pc DarkSoulsIII.exe --out CARPETA
 Escribe yebis.pak (mismo formato que shaders.pak), yebis.tsv y hlsl/. Salida FUERA del repo.
 Después: bbfxc.exe CARPETA/hlsl CARPETA/yebis-bb.pak
+
+Sin DS3 PC (#93): python3 -I tools/shaders/yebis.py --bb SPRJ.flat.elf --only-bb --out CARPETA
+Traduce los 2.551 de BB (2.514 de píxeles y 37 de vértices) a CARPETA/hlsl-only, sin las firmas de DS3: al ser todos de BB,
+enlazan entre sí. Los de vértices llevan tres variantes (LS, VS y ES); se traduce la VS.
+Después: bbfxc.exe CARPETA/hlsl-only CARPETA/yebis-only.pak, y el host con --yebis-bb.
 """
 import argparse
 import os
@@ -58,6 +63,48 @@ def translate(blob):
     return re.sub(r"I\.l(\d+)\.", lambda m: f"I.tc[{int(m[1]) - 15}].", text)
 
 
+def variants(blob):
+    """Cada programa del contenedor FXOR: (tipo, datos desde su cabecera hasta el final)."""
+    at = 0x20
+    while at + 12 <= len(blob):
+        kind, _, size = struct.unpack_from("<III", blob, at)
+        if not size:
+            return
+        yield kind, blob[at + 12:]
+        at += 8 + size
+
+
+def translate_bb(name, blob):
+    """(perfil, HLSL) de un shader de YEBIS de BB, tal cual, sin nada de DS3."""
+    if name.rpartition("\\")[2].startswith("vs"):
+        for _, data in variants(blob):
+            sh = container.Shader(data)
+            if sh.stage == "VS":
+                return "vs_5_0", hlsl.Translator(sh).run()
+        raise ValueError(f"{name}: sin variante VS")
+    return "ps_5_0", hlsl.Translator(container.Shader(blob[0x2C:])).run()
+
+
+def only_bb(blobs, folder):
+    os.makedirs(folder, exist_ok=True)
+    done, failed = 0, []
+    with open(os.path.join(folder, "list.tsv"), "w", encoding="utf-8", newline="\n") as f:
+        for name in sorted(blobs):
+            k = key(blobs[name]).hex()
+            try:
+                profile, text = translate_bb(name, blobs[name])
+            except Exception as e:  # noqa: BLE001 — se cuenta y se sigue
+                failed.append(f"{name}: {e}")
+                continue
+            with open(os.path.join(folder, k + ".hlsl"), "w", encoding="utf-8", newline="\n") as h:
+                h.write(text)
+            f.write(f"{k}\t{profile}\t{name.rpartition(chr(92))[2]}\n")
+            done += 1
+    print(f"{done} shaders de YEBIS traducidos de BB, {len(failed)} sin traducir")
+    for line in failed[:10]:
+        print("  " + line)
+
+
 def build(bb, pc):
     """(entradas del paquete, filas, nombres fuera)"""
     pak, rows, out = {}, [], []
@@ -77,10 +124,16 @@ def build(bb, pc):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for a in ("--bb", "--pc", "--out"):
+    for a in ("--bb", "--out"):
         ap.add_argument(a, required=True)
+    ap.add_argument("--pc")
+    ap.add_argument("--only-bb", action="store_true", help="todos de BB, sin DS3 PC (#93)")
     args = ap.parse_args()
     read = lambda p: texutil.find_archive(open(p, "rb").read())
+    if args.only_bb:
+        return only_bb(read(args.bb), os.path.join(args.out, "hlsl-only"))
+    if not args.pc:
+        ap.error("--pc hace falta sin --only-bb")
     pak, rows, out = build(read(args.bb), read(args.pc))
     with open(os.path.join(args.out, "yebis.pak"), "wb") as f:
         f.write(b"BBSP" + struct.pack("<I", len(pak)))

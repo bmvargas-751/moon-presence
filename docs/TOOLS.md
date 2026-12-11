@@ -204,3 +204,19 @@ host/test/install.sh                # pasa lo probado a lo que se juega, con cop
 | `low.cpp` | Memoria por debajo de 1 TB para lo que recibe el juego |
 
 El juego (`/app0`) se abre solo para lectura; lo que escribe va a `~/bb-work/host/user`.
+
+## Instalador (`setup/`, Rust)
+
+`Setup.exe` hace en el PC del jugador lo que en desarrollo hacen `tools/host/pack.py` y `tools/shaders/`. Guía para el jugador: `docs/INSTALL.md`.
+
+```sh
+curl https://sh.rustup.rs | sh -s -- -y --profile minimal && rustup target add x86_64-pc-windows-gnu   # una vez
+host/build.sh ~/bb-work/next-rw && setup/build.sh            # setup/out/Setup.exe, con bbnative.exe y bbfxc.exe dentro
+cd setup && cargo test --release --lib                        # pruebas de Rust
+cargo run --release --bin check -- JUEGO [ACTUALIZACIÓN] [DLC]  # lo que comprueba Setup.exe
+cargo run --release --bin pack -- SALIDA eboot.bin ...        # mismos .bbm que pack.py, sin nombres (el host empareja por NID)
+cargo run --release --bin shaders -- JUEGO SALIDA && python3 -I compare.py SALIDA   # mismo HLSL que Python: «igual»
+Setup.exe --auto JUEGO DESTINO [--patch C] [--dlc C] [--shaders-from C]   # instalación sin ventanas, para pruebas (install.log)
+```
+
+Cada cambio en `tools/shaders/hlsl.py` se repite en `setup/src/shader/hlsl.rs`, y `compare.py` tiene que dar «igual».

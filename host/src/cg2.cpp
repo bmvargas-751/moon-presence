@@ -2558,8 +2558,11 @@ void cg2_movie_frame(const u8* nv12, u32 pitch, u32 height) {
 
 void cg2_install() {
     load_pak(L"shaders.pak");
-    load_pak(L"yebis.pak");     // posproceso: los de DS3 PC (tools/shaders/yebis.py)
-    load_pak(L"yebis-bb.pak");  // y los que cambiaron, traducidos de BB
+    if (g_opt.yebis_bb) load_pak(L"yebis-only.pak");  // #93: posproceso, todos traducidos de BB (yebis.py --only-bb)
+    else {
+        load_pak(L"yebis.pak");     // posproceso: los de DS3 PC (tools/shaders/yebis.py)
+        load_pak(L"yebis-bb.pak");  // y los que cambiaron, traducidos de BB
+    }
     load_pak(L"eboot.pak");     // Scaleform y sueltos del eboot (tools/shaders/embedded.py)
     if (!g_opt.shader_pak.empty()) load_pak(g_opt.shader_pak.c_str(), true);  // --shader-pak (prueba)
     create_device();

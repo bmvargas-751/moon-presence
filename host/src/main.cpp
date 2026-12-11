@@ -133,6 +133,7 @@ static int whole(const std::wstring& v) { return _wtoi(v.c_str()); }
 static void usage();
 static const Option kOptions[] = {
     {L"--game", Arg::Text, "CARPETA", "carpeta del juego (/app0), solo lectura; obligatoria", [](auto& v) { g_opt.game = v; }},
+    {L"--patch", Arg::Text, "CARPETA", "carpeta de la actualización volcada: sus archivos van por delante de los de --game (#93)", [](auto& v) { g_opt.patch = v; }},
     {L"--modules", Arg::Text, "CARPETA", "carpeta de los .bbm y los shaders traducidos; obligatoria", [](auto& v) { g_opt.modules = v; }},
     {L"--out", Arg::Text, "CARPETA", "run.log, capturas y volcados; obligatoria", [](auto& v) { g_opt.out = v; }},
     {L"--dlc", Arg::Text, "CARPETA", "los .pkg de los DLC (licencias de CUSA00900): el juego los ve instalados (#65)", [](auto& v) { g_opt.dlc = v; }},
@@ -198,6 +199,7 @@ static const Option kOptions[] = {
     {L"--water-bias", Arg::Int, "N", "unidades de profundidad que se adelanta el agua pegada al suelo (rodeo del #54; 0 lo quita)", [](auto& v) { g_opt.water_bias = whole(v); }},
     {L"--reflect-sky", Arg::Flag, nullptr, "el cielo vuelve al reflejo plano del agua (sin la opción, no se dibuja: rodeo del #54)", [](auto&) { g_opt.no_reflect_sky = false; }},
     {L"--no-fog-depth", Arg::Flag, nullptr, "la niebla se desvanece contra la copia de la profundidad del juego, sin el agua, y se corta en recto sobre ella (sin la opción, rodeo del #54)", [](auto&) { g_opt.fog_depth = false; }},
+    {L"--yebis-bb", Arg::Flag, nullptr, "posproceso solo con los shaders de BB traducidos (yebis-only.pak), sin los de DS3 PC (#93)", [](auto&) { g_opt.yebis_bb = true; }},
     {L"--yebis-off", Arg::Text, "RVA:N,…", "pruebas: pone a 0 el argumento N de esas funciones de YEBIS", [](auto& v) { g_opt.yebis_off = v; }},
     {L"--help", Arg::Flag, nullptr, "esta lista", [](auto&) { usage(); }, true},
 };
@@ -234,10 +236,43 @@ static void read_options(int argc, wchar_t** argv, bool early) {
     }
 }
 
+// #93: sin opciones, como lo abre el acceso directo del instalador. Las rutas salen de thd.ini, junto al ejecutable
+// (game=, patch=, dlc=, una por línea, en UTF-8); módulos, registro y partidas, en carpetas junto a él.
+static std::vector<std::wstring> installed_args() {
+    wchar_t exe[MAX_PATH];
+    std::wstring dir(exe, GetModuleFileNameW(nullptr, exe, MAX_PATH));
+    dir.resize(dir.rfind(L'\\'));
+    // --yebis-bb: el posproceso con los shaders de BB que traduce Setup.exe (yebis-only.pak), sin nada de DS3
+    std::vector<std::wstring> args = {L"bbnative", L"--play", L"--yebis-bb", L"--modules", dir + L"\\modules", L"--out", dir + L"\\out",
+                                      L"--user", dir + L"\\user"};
+    FILE* f = _wfopen((dir + L"\\thd.ini").c_str(), L"rb");
+    if (!f) fatal("falta %ls\\thd.ini: vuelve a abrir Setup.exe para instalar", dir.c_str());
+    char line[2048];
+    while (fgets(line, sizeof line, f)) {
+        std::string l(line);
+        while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+        size_t eq = l.find('=');
+        if (eq == l.npos) continue;
+        std::string key = l.substr(0, eq), value = l.substr(eq + 1);
+        if (value.empty()) continue;
+        if (key == "game" || key == "patch" || key == "dlc") args.push_back(L"--" + widen(key)), args.push_back(widen(value));
+    }
+    fclose(f);
+    return args;
+}
+
 int wmain(int argc, wchar_t** argv) {
     low_init();
     memory_init();
     SetConsoleOutputCP(CP_UTF8);
+    std::vector<std::wstring> installed;
+    std::vector<wchar_t*> installed_argv;
+    if (argc == 1) {
+        FreeConsole();  // abierto desde el acceso directo: sin la ventana de la consola; el registro va a out\\run.log
+        installed = installed_args();
+        for (auto& a : installed) installed_argv.push_back(a.data());
+        argc = int(installed_argv.size()), argv = installed_argv.data();
+    }
     read_options(argc, argv, true);
     if (g_opt.play && g_opt.settings.empty()) {  // al jugar, junto al ejecutable
         wchar_t exe[MAX_PATH];

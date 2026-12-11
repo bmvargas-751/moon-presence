@@ -54,6 +54,7 @@ void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 enum class Trace { First, All, Sequence };
 struct Options {
     std::wstring game;      // carpeta del juego (/app0), solo lectura
+    std::wstring patch;     // --patch: carpeta de la actualización; sus archivos van por delante de los del juego (#93)
     std::wstring modules;   // carpeta de los .bbm
     std::wstring user;      // carpeta donde el juego puede escribir
     std::wstring out;       // run.log y secuencias
@@ -104,6 +105,7 @@ struct Options {
     int width = 1920, height = 1080;  // a qué tamaño dibuja el juego (--resolution, #45)
     // Ajustes del menú (#44), en settings.ini al jugar (--play) o en el de --settings. La línea de órdenes manda sobre el archivo.
     std::wstring settings;          // settings.ini; vacío: no se guarda nada
+    bool yebis_bb = false;          // #93: posproceso solo con shaders de BB, sin los de DS3 PC
     std::wstring yebis_off;         // --yebis-off RVA:N,…: pruebas; ese argumento de esas funciones, a 0
     int window = 0;                 // al jugar: 0, sin bordes, a toda la pantalla; 1, en una ventana
     int anisotropy = 0;             // filtrado anisótropo: 0, el del juego (4x en el mundo); 8 o 16

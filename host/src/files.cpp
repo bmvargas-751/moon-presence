@@ -65,9 +65,14 @@ bool translate(const char* guest, std::wstring& out, bool& writable) {
         out = g_opt.user;
         writable = true;
     }
+    bool app = !writable && !out.empty();  // /app0: el juego
     out += widen(s);
     for (wchar_t& c : out) if (c == L'/') c = L'\\';
     while (out.size() > 3 && out.back() == L'\\') out.pop_back();
+    if (app && !g_opt.patch.empty()) {  // #93: la actualización, en su carpeta, va por delante del juego
+        std::wstring p = g_opt.patch + out.substr(g_opt.game.size());
+        if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) out = std::move(p);
+    }
     return true;
 }
 
@@ -90,12 +95,21 @@ i64 do_open(const char* path, int flags) {
     if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
         if (write) return -G_EISDIR;
         f->dir = true;
-        WIN32_FIND_DATAW fd;
-        HANDLE h = FindFirstFileW((w + L"\\*").c_str(), &fd);
-        if (h != INVALID_HANDLE_VALUE) {
-            do f->entries.push_back(fd); while (FindNextFileW(h, &fd));
+        auto list = [&](const std::wstring& dir) {
+            WIN32_FIND_DATAW fd;
+            HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+            if (h == INVALID_HANDLE_VALUE) return;
+            do {
+                bool dup = false;
+                for (auto& e : f->entries) dup |= !_wcsicmp(e.cFileName, fd.cFileName);
+                if (!dup) f->entries.push_back(fd);
+            } while (FindNextFileW(h, &fd));
             FindClose(h);
-        }
+        };
+        list(w);
+        // #93: una carpeta que está en la actualización y en el juego se lista con lo de los dos
+        if (!g_opt.patch.empty() && w.size() >= g_opt.patch.size() && !_wcsnicmp(w.c_str(), g_opt.patch.c_str(), g_opt.patch.size()))
+            list(g_opt.game + w.substr(g_opt.patch.size()));
     } else {
         if (flags & O_DIRECTORY_) { return attr == INVALID_FILE_ATTRIBUTES ? -G_ENOENT : -G_ENOTDIR; }
         DWORD access = flags & O_RDWR_ ? GENERIC_READ | GENERIC_WRITE : flags & O_WRONLY_ ? GENERIC_WRITE : GENERIC_READ;
