@@ -184,7 +184,7 @@ HLE(int, scePadGetControllerInformation, (int, u8* info)) {
 // Pulsaciones de prueba de --input: cada una dura 0,2 s.
 static u32 scripted_buttons(u64 now) {
     static const struct { const char* name; u32 bit; } names[] = {
-        {"options", 0x8}, {"up", 0x10}, {"right", 0x20}, {"down", 0x40}, {"left", 0x80}, {"l2", 0x100}, {"r2", 0x200},
+        {"l3", 0x2}, {"r3", 0x4}, {"options", 0x8}, {"up", 0x10}, {"right", 0x20}, {"down", 0x40}, {"left", 0x80}, {"l2", 0x100}, {"r2", 0x200},
         {"l1", 0x400}, {"r1", 0x800}, {"triangle", 0x1000}, {"circle", 0x2000}, {"cross", 0x4000}, {"square", 0x8000}, {"touch", 0x100000}};
     u32 out = 0;
     for (const char* p = g_opt.input.c_str(); *p;) {
@@ -258,7 +258,14 @@ HLE(int, scePadReadState, (int, u8* d)) {
     d[0x4C] = d[0x68] = 1;
     u64 now = process_time_us();
     u32 buttons = scripted_buttons(now) | u32(live >> 32) | pad.buttons;
+    PadState fly = pad;
+    memcpy(fly.sticks, d + 4, 4);
+    fly.buttons = buttons;
+    if ((buttons & 0x100) && !fly.l2) fly.l2 = 255;
+    if ((buttons & 0x200) && !fly.r2) fly.r2 = 255;
+    debug_pad_fly(fly);
     if (menu_pad(buttons) || ime_pad(buttons)) memset(d + 4, 128, 4), d[8] = d[9] = 0, d[0x34] = 0;  // el menú o el cuadro de texto se quedan el mando
+    else if (debug_flying()) d[4] = d[5] = 128, d[8] = d[9] = 0, buttons &= ~(0x100u | 0x200u | 0x2000u);
     memcpy(d, &buttons, 4);
     memcpy(d + 0x50, &now, 8);
     return 0;

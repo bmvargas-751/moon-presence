@@ -10,6 +10,7 @@ Uso: python3 -I tools/flow/flow.py build              lee el juego y deja el ín
      python3 -I tools/flow/flow.py talk NOMBRE        una conversación (t210000…) en claro
      python3 -I tools/flow/flow.py seen ARCHIVO [NOMBRE]   junta un flags-seen.tsv de una prueba con --trace-flags:
                                                       los indicadores que el código escribe en marcha, también los calculados
+     python3 -I tools/flow/flow.py flags              exporta ~/bb-work/flow/flags.tsv para el menú de debug (#76)
 
 Lee el juego instalado (BB_GAME, la misma carpeta que host/run.sh) y el binario plano de
 ~/bb-work/bb. El índice y todo lo que sale va a ~/bb-work/flow: nada del juego en el repo.
@@ -556,6 +557,45 @@ def cmd_talk(idx, name):
                 pc(conds, "    ")
 
 
+def cmd_flags(idx):
+    labels = {}
+    fields, rows = idx["params"].get("ItemLotParam", ([], {}))
+    for lot, row in rows.items():
+        v = {f[0]: F.field(row, f) for f in fields}
+        fl = v.get("getItemFlagId")
+        if fl and fl > 0 and fl not in labels:
+            items = [item_name(idx, v.get(f"lotItemCategory0{k}"), v.get(f"lotItemId0{k}"))
+                     for k in range(1, 9) if v.get(f"lotItemId0{k}")]
+            labels[fl] = f"lote {lot}: {', '.join(items[:2])}" if items else f"lote {lot}"
+    for lo, hi, kind, verb, place, _det in idx["refs"]:
+        if lo != hi or lo <= 0 or lo in labels:
+            continue
+        if kind == "conversación":
+            labels[lo] = f"{place[0][1]} ({verb})"
+        elif kind == "evento":
+            labels[lo] = f"{place[0]} ev {place[1]}"
+        elif kind == "parámetro":
+            labels[lo] = f"{place[0]} #{place[1]}"
+        elif kind == "código":
+            labels[lo] = f"código {place[1]:#x}"
+    for fmap, evs in idx["events"].items():
+        for eid in evs:
+            if eid > 0 and eid not in labels:
+                labels[eid] = f"{fmap} fin ev {eid}"
+    if os.path.exists(SEEN):
+        with open(SEEN) as fh:
+            for line in fh:
+                p = line.rstrip("\n").split("\t")
+                if len(p) == 4 and p[1].isdigit() and int(p[1]) not in labels:
+                    labels[int(p[1])] = f"en marcha ({p[3]})"
+    out_path = os.path.join(OUT, "flags.tsv")
+    with open(out_path, "w", encoding="utf-8") as fh:
+        for fl in sorted(labels):
+            clean = labels[fl].replace("\t", " ").replace("\n", " ").replace("\r", " ")
+            fh.write(f"{fl}\t{clean}\n")
+    print(f"{len(labels)} indicadores exportados a {out_path}")
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)
@@ -582,6 +622,8 @@ def main(argv):
         cmd_lot(idx, int(rest[0]))
     elif cmd == "talk":
         cmd_talk(idx, rest[0])
+    elif cmd == "flags":
+        cmd_flags(idx)
     else:
         sys.exit(__doc__)
 

@@ -1,6 +1,9 @@
 // Partidas guardadas: cada una es una carpeta en <usuario>/savedata. No toca las de ningún emulador.
+// Con «Congelar guardado» (#76), clona <usuario>/savedata a <out>/savedata-frozen y redirige ahí lecturas y escrituras:
+// el guardado automático del juego sigue funcionando sin errores y la partida real en disco queda intacta.
 #include "common.h"
 
+#include <atomic>
 #include <mutex>
 #include <vector>
 
@@ -19,12 +22,60 @@ struct Icon { const void* data; u64 capacity, size; };
 
 std::mutex g_lock;
 std::string g_mounted[16];  // carpeta montada en /savedataN
+std::atomic<bool> g_frozen{false};
+bool g_auto_armed = true;
 
-std::wstring root() {
+std::wstring user_root() {
     std::wstring r = g_opt.user + L"\\savedata";
     CreateDirectoryW(r.c_str(), nullptr);
     return r;
 }
+std::wstring frozen_root() {
+    std::wstring r = g_opt.out + L"\\savedata-frozen";
+    CreateDirectoryW(r.c_str(), nullptr);
+    return r;
+}
+std::wstring root() { return g_frozen.load(std::memory_order_relaxed) ? frozen_root() : user_root(); }
+
+void wipe_tree(const std::wstring& dir) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+            std::wstring p = dir + L"\\" + fd.cFileName;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) wipe_tree(p);
+            else DeleteFileW(p.c_str());
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    RemoveDirectoryW(dir.c_str());
+}
+
+void copy_tree(const std::wstring& src, const std::wstring& dst) {
+    CreateDirectoryW(dst.c_str(), nullptr);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((src + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        std::wstring sp = src + L"\\" + fd.cFileName, dp = dst + L"\\" + fd.cFileName;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) copy_tree(sp, dp);
+        else CopyFileW(sp.c_str(), dp.c_str(), FALSE);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+void freeze_unlocked(bool on) {
+    if (g_frozen.load(std::memory_order_relaxed) == on) return;
+    if (on) {
+        std::wstring fr = g_opt.out + L"\\savedata-frozen";
+        wipe_tree(fr);
+        copy_tree(user_root(), fr);
+    }
+    g_frozen.store(on, std::memory_order_release);
+}
+
 bool safe(const char* name) {
     if (!name || !*name || strlen(name) >= 32) return false;
     for (const char* c = name; *c; c++) if (!isalnum(u8(*c)) && !strchr("_-.", *c)) return false;
@@ -60,9 +111,30 @@ int slot_of(const char* point) {
     int i = -1;
     return point && sscanf(point, "/savedata%d", &i) == 1 && i >= 0 && i < 16 && !g_mounted[i].empty() ? i : -1;
 }
-std::wstring meta(const std::string& dir, const wchar_t* ext) { return root() + L"\\" + widen(dir) + ext; }  // junto a la carpeta
+std::wstring meta(const std::string& dir, const wchar_t* ext) { return root() + L"\\" + widen(dir) + ext; }
 
 }  // namespace
+
+bool savedata_frozen() { return g_frozen.load(std::memory_order_acquire); }
+void savedata_set_frozen(bool freeze) {
+    std::lock_guard lock(g_lock);
+    freeze_unlocked(freeze);
+}
+void savedata_auto_freeze() {
+    if (!g_opt.play) return;
+    std::lock_guard lock(g_lock);
+    if (!g_frozen && g_auto_armed) {
+        freeze_unlocked(true);
+        logf("partidas: guardado congelado automáticamente al modificar el estado en --play");
+    }
+}
+void savedata_user_toggle_freeze() {
+    std::lock_guard lock(g_lock);
+    bool next = !g_frozen;
+    g_auto_armed = next;
+    freeze_unlocked(next);
+    logf("partidas: guardado %s por el usuario", next ? "congelado (copia en OUT)" : "activo (partida real)");
+}
 
 // Para files.cpp: «0/archivo» -> carpeta de la partida montada en /savedata0.
 bool savedata_path(int index, std::wstring& out) {
@@ -87,7 +159,7 @@ HLE(int, sceSaveDataMount, (const Mount* m, MountResult* r)) {
     if (slot < 0) err = ERR_BUSY;
     if (!err && (m->mode & MODE_CREATE) && exists(path)) err = ERR_EXISTS;
     if (!err && !(m->mode & MODE_CREATE) && !exists(path)) err = ERR_NOT_FOUND;
-    logf("partida «%s»: montar con modo %#x, %llu bloques = %#x", m->dir, m->mode, m->blocks, u32(err));
+    logf("partida «%s»%s: montar con modo %#x, %llu bloques = %#x", m->dir, g_frozen ? " (congelada)" : "", m->mode, m->blocks, u32(err));
     if (err) return err;
     CreateDirectoryW(path.c_str(), nullptr);
     g_mounted[slot] = m->dir;
@@ -100,12 +172,13 @@ HLE(int, sceSaveDataUmount, (const char* point)) {
     std::lock_guard lock(g_lock);
     int i = slot_of(point);
     if (i < 0) return ERR_NOT_FOUND;
-    logf("partida «%s»: desmontar", g_mounted[i].c_str());
+    logf("partida «%s»%s: desmontar", g_mounted[i].c_str(), g_frozen ? " (congelada)" : "");
     g_mounted[i].clear();
     return 0;
 }
 HLE(int, sceSaveDataDirNameSearch, (const Search* c, SearchResult* r)) {
     if (!c || !r) return ERR_PARAM;
+    std::lock_guard lock(g_lock);
     std::vector<std::string> found;
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW((root() + L"\\*").c_str(), &fd);
@@ -147,17 +220,17 @@ HLE(int, sceSaveDataSaveIcon, (const char* point, const Icon* icon)) {
 struct Delete { i32 user; const char* title; const char* dir; u32 unused; u8 reserved[32]; };
 HLE(int, sceSaveDataDelete, (const Delete* d)) {
     if (!d || !safe(d->dir)) return ERR_PARAM;
+    std::lock_guard lock(g_lock);
     std::wstring from = root() + L"\\" + widen(d->dir);
     if (!exists(from)) return ERR_NOT_FOUND;
-    // No se borra: se aparta, por si el juego lo pide por error.
     std::wstring to = from + L"~borrada-" + std::to_wstring(GetTickCount64());
     logf("partida «%s»: borrar (se aparta)", d->dir);
     return MoveFileW(from.c_str(), to.c_str()) ? 0 : ERR_PARAM;
 }
 
-// Memoria de partida: un bloque pequeño que el sistema guarda solo.
 static std::wstring memory_file() { return root() + L"\\sdmemory.dat"; }
 HLE(int, sceSaveDataSetupSaveDataMemory, (i32, u64 size, const void*)) {
+    std::lock_guard lock(g_lock);
     logf("partidas: memoria de %llu bytes", size);
     if (!exists(memory_file())) {
         std::vector<u8> zero(size);
@@ -165,8 +238,14 @@ HLE(int, sceSaveDataSetupSaveDataMemory, (i32, u64 size, const void*)) {
     }
     return 0;
 }
-HLE(int, sceSaveDataGetSaveDataMemory, (i32, void* buf, u64 n, i64 off)) { return load(memory_file(), buf, n, off) ? 0 : int(0x809F0012); }
-HLE(int, sceSaveDataSetSaveDataMemory, (i32, const void* buf, u64 n, i64 off)) { return store(memory_file(), buf, n, off) ? 0 : ERR_PARAM; }
+HLE(int, sceSaveDataGetSaveDataMemory, (i32, void* buf, u64 n, i64 off)) {
+    std::lock_guard lock(g_lock);
+    return load(memory_file(), buf, n, off) ? 0 : int(0x809F0012);
+}
+HLE(int, sceSaveDataSetSaveDataMemory, (i32, const void* buf, u64 n, i64 off)) {
+    std::lock_guard lock(g_lock);
+    return store(memory_file(), buf, n, off) ? 0 : ERR_PARAM;
+}
 
 // Salir sin cortar una escritura de la partida (#44): el juego monta, escribe y desmonta en unos 30 ms, cada pocos segundos.
 // Se espera a que no quede ninguna montada y se sale con el candado tomado, para que no empiece otra. Como mucho, 5 s.
@@ -180,12 +259,11 @@ void savedata_exit(const char* why, bool again) {
             else logf("salir (%s): «%s» sigue montada tras 5 s; se sale igual", why, g_mounted[busy].c_str());
             telemetry_close(why);
             if (again) {  // reiniciar (#77): el mismo ejecutable, con la misma línea de órdenes y la misma carpeta
-                // Al final, el tamaño nuevo: manda sobre el que hubiera antes en la línea y sobre settings.ini, que puede no existir
                 std::wstring line = std::wstring(GetCommandLineW()) + L" --resolution " + std::to_wstring(g_opt.next_height * 16 / 9) + L"x" +
                                     std::to_wstring(g_opt.next_height);
                 STARTUPINFOW si{};
                 si.cb = sizeof si;
-                si.dwFlags = STARTF_USESTDHANDLES;  // el registro sigue en el mismo sitio
+                si.dwFlags = STARTF_USESTDHANDLES;
                 si.hStdInput = GetStdHandle(STD_INPUT_HANDLE), si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE), si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
                 for (HANDLE h : {si.hStdInput, si.hStdOutput, si.hStdError})
                     if (h && h != INVALID_HANDLE_VALUE) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);

@@ -200,6 +200,63 @@ static void icons() {
     check(on && off, "iconos: buttons = xbox fuerza Xbox y buttons = ps4 fuerza PS4");
 }
 
+static void debug_and_save() {
+    u32 b = 0x2;
+    bool open1 = menu_pad(b);
+    check(!open1 && b == 0 && !debug_open(), "debug: L3 solo queda retenido sin filtrarse al juego");
+    b = 0x2 | 0x4;
+    bool open2 = menu_pad(b);
+    check(open2 && b == 0 && debug_open(), "debug: L3 + R3 abre el menú de depuración");
+    b = 0;
+    menu_pad(b);
+    b = 0x2000;
+    bool open3 = menu_pad(b);
+    check(open3 && b == 0 && !debug_open(), "debug: B cierra el menú de depuración sin rodar en el juego");
+    b = 0;
+    menu_pad(b);
+    b = 0x4;
+    menu_pad(b);
+    b = 0;
+    bool open4 = menu_pad(b);
+    check(!open4 && b == 0x4, "debug: un toque corto de R3 (fijado) llega al juego al soltar");
+    Sleep(90);
+    b = 0;
+    menu_pad(b);
+
+    struct Mount { i32 user; const char* title; const char* dir; const void* fp; u64 blocks; u32 mode; u8 rsv[32]; } m{1, "BB", "slot_test", nullptr, 64, 4, {}};
+    struct MountResult { char point[16]; u64 req; u32 u, st; u8 rsv[28]; } mr{};
+    std::wstring real_file = g_opt.user + L"\\savedata\\slot_test\\dato.bin";
+    DeleteFileW(real_file.c_str());
+    RemoveDirectoryW((g_opt.user + L"\\savedata\\slot_test").c_str());
+    check(call("sceSaveDataMount", &m, &mr) == 0, "partidas: crear ranura real de prueba");
+    std::string gpath = std::string(mr.point) + "/dato.bin";
+    int fd = call("sceKernelOpen", gpath.c_str(), 0x601, 0);
+    check(fd >= 3 && call<i64>("sceKernelWrite", fd, "REAL", U(4)) == 4, "partidas: escribir dato inicial");
+    call("sceKernelClose", fd);
+    call("sceSaveDataUmount", mr.point);
+
+    savedata_set_frozen(true);
+    m.mode = 2;
+    check(savedata_frozen() && call("sceSaveDataMount", &m, &mr) == 0, "partidas: montar con guardado congelado");
+    gpath = std::string(mr.point) + "/dato.bin";
+    fd = call("sceKernelOpen", gpath.c_str(), 0x601, 0);
+    check(fd >= 3 && call<i64>("sceKernelWrite", fd, "FAKE", U(4)) == 4, "partidas: escribir sobre copia congelada");
+    call("sceKernelClose", fd);
+    call("sceSaveDataUmount", mr.point);
+    savedata_set_frozen(false);
+
+    char verify[5] = {};
+    check(call("sceSaveDataMount", &m, &mr) == 0, "partidas: volver a montar la real");
+    gpath = std::string(mr.point) + "/dato.bin";
+    fd = call("sceKernelOpen", gpath.c_str(), 0, 0);
+    check(fd >= 3 && call<i64>("sceKernelRead", fd, verify, U(4)) == 4 && !memcmp(verify, "REAL", 4),
+          "partidas: congelar guardado deja intacta la partida real en disco");
+    call("sceKernelClose", fd);
+    call("sceSaveDataUmount", mr.point);
+    DeleteFileW(real_file.c_str());
+    RemoveDirectoryW((g_opt.user + L"\\savedata\\slot_test").c_str());
+}
+
 int run_selftest() {
     pad();
     icons();
@@ -207,6 +264,7 @@ int run_selftest() {
     events();
     memory();
     files();
+    debug_and_save();
     time();
     logf("%d comprobaciones, %d mal", g_total, g_bad);
     return g_bad ? 1 : 0;
