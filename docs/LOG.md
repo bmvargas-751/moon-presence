@@ -1807,4 +1807,18 @@ Análisis estático en BB 1.09 (`941f887a…5ae7`), DS3 PS4 (`74e0d5f3…7318`) 
 
 Cerrado sin cambios en el host: enganchar `CreatePredicate` solo crearía `1.000` `ID3D11Predicate` (`D3D11_QUERY_OCCLUSION_PREDICATE` con `D3D11_QUERY_MISC_PREDICATEHINT`, como DS3 PC `0x141930ad0`) sin uso en cada arranque, y el espía de `cg2.cpp` sigue activo por si alguna vez apareciera.
 
+### 2026-12-11 — Panel de depuración y telemetría en tiempo real rediseñado (#88)
+
+Se rehace `host/src/overlay.cpp` (junto con `telemetry.cpp`, `debug.cpp`, `menu.cpp` y `main.cpp`) para sustituir las etiquetas informales en minúscula del #73 por un panel técnico estructurado, con mayúsculas iniciales, alineación tabular y opción de esquina derecha para no tapar las barras de vida, energía y viales:
+
+- **Modos (`overlay = 0..3` en `settings.ini`, Opciones, Depuración y `--overlay`):** `0` `Oculto`, `1` `Solo FPS` (barra compacta con indicador de estado, `FPS`, `ms` medios y `1% Low`), `2` `Completo (izquierda)` y `3` `Completo (derecha)`.
+- **Métricas nuevas sin coste por fotograma (`LiveStats` + `debug_overlay_info`):** `1% Low FPS` y `P99` sobre la ventana de `250` fotogramas, tirones `>40 ms` del segundo y acumulados en la sesión, tiempo de sesión (`MM:SS` / `H:MM:SS`), uso de CPU del proceso (`GetProcessTimes`) e hilos activos del juego, memoria PS4 mapeada (`memory_guest_bytes`), VRAM dedicada y compartida (o `Software (WARP)`), vistas y listas D3D11 junto a texturas, búferes y shaders con separador de miles uniforme (`whole > 3`), mapa actual (`mAA_BB_CC_DD`), coordenadas `X, Y, Z` del jugador y estado de guardado/trucos activos.
+- **Gráfica (0–50 ms, 250 fotogramas):** agrupa barras contiguas de la misma banda y altura para reducir llamadas a Direct2D, y añade guías de `16,7`/`33,3` ms y `40` ms con pastilla oscura detrás del texto para no chocar con picos altos.
+
+| Prueba (en worktree y binario aislados) | Resultado |
+|---|---|
+| `--selftest` | `48` comprobaciones, `0` mal (`1,12` s), incluyendo cálculo de `P99`, `1% Low` y estado inicial de escena |
+| Título y Sueño del Cazador (`--check --warp --no-draw --flip-mode 2`) | los modos `1` (`Solo FPS`), `2` (`Completo, izquierda`) y `3` (`Completo, derecha`) verificados en captura (`1920×1080 → 1280×720`): `m21_00_00_00 · -8,2, -6,5, -18,4`, `62` hilos activos, `4.911 MB` PS4, `71.285` búferes y `15.361` shaders sin recortes, `Guardado protegido` en verde, `0` avisos de `CHECK` y `0` caídas |
+
+
 

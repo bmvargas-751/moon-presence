@@ -257,9 +257,21 @@ static void debug_and_save() {
     RemoveDirectoryW((g_opt.user + L"\\savedata\\slot_test").c_str());
 }
 
+static void overlay_stats() {
+    check(overlay_frame_stats({}).p99_ms == 0 && overlay_frame_stats({}).low1_fps == 0, "panel: ventana vacía da 0 en P99 y 1% Low");
+    std::vector<float> frames(99, 16.0f);
+    frames.push_back(50.0f);  // 100 fotogramas: 99 a 16 ms y 1 tirón a 50 ms
+    FrameWindowStats fw = overlay_frame_stats(frames);
+    check(fw.p99_ms == 16.0 && fw.low1_fps > 19.9 && fw.low1_fps < 20.1, "panel: P99 = 16 ms y 1% Low = 20 FPS con 1 tirón de 50 ms en 100 fotogramas");
+    DebugOverlayInfo dbg;
+    debug_overlay_info(dbg);
+    check(!dbg.player_ok && !dbg.flying && dbg.active_cheats == 0, "panel: estado inicial de escena limpio sin jugador cargado");
+}
+
 int run_selftest() {
     pad();
     icons();
+    overlay_stats();
     threads();
     events();
     memory();

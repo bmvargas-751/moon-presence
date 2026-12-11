@@ -40,7 +40,7 @@ const Setting kSettings[kSaved] = {
     {"resolution", "alto de la imagen del juego, en 16:9: 1080 o 1440 (2160, en pruebas); en el menú, solo desde el principal, y reinicia el juego"},
     {"scaling", "ajuste al estirar la ventana: 0, estándar de Windows; 1, nítido del port"},
     {"buttons", "iconos de botones: auto (según el mando), xbox o ps4"},
-    {"overlay", "contador en pantalla: 0, oculto; 1, solo FPS; 2, estadísticas"},
+    {"overlay", "panel de depuración: 0, oculto; 1, solo FPS; 2, completo (izquierda); 3, completo (derecha)"},
 };
 const char* const kButtonNames[3] = {"auto", "xbox", "ps4"};
 int g_val[kSaved];
@@ -64,7 +64,8 @@ bool valid(int i, int v) {
     case kFps: return v == 30 || v == 60;
     case kAniso: return v == 0 || v == 2 || v == 4 || v == 8 || v == 16;
     case kRes: return v == 1080 || v == 1440 || v == 2160;
-    case kButtons: case kOverlay: return v >= 0 && v <= 2;
+    case kButtons: return v >= 0 && v <= 2;
+    case kOverlay: return v >= 0 && v <= 3;
     }
     return false;
 }
@@ -148,7 +149,7 @@ void build() {
         // Pestaña 2: Mando y juego
         {2, L"Iconos de los botones", kButtons, {0, 1, 2}, {L"Automático", L"Xbox", L"PlayStation"}},
         {2, L"Sonido en segundo plano", kSound, {1, 0}, {L"Sí", L"No"}},
-        {2, L"Contador en pantalla", kOverlay, {0, 1, 2}, {L"Oculto", L"Solo FPS", L"Estadísticas"}},
+        {2, L"Panel de depuración", kOverlay, {0, 1, 2, 3}, {L"Oculto", L"Solo FPS", L"Completo (izquierda)", L"Completo (derecha)"}},
         {2, L"Salir al escritorio", kExit, {}, {}},
     };
 }
@@ -229,7 +230,7 @@ Look look(const Row& r, int at) {
         o.help = L"Permite seguir oyendo la música y el ambiente del juego cuando cambias a otra ventana en Windows." + now;
         break;
     case kOverlay:
-        o.help = L"Muestra los fotogramas por segundo arriba a la izquierda, o un panel técnico con gráfica de estabilidad y uso de memoria." + now;
+        o.help = L"Muestra los FPS o la ventana completa de depuración en tiempo real (1% Low, CPU, memoria, D3D11 y mapa), a la izquierda o a la derecha (sin tapar la vida)." + now;
         break;
     case kExit:
         o.help = L"Espera a que finalice cualquier guardado automático en marcha y cierra Bloodborne de forma segura.";
