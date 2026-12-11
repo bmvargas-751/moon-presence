@@ -144,8 +144,8 @@ static const Option kOptions[] = {
              fatal("--resolution: ANCHOxALTO, por ejemplo 2560x1440");
      }},
     {L"--flip-mode", Arg::Int, "N", "modo de volcado del juego (Game.FlipMode): 2 = 60 fps; sin la opción, 4 (30 fps)", [](auto& v) { g_opt.flip_mode = whole(v); }},
-    {L"--overlay", Arg::Int, "N", "capa de depuración (#73): 0, no; 1, fps; 2, fps, tiempos de fotograma, dibujos y memoria", [](auto& v) {
-         g_opt.overlay = whole(v) >= 0 && whole(v) <= 2 ? whole(v) : (fatal("--overlay: 0, 1 o 2"), 0);
+    {L"--overlay", Arg::Int, "N", "panel de depuración (#73, #88): 0, no; 1, fps; 2, completo (izq.); 3, completo (der.)", [](auto& v) {
+         g_opt.overlay = whole(v) >= 0 && whole(v) <= 3 ? whole(v) : (fatal("--overlay: 0, 1, 2 o 3"), 0);
      }},
     {L"--buttons", Arg::Text, "auto|xbox|ps4", "iconos de botones (#64): auto (según el mando), xbox o ps4", [](auto& v) {
          g_opt.buttons = v == L"auto" ? 0 : v == L"xbox" ? 1 : v == L"ps4" ? 2 : (fatal("--buttons: auto, xbox o ps4"), 0);

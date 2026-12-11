@@ -1796,6 +1796,29 @@ Se separan en dos menús independientes las opciones pensadas para cualquier jug
 | En vivo en el Sueño (`--check --warp --no-draw`) | las `3` pestañas de Opciones y las `4` de Depuración verificadas en captura: empujones, vuelo libre (`X -9,20 Y -6,77 Z -19,40` → `X -17,33 Y -1,23 Z -27,99`), ranura `1` guardada y restaurada al centímetro, curación e interruptores de `WorldChrManDbg`, captura y conmutación `0 ↔ 1` del indicador `12100000` y `GUARDADO CONGELADO` |
 | Viaje Sueño → clínica (`--check --warp --no-draw --buttons xbox --trace-flags`) | `todo bien`: `0` caídas, `894` archivos de la clínica (`m24_01_00_00`), `0` avisos de `CHECK`, `0` tramos con dibujos saltados y `1.130` líneas en `flags-seen.tsv` encadenando ambos ganchos |
 
+### 2026-12-11 — Predicación de grupos de mallas: solo en Light Pre-pass, descartado (#24)
+
+Análisis estático en BB 1.09 (`941f887a…5ae7`), DS3 PS4 (`74e0d5f3…7318`) y DS3 PC `1.15.2.0` (`ef5e07c5…498c`) de por qué `Gnm directo por fotograma` siempre daba `0` grupos en modo `3` o `4` y `0` llamadas a `gnm_predicate_on`:
+
+- Solo `0x80224df10` saca predicados del depósito de `1.000` (`0x800e31820`, creado al arrancar en `0x80219e900` → `0x800e31510` → `0x8021675d0`) y emite grupos en modo `3` (`Begin`/`End`) y modo `4` (`SetPredication` incrustado en `0x802250690`), y únicamente cuando `render_ctx + 0x524 == 1` (con `0x80513acc5`, «Enable Predicated Rendering» en `0x8022b8280`, a `1`).
+- `render_ctx + 0x524` copia `view + 0x68` («Shading Mode» en `0x8022c67b0`): `0` = `ForwardShading`, `1` = `Light Pre-pass`, `2` = `DeferredShading`. La escena principal corre en `DeferredShading` (`2`, fijado en `0x8022979b0` con la bandera `0x2000`) y las vistas secundarias usan `2` o `0`; en `0x8022c53e0` solo se elige `1` con `0x1000` sin `0x2000`, que ninguna vista activa.
+- En DS3 PS4 (`0x8021dd290`, pareja de `0x80224df10`), From eliminó esa rama de `Light Pre-pass`.
+- `CGDeviceContext::SetPredication` (`0x80216a770` ↔ DS3 PC `0x141921a70`) tiene `0` llamadores directos en BB 1.09; `0x801077570` y `0x801077600` solo se llaman desde `0x80216a770` y el modo `4` de `0x802250690`.
+
+Cerrado sin cambios en el host: enganchar `CreatePredicate` solo crearía `1.000` `ID3D11Predicate` (`D3D11_QUERY_OCCLUSION_PREDICATE` con `D3D11_QUERY_MISC_PREDICATEHINT`, como DS3 PC `0x141930ad0`) sin uso en cada arranque, y el espía de `cg2.cpp` sigue activo por si alguna vez apareciera.
+
+### 2026-12-11 — Panel de depuración y telemetría en tiempo real rediseñado (#88)
+
+Se rehace `host/src/overlay.cpp` (junto con `telemetry.cpp`, `debug.cpp`, `menu.cpp` y `main.cpp`) para sustituir las etiquetas informales en minúscula del #73 por un panel técnico estructurado, con mayúsculas iniciales, alineación tabular y opción de esquina derecha para no tapar las barras de vida, energía y viales:
+
+- **Modos (`overlay = 0..3` en `settings.ini`, Opciones, Depuración y `--overlay`):** `0` `Oculto`, `1` `Solo FPS` (barra compacta con indicador de estado, `FPS`, `ms` medios y `1% Low`), `2` `Completo (izquierda)` y `3` `Completo (derecha)`.
+- **Métricas nuevas sin coste por fotograma (`LiveStats` + `debug_overlay_info`):** `1% Low FPS` y `P99` sobre la ventana de `250` fotogramas, tirones `>40 ms` del segundo y acumulados en la sesión, tiempo de sesión (`MM:SS` / `H:MM:SS`), uso de CPU del proceso (`GetProcessTimes`) e hilos activos del juego, memoria PS4 mapeada (`memory_guest_bytes`), VRAM dedicada y compartida (o `Software (WARP)`), vistas y listas D3D11 junto a texturas, búferes y shaders con separador de miles uniforme (`whole > 3`), mapa actual (`mAA_BB_CC_DD`), coordenadas `X, Y, Z` del jugador y estado de guardado/trucos activos.
+- **Gráfica (0–50 ms, 250 fotogramas):** agrupa barras contiguas de la misma banda y altura para reducir llamadas a Direct2D, y añade guías de `16,7`/`33,3` ms y `40` ms con pastilla oscura detrás del texto para no chocar con picos altos.
+
+| Prueba (en worktree y binario aislados) | Resultado |
+|---|---|
+| `--selftest` | `48` comprobaciones, `0` mal (`1,12` s), incluyendo cálculo de `P99`, `1% Low` y estado inicial de escena |
+| Título y Sueño del Cazador (`--check --warp --no-draw --flip-mode 2`) | los modos `1` (`Solo FPS`), `2` (`Completo, izquierda`) y `3` (`Completo, derecha`) verificados en captura (`1920×1080 → 1280×720`): `m21_00_00_00 · -8,2, -6,5, -18,4`, `62` hilos activos, `4.911 MB` PS4, `71.285` búferes y `15.361` shaders sin recortes, `Guardado protegido` en verde, `0` avisos de `CHECK` y `0` caídas |
 
 ### 2026-12-11 — El tirón de los lobos del puente a 60 fps (#74)
 

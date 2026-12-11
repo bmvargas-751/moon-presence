@@ -417,7 +417,7 @@ void activate_row(int rid, int step) {  // step: -1 izquierda, +1 derecha, 0 ace
         savedata_user_toggle_freeze();
         break;
     case rOverlay:
-        g_opt.overlay = (g_opt.overlay + (step ? step : 1) + 3) % 3;
+        g_opt.overlay = (g_opt.overlay + (step ? step : 1) + 4) % 4;
         break;
     case rWaterBias:
         g_opt.water_bias = (g_opt.water_bias + (step ? step : 1) + 5) % 5;
@@ -507,6 +507,19 @@ void debug_install() {
 void debug_release() {
     std::lock_guard lock(g_lock);
     release_rt_unlocked();
+}
+
+void debug_overlay_info(DebugOverlayInfo& out) {
+    out = {};
+    out.frozen = savedata_frozen();
+    std::lock_guard lock(g_lock);
+    out.flying = g_free_fly;
+    out.player_ok = g_snap.player_ok;
+    snprintf(out.map, sizeof out.map, "%s", g_snap.map.c_str());
+    out.pos[0] = g_snap.pos[0], out.pos[1] = g_snap.pos[1], out.pos[2] = g_snap.pos[2];
+    out.yaw_deg = g_snap.yaw_deg;
+    for (int i = 0; i < kCheatCount; i++)
+        if (g_snap.cheats[i]) out.active_cheats++;
 }
 
 bool debug_open() {
@@ -945,9 +958,10 @@ void debug_draw(ID3D11Texture2D* back) {
                       frozen ? tOn : tWarn, true};
                 break;
             case rOverlay: {
-                static const wchar_t* const kOv[3] = {L"Oculta", L"Solo FPS", L"Completa"};
-                ln = {L"Capa de rendimiento en pantalla", L"", kOv[std::clamp(g_opt.overlay, 0, 2)],
-                      L"Muestra arriba a la izquierda los FPS o la gráfica de tiempos, llamadas de dibujo y memoria.", g_opt.overlay ? tOn : tOff, true};
+                static const wchar_t* const kOv[4] = {L"Oculto", L"Solo FPS", L"Completo (izquierda)", L"Completo (derecha)"};
+                ln = {L"Panel de depuración en tiempo real", L"", kOv[std::clamp(g_opt.overlay, 0, 3)],
+                      L"Muestra los FPS o la ventana completa con tiempos, 1% Low, CPU, memoria, D3D11 y mapa (a la derecha no tapa las barras de vida y energía).",
+                      g_opt.overlay ? tOn : tOff, true};
                 break;
             }
             case rWaterBias:
