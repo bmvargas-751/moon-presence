@@ -215,6 +215,7 @@ HLE(int, sceSaveDataSaveIcon, (const char* point, const Icon* icon)) {
     std::lock_guard lock(g_lock);
     int i = slot_of(point);
     if (i < 0) return ERR_NOT_FOUND;
+    if (!icon || !icon->data) return ERR_PARAM;  // #94
     return store(meta(g_mounted[i], L".png"), icon->data, icon->size) ? 0 : ERR_PARAM;
 }
 struct Delete { i32 user; const char* title; const char* dir; u32 unused; u8 reserved[32]; };
@@ -259,8 +260,9 @@ void savedata_exit(const char* why, bool again) {
             else logf("salir (%s): «%s» sigue montada tras 5 s; se sale igual", why, g_mounted[busy].c_str());
             telemetry_close(why);
             if (again) {  // reiniciar (#77): el mismo ejecutable, con la misma línea de órdenes y la misma carpeta
-                std::wstring line = std::wstring(GetCommandLineW()) + L" --resolution " + std::to_wstring(g_opt.next_height * 16 / 9) + L"x" +
-                                    std::to_wstring(g_opt.next_height);
+                std::wstring line = GetCommandLineW();  // sin el --resolution de un reinicio anterior (#94): solo el nuevo
+                if (size_t at = line.rfind(L" --resolution "); at != line.npos && line.find(L' ', at + 14) == line.npos) line.resize(at);
+                line += L" --resolution " + std::to_wstring(g_opt.next_height * 16 / 9) + L"x" + std::to_wstring(g_opt.next_height);
                 STARTUPINFOW si{};
                 si.cb = sizeof si;
                 si.dwFlags = STARTF_USESTDHANDLES;
