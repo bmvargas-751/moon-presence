@@ -1837,3 +1837,15 @@ BB 1.09 (`941f887a…5ae7`), Yharnam central, en el puente (`live.sh zone3`). Me
 | 30 fps (`p30`, 2082 fotogramas) | `0` giros; el punto cae encima `10` y `7` veces |
 | `trip.sh --check --warp --no-draw` | `todo bien` |
 | `trip.sh` y `trip.sh --flip-mode 2` | `todo bien`, `29,9` y `60,0` fps (la primera vuelta a 60 no llegó a viajar, sin caídas; la segunda sí) |
+
+### 2026-12-11 — Prueba larga, quieto, a 4K y 60 fps (#16)
+
+`live.sh zone3 14700 --cheats noattack,nodead --flip-mode 2 --hitches --resolution 3840x2160`, con el personaje quieto en el puente. El usuario la dio por buena a las `2 h 50 min` (`10.191` s) y cerró la ventana; salida limpia, `0` errores en el registro.
+
+| Tramo | fps | Memoria privada | Gráfica | Búferes |
+|---|---|---|---|---|
+| Minutos 1–11 | `59,94` | `11.132` MB | `3.166` MB (carga) | — |
+| Desde la media hora | `60` | `11.100`–`11.194` MB, sin crecer | `1.999` MB, fija | `72.119`, fijo |
+| Últimos 10 min | `59,78` | `11.132` MB | `1.999` MB | `72.119` |
+
+`58` de `10.132` segundos por debajo de `58` fps. La memoria compartida de la gráfica pasó de `262` a `287` MB entre la hora 1 y la 1 h 30, y luego no se movió. Falta la prueba en movimiento (`host/test/endurance.sh`), de madrugada. Datos en `~/bb-work/host/out-test/endurance-4k-60.csv`.
