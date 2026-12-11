@@ -75,6 +75,17 @@ mod win {
             .unwrap_or_else(|_| PathBuf::from(std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\".into())).join(fallback))
     }
 
+    /// La carpeta del port siempre es una «The Hunter's Dream» propia: elegir Documentos o D:\Juegos no instala
+    /// suelto entre otros archivos (y la desinstalación no toca nada ajeno).
+    fn own_folder(dir: &str) -> String {
+        let d = dir.trim().trim_end_matches(['\\', '/']);
+        if d.is_empty() || Path::new(d).file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(APP)) {
+            d.to_string()
+        } else {
+            Path::new(d).join(APP).display().to_string()
+        }
+    }
+
     fn default_target() -> String {
         shell_folder("Personal", "Documents").join(APP).display().to_string()
     }
@@ -241,6 +252,7 @@ mod win {
         }
 
         fn start(&mut self) {
+            self.target = own_folder(&self.target);
             let shared: Shared = Arc::new(Mutex::new(Progress::default()));
             self.progress = Some(shared.clone());
             let plan = self.plan();
@@ -359,12 +371,12 @@ mod win {
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 34.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if secondary(ui, "Cambiar…", 88.0) {
                     if let Some(p) = pick_folder(&self.target) {
-                        self.target = p;
+                        self.target = own_folder(&p);
                     }
                 }
                 ui.add(egui::TextEdit::singleline(&mut self.target).desired_width(ui.available_width()).margin(egui::vec2(8.0, 6.0)));
             });
-            ui.label(RichText::new("Unos 2 GB. El juego no se copia: se lee de su carpeta.").size(12.5).color(DIM));
+            ui.label(RichText::new("Se crea la carpeta The Hunter's Dream. Unos 2 GB: el juego no se copia, se lee de su carpeta.").size(12.5).color(DIM));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.checkbox(&mut self.desktop, "Acceso directo en el escritorio");
