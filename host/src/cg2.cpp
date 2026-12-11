@@ -2488,6 +2488,7 @@ void cg2_install() {
     o_task_run = reinterpret_cast<Fn>(hook_function(0x20512A0, reinterpret_cast<void*>(h_task_run)));  // #18
     cam_install();  // #46
     menu_install();    // los interruptores del posproceso (#44)
+    flags_install();   // --trace-flags (#70)
     direct_install();  // detrás de los demás: cuenta y sigue con el gancho que haya
     gnm_install();
     hooks_seal();

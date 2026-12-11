@@ -8,6 +8,8 @@ Uso: python3 -I tools/flow/flow.py build              lee el juego y deja el ín
      python3 -I tools/flow/flow.py event N [--map M] [--slot S]   el evento en claro, con sus copias
      python3 -I tools/flow/flow.py lot N              qué da un lote de objetos y quién lo da
      python3 -I tools/flow/flow.py talk NOMBRE        una conversación (t210000…) en claro
+     python3 -I tools/flow/flow.py seen ARCHIVO [NOMBRE]   junta un flags-seen.tsv de una prueba con --trace-flags:
+                                                      los indicadores que el código escribe en marcha, también los calculados
 
 Lee el juego instalado (BB_GAME, la misma carpeta que host/run.sh) y el binario plano de
 ~/bb-work/bb. El índice y todo lo que sale va a ~/bb-work/flow: nada del juego en el repo.
@@ -37,6 +39,7 @@ INDEX = os.path.join(OUT, "index.pickle")
 ELF = os.path.join(WORK, "bb", "SPRJ.flat.elf")
 CALLS = os.path.join(WORK, "bb", "calls.txt")
 STARTS = os.path.join(WORK, "bb", "SPRJ.flat.elf.starts.txt")
+SEEN = os.path.join(OUT, "seen.tsv")  # lo que escribió el juego en las pruebas con --trace-flags: vuelta, indicador, estado, prueba
 
 # Funciones del gestor de indicadores (BB 1.09, 941f887a…5ae7): (gestor, indicador, valor).
 # 0x8013cfcc0 lo escribe (la usa la lista de DLC, 0x801fb54d0); 0x8013cfd80 lee sus bits.
@@ -357,16 +360,65 @@ def flag_refs(idx, n):
     return [r for r in idx["refs"] if r[0] <= n <= r[1]]
 
 
+def seen_rows(n):
+    """Lo visto en marcha para el indicador n: [(vuelta, estado, prueba)]."""
+    if not os.path.exists(SEEN):
+        return []
+    out = []
+    with open(SEEN) as fh:
+        for line in fh:
+            p = line.rstrip("\n").split("\t")
+            if len(p) == 4 and p[1] == str(n):
+                out.append((int(p[0], 16), int(p[2]), p[3]))
+    return out
+
+
+def seen_where(idx, back):
+    """De la vuelta de 0x8013cfcc0 a la llamada y su función: si es una llamada directa conocida, la llamada; si no, la vuelta."""
+    sites = {site for site, *_ in idx["code"]}
+    site = back - 5 if back - 5 in sites else None
+    starts = idx.get("starts")
+    if starts is None and os.path.exists(STARTS):
+        starts = idx["starts"] = sorted(int(x.split()[0], 16) for x in open(STARTS) if x.startswith("0x"))
+    fn = starts[bisect.bisect_right(starts, back) - 1] if starts else None
+    at = f"código {site:#x}" if site is not None else f"vuelta {back:#x}"
+    return at + (f" (función {fn:#x}, BB 1.09, 941f887a…5ae7)" if fn is not None else "")
+
+
+def cmd_seen(path, name):
+    """Junta un flags-seen.tsv (vuelta, indicador, estado) en SEEN, sin repetir."""
+    os.makedirs(OUT, exist_ok=True)
+    have = set()
+    if os.path.exists(SEEN):
+        with open(SEEN) as fh:
+            have = {tuple(line.split("\t")[:3]) for line in fh}
+    new = 0
+    with open(path) as src, open(SEEN, "a") as dst:
+        for line in src:
+            if line.startswith("#"):
+                continue
+            p = line.rstrip("\n").split("\t")
+            if len(p) != 3 or tuple(p) in have:
+                continue
+            have.add(tuple(p))
+            dst.write("\t".join(p + [name]) + "\n")
+            new += 1
+    print(f"{new} escrituras nuevas de «{name}»; en total {len(have)}, en {SEEN}")
+
+
 def cmd_flag(idx, n, indent=""):
     rs = flag_refs(idx, n)
+    seen = seen_rows(n)
     events = {e for m in idx["events"].values() for e in m}
     if n in events:
         print(f"{indent}(también es el número de un evento: se enciende cuando ese evento termina)")
     if not rs:
         print(f"{indent}nadie lo toca en eventos, conversaciones, parámetros ni código con número fijo")
-    elif not any(r[3] in ("escribe", "usa") for r in rs):
+    elif not seen and not any(r[3] in ("escribe", "usa") for r in rs):
         print(f"{indent}nadie lo escribe con número a la vista: lo pondrá el código con un número calculado "
-              "o una instrucción de evento que flow.py aún no nombra")
+              "o una instrucción de evento que flow.py aún no nombra; con --trace-flags se ve en marcha")
+    for back, state, run in seen:
+        print(f"{indent}{'escribe':8s} en marcha, {seen_where(idx, back)}: {'encendido' if state else 'apagado'} [{run}]")
     for verb in ("escribe", "usa", "lee"):
         for r in rs:
             if r[3] == verb:
@@ -511,6 +563,9 @@ def main(argv):
     cmd, rest = argv[0], argv[1:]
     if cmd == "build":
         build()
+        return
+    if cmd == "seen":
+        cmd_seen(rest[0], rest[1] if len(rest) > 1 else os.path.basename(os.path.dirname(os.path.abspath(rest[0]))))
         return
     idx = load()
     if cmd == "flag":

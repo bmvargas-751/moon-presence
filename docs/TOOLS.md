@@ -52,7 +52,7 @@ python3 -I tools/rosetta/gxmap.py --mode same --a ~/bb-work/ds3ps4/export --b ~/
 | `tools/inventory/ps4nid.py` | NID de PS4 a partir de un nombre (verificado con 4 NIDs conocidos) |
 | `tools/inventory/ps4elf.py` | SELF en claro → ELF en memoria; imports por biblioteca; `--scan`: SSE4a, TLS, syscall, rdtsc |
 | `tools/inventory/assets.py` | Tipos de archivo de `dvdroot_ps4` por cabecera; anota enlaces rotos |
-| `tools/flow/flow.py` | Flujo del juego (#70): `build` lee eventos, conversaciones, parámetros, mapas, textos y llamadas del código a `~/bb-work/flow`; `text`, `flag`, `entity`, `event`, `lot` y `talk` dicen qué dispara algo y de qué depende |
+| `tools/flow/flow.py` | Flujo del juego (#70): `build` lee eventos, conversaciones, parámetros, mapas, textos y llamadas del código a `~/bb-work/flow`; `text`, `flag`, `entity`, `event`, `lot` y `talk` dicen qué dispara algo y de qué depende; `seen` junta lo que escribió el juego en una prueba con `--trace-flags`, también los indicadores calculados |
 | `tools/rosetta/texutil.py` | Empareja los 2.551 shaders de YEBIS de BB y DS3 PC, con controles barajados |
 | `tools/rosetta/anchors.py` | RTTI, cadenas, `.cpp` y binarios de shader compartidos entre los tres ejecutables |
 | `tools/ghidra/ps4flat.py` | ELF de PS4 → ELF corriente para Ghidra (`0x800000000` + vaddr): relocalizaciones aplicadas, imports con nombre, `.eh_frame` |
@@ -115,6 +115,7 @@ host/run.sh --check --warp --no-draw …   # valida cada dibujo como la capa de 
 host/run.sh --keep-destroyed …      # no suelta lo que el juego destruye ni lo que suelta YEBIS (prueba)
 host/run.sh --monitor 2 …           # la ventana, en el segundo monitor (1 es el principal; los demás, de izquierda a derecha). Las pruebas en vivo abren en el 2
 host/run.sh --twins …               # al cerrar, los gemelos vivos a out/twins.tsv: cuándo nació cada uno, tipo, clase del juego (vtable) y descripción
+host/run.sh --trace-flags …         # cada indicador de evento que escribe el juego, con quién lo llama, a out/flags-seen.tsv; luego flow.py seen (#70)
 host/run.sh --hitches …             # en cada fotograma de más de 60 ms, una línea «tirón:» en el registro: dónde estaban los hilos, dibujos, tiempo
                                     # dentro de los ganchos del host (los que más) y una captura out/slow-T.bmp con su brillo medio; cada 10 s, el host
                                     # por fotograma; y una miniatura por segundo en out/timeline
@@ -186,6 +187,7 @@ host/test/install.sh                # pasa lo probado a lo que se juega, con cop
 | `video.cpp` | Salida de vídeo: refresco de 59,94 Hz y cambios de búfer, sin ventana |
 | `movie.cpp` | Vídeos del juego: `libSceAvPlayer` sobre Media Foundation (H.264 a NV12, AAC 5.1 a estéreo). El fotograma se sube a las texturas del reproductor en `cg2.cpp` |
 | `gnm.cpp` | `libSceGnmDriver` sin GPU de PS4: los envíos no hacen nada, el cambio de búfer va al momento y las marcas que lee la CPU se escriben al grabarse |
+| `flags.cpp` | `--trace-flags` (#70): espía de `0x8013cfcc0`, la función del juego que escribe los indicadores |
 | `savedata.cpp` | Partidas en `~/bb-work/host/user/savedata` |
 | `steps.cpp` | Visor: en qué paso (`Clase::STEP_X`) está cada proceso del motor |
 | `tests.cpp` | `--selftest` |
