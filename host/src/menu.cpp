@@ -37,7 +37,7 @@ const Setting kSettings[kSaved] = {
     {"motion_blur", "desenfoque al girar la cámara: 1 o 0"},
     {"aberration", "efecto de lente en los bordes: 1 o 0"},
     {"background_sound", "sonido en segundo plano: 1 o 0"},
-    {"resolution", "alto de la imagen del juego, en 16:9: 1080 o 1440 (2160, en pruebas); en el menú, solo desde el principal, y reinicia el juego"},
+    {"resolution", "alto de la imagen del juego, en 16:9: 1080, 1440 o 2160; en el menú, solo desde el principal, y reinicia el juego"},
     {"scaling", "ajuste al estirar la ventana: 0, estándar de Windows; 1, nítido del port"},
     {"buttons", "iconos de botones: auto (según el mando), xbox o ps4"},
     {"overlay", "panel de depuración: 0, oculto; 1, solo FPS; 2, completo (izquierda); 3, completo (derecha)"},
@@ -137,7 +137,7 @@ void build() {
     g_all_rows = {
         // Pestaña 0: Pantalla (resolución justo al lado del modo de pantalla)
         {0, L"Modo de pantalla", kWindow, {0, 1}, {L"Pantalla completa", L"Ventana"}},
-        {0, L"Resolución", kRes, {1080, 1440}, {L"1920×1080 (Full HD)", L"2560×1440 (2K)"}},
+        {0, L"Resolución", kRes, {1080, 1440, 2160}, {L"1920×1080 (Full HD)", L"2560×1440 (2K)", L"3840×2160 (4K)"}},
         {0, L"Monitor", kMonitor, screens, screen_names},
         {0, L"Fluidez", kFps, {30, 60}, {L"30 FPS (original)", L"60 FPS"}},
         {0, L"Ajuste al estirar", kScale, {0, 1}, {L"Estándar", L"Nítido"}},
