@@ -1969,7 +1969,7 @@ static void read_shots() {  // con g_imm_lock, en cada Present: las copias que l
             }
             if (!k.camera.empty()) write_later(out_path("camera.txt"), std::vector<u8>(k.camera.begin(), k.camera.end()));  // antes que la imagen
             if (k.name.starts_with("timeline")) write_later(out_path(k.name + ".bmp"), std::move(bmp), 8);  // --hitches: la tira, a 240x135
-            else if (k.name.starts_with("burst")) write_later(out_path(k.name + ".bmp"), std::move(bmp), 4);  // pad.sh … burst: a 480x270
+            else if (k.name.starts_with("burst")) write_later(out_path(k.name + ".bmp"), std::move(bmp), u32(std::max(1, g_opt.burst_shrink)));  // pad.sh … burst: a 480x270 (--burst-shrink)
             else if (k.name.starts_with("recent:")) write_later(widen(k.name.substr(7) + ".bmp"), std::move(bmp), 8, Out::Recent);  // #58: a 240x135
             else write_later(out_path(k.name + ".bmp"), std::move(bmp));
         } else {
@@ -2169,6 +2169,7 @@ static GUEST u64 h_task_run(ARGS) {
             calls = 0, game = 0, t0 = t1;
         }
     }
+    chr_trace_tick(a1 ? *PTR(float, a1 + 8) : 1.0f / 30, g_presents.load() + 1);
     debug_tick(a1 ? *PTR(float, a1 + 8) : 1.0f / 30);
     return o_task_run(PASS);
 }
@@ -2201,6 +2202,31 @@ static void cam_install() {
     code_patch(0x143BA97, k_old, k_new, 9), code_patch(0x143E2B2, t_old, t_new, 8);
     o_cam = reinterpret_cast<CamFn>(hook_function(0x143AC60, reinterpret_cast<void*>(h_cam)));
     logf("cámara: el seguimiento usa el tiempo del fotograma");
+}
+// #74: los enemigos que siguen una ruta suavizan su dirección con las últimas 30 (0x801dbbd00 en BB 1.09, 941f887a…5ae7: anillo
+// en +0x30, escritura en +0x24c, lectura en +0x248, N en +0x250). BB suma una ventana de N·(1/30)/dt entradas; DS3 PS4 (0x801656b80)
+// no mira el dt. A 30 la ventana no pasa de 29. A 60 llega a 58: la lectura se queda quieta mientras la escritura avanza, y cada 30
+// fotogramas las dos coinciden, la suma sale vacía y la dirección a cero. El punto de la ruta cae encima del enemigo, la palanca
+// se queda a cero un fotograma y el grafo lanza un giro parado (602/603): el tirón de los lobos del puente. Solo en ese caso, la
+// lectura avanza una casilla: se suman las 29 anteriores. A 30 no cambia nada (con la ventana por debajo de 30 sale igual).
+typedef GUEST u64 (*RouteRingFn)(u64, u64, u64, u64, u64, u64, __m128, __m128, __m128, __m128, __m128, __m128, __m128, __m128);
+static RouteRingFn o_route_ring;
+static GUEST u64 h_route_ring(u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, __m128 x0, __m128 x1, __m128 x2, __m128 x3, __m128 x4,
+                              __m128 x5, __m128 x6, __m128 x7) {
+    if (g_opt.route_ring_fix) {
+        int w = *PTR(const int, a0 + 0x24C), n = *PTR(const int, a0 + 0x250);
+        int* r = PTR(int, a0 + 0x248);
+        float dt = *PTR(const float, a1 + 8);
+        if (n > 0 && dt > 0 && n * (1.0f / 30) / dt >= 30 && w >= 0 && w < 30 && *r == (w + 1) % 30) {
+            static std::atomic<u32> fixed;
+            *r = (w + 2) % 30;
+            if (fixed++ == 0) logf("rutas: la dirección de los enemigos ya no se queda a cero cada 30 fotogramas (#74)");
+        }
+    }
+    return o_route_ring(a0, a1, a2, a3, a4, a5, x0, x1, x2, x3, x4, x5, x6, x7);
+}
+static void route_ring_install() {
+    o_route_ring = reinterpret_cast<RouteRingFn>(hook_function(0x1DBBD00, reinterpret_cast<void*>(h_route_ring)));
 }
 // Escalado de la imagen (#44). Con «Nítido» y la ventana de otro tamaño que el juego, la cadena toma el tamaño de la ventana y el host
 // escala con Catmull-Rom (16 muestras) en lugar de dejárselo a Windows, que estira con un filtro bilineal. La imagen del juego, el menú y las
@@ -2555,6 +2581,8 @@ void cg2_install() {
     o_movie_draw = reinterpret_cast<Fn>(hook_function(0x28FE7C0, reinterpret_cast<void*>(h_movie_draw)));
     o_task_run = reinterpret_cast<Fn>(hook_function(0x20512A0, reinterpret_cast<void*>(h_task_run)));  // #18
     cam_install();  // #46
+    route_ring_install();  // #74
+    chr_trace_install();  // --chr-trace (#74)
     menu_install();    // los interruptores del posproceso (#44)
     debug_install();   // menú de depuración e indicadores (#76), antes de flags_install para encadenar con hook_spy
     flags_install();   // --trace-flags (#70)

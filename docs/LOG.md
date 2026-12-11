@@ -1820,5 +1820,20 @@ Se rehace `host/src/overlay.cpp` (junto con `telemetry.cpp`, `debug.cpp`, `menu.
 | `--selftest` | `48` comprobaciones, `0` mal (`1,12` s), incluyendo cálculo de `P99`, `1% Low` y estado inicial de escena |
 | Título y Sueño del Cazador (`--check --warp --no-draw --flip-mode 2`) | los modos `1` (`Solo FPS`), `2` (`Completo, izquierda`) y `3` (`Completo, derecha`) verificados en captura (`1920×1080 → 1280×720`): `m21_00_00_00 · -8,2, -6,5, -18,4`, `62` hilos activos, `4.911 MB` PS4, `71.285` búferes y `15.361` shaders sin recortes, `Guardado protegido` en verde, `0` avisos de `CHECK` y `0` caídas |
 
+### 2026-12-11 — El tirón de los lobos del puente a 60 fps (#74)
 
+BB 1.09 (`941f887a…5ae7`), Yharnam central, en el puente (`live.sh zone3`). Medido con las herramientas nuevas (`--chr-watch`, `--chr-spy`, `tools/chr/watch.py`).
 
+- **Qué se ve:** a 60 fps los lobos que patrullan hacen un giro casi parado de 30 fotogramas (animaciones `602`/`603`): de `10` a `17` en 75 s por lobo. A 30 fps, `0`: giran andando (`202`/`203`).
+- **Cadena, medida hacia atrás:** el giro lo lanza el grafo de Havok (`c1000.hkb`) cuando `MoveSpeedLevel` cae a `0` un fotograma (unas `145` veces en 80 s a 60, `0` a 30). Esa variable es la longitud de la palanca de la IA (`0x801a18bf0`), que queda a cero porque el punto objetivo (`controlador+0x1c0`, copiado en `0x80129042a` del gestor de rutas) cae encima del lobo. El gestor (`0x801234750`) copia el punto del seguidor de caminos (`+0xf8`, `+0xe0`, en `0x801234f35`), y el seguidor (`0x8012389d0`) lo pone a la posición del lobo cuando su dirección suavizada (`+0x210`) vale cero. Esa dirección la escribe `0x801dbc4c1`, en `0x801dbbd00`.
+- **Causa (`0x801dbbd00`):** suaviza la dirección con un anillo de `30` entradas y suma una ventana de `N·(1/30)/dt` (`N` en `+0x250`, constante `0x804928e98`). DS3 PS4 (`0x801656b80`) tiene el mismo anillo sin el dt. A 30 fps la ventana no pasa de `29`; a 60 llega a `58`: la lectura (`+0x248`) se queda quieta mientras la escritura (`+0x24c`) avanza, y cada `30` fotogramas coinciden y la suma sale vacía. Con un gancho: `N 29`, `dt 16,67` ms, ventana `58`.
+- **Arreglo (`route_ring_fix`, por defecto; `--route-ring-off` lo quita):** solo en ese caso la lectura avanza una casilla y se suman las `29` anteriores. A 30 no cambia nada.
+- **Descartado:** la física de los personajes con el tiempo del fotograma (`0x80180df90`, `0x801811040`, `0x801811650`) y la IA en uno de cada dos fotogramas: sin efecto en el tirón, se quitan.
+
+| Prueba | Resultado |
+|---|---|
+| 60 fps sin el arreglo (`p60`, 4234 fotogramas, 2 lobos) | `10` y `11` giros `602`/`603`; el punto cae encima `115` y `126` veces |
+| 60 fps con el arreglo (`fix60`, 3034 fotogramas, 2 lobos) | `0` y `0` giros; el punto cae encima `4` y `8` veces (final de ruta) |
+| 30 fps (`p30`, 2082 fotogramas) | `0` giros; el punto cae encima `10` y `7` veces |
+| `trip.sh --check --warp --no-draw` | `todo bien` |
+| `trip.sh` y `trip.sh --flip-mode 2` | `todo bien`, `29,9` y `60,0` fps (la primera vuelta a 60 no llegó a viajar, sin caídas; la segunda sí) |

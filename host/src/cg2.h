@@ -115,6 +115,8 @@ void menu_draw(ID3D11Texture2D* back);   // menu.cpp: el menú de opciones, enci
 void menu_release();                     // suelta la superficie Direct2D del menú antes de ResizeBuffers
 void menu_install();
 void debug_install();                    // debug.cpp (#76): menú de depuración y registro de indicadores
+void chr_trace_tick(float dt, u32 present);
+void chr_trace_install();           // chrtrace.cpp, --chr-trace (#74)
 void debug_tick(float dt);               // en el hilo principal del juego (h_task_run): aplica saltos, vuelo e indicadores
 void debug_draw(ID3D11Texture2D* back);
 void debug_release();
