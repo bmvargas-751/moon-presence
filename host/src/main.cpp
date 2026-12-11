@@ -183,6 +183,12 @@ static const Option kOptions[] = {
              if (unsigned long n = wcstoul(p, const_cast<wchar_t**>(&e), 10); n < 64 && e != p) g_opt.null_srvs |= 1ull << n;
              else fatal("--null-srv: números de 0 a 63 separados por comas");
      }},
+    {L"--route-ring-off", Arg::Flag, nullptr, "deja el suavizado de las rutas de los enemigos como en el original: a 60 fps se queda a cero cada 30 fotogramas (#74)", [](auto&) { g_opt.route_ring_fix = false; }},
+    {L"--cheats", Arg::Text, "LISTA", "interruptores del menú de depuración desde el arranque: nodead, exterminate, nostamina, nogoods, hide, silence, aifreeze, noattack, nomove, allnodead (pruebas)", [](auto& v) { g_opt.cheats = narrow(v); }},
+    {L"--burst-shrink", Arg::Int, "N", "la ráfaga de pad.sh … burst, reducida a 1/N (por defecto 4, 480x270)", [](auto& v) { g_opt.burst_shrink = whole(v); }},
+    {L"--chr-watch", Arg::Flag, nullptr, "en cada fotograma, la memoria de los enemigos a menos de 40 m (IA, personaje y módulos), a OUT\\chrwatch.bin; se lee con tools/chr/watch.py (depuración)", [](auto&) { g_opt.chr_watch = true; }},
+    {L"--chr-spy", Arg::Flag, nullptr, "vigía por hardware sobre un lobo que anda (quién escribe dos campos de su ruta, con la pila) y los grafos de Havok, al registro (depuración del #74)", [](auto&) { g_opt.chr_spy = true; }},
+    {L"--chr-trace", Arg::Flag, nullptr, "en cada fotograma, la posición de los personajes cercanos, a OUT\\chr.csv (depuración)", [](auto&) { g_opt.chr_trace = true; }},
     {L"--all-visible", Arg::Flag, nullptr, "las consultas de visibilidad dicen siempre «visible» (prueba)", [](auto&) { g_opt.all_visible = true; }},
     {L"--all-targets", Arg::Flag, nullptr, "pone también los destinos a los que el PS no escribe (sin la opción se quitan, como en GCN: #54, #62)", [](auto&) { g_opt.idle_targets = false; }},
     {L"--ring-discard", Arg::Flag, nullptr, "descarta cada anillo de vértices la primera vez que lo escribe una lista diferida (prueba del #54)", [](auto&) { g_opt.ring_discard = true; }},

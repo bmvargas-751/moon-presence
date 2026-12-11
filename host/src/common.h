@@ -81,7 +81,13 @@ struct Options {
     bool twins = false;        // depuración: al cerrar, los gemelos vivos a out/twins.tsv
     bool census = false;       // depuración: cada 60 s, la memoria del host por tamaños a out/census-N.tsv
     bool hitches = false;      // depuración: en cada fotograma de más de 60 ms, dónde estaba el hilo que presenta
+    std::string cheats;        // pruebas: interruptores del menú de depuración desde el arranque, «nodead,noattack» (debug.cpp)
+    int burst_shrink = 4;      // pad.sh … burst: cada fotograma, reducido a 1/N (4: 480x270)
+    bool chr_watch = false;    // depuración: la memoria de los enemigos cercanos en cada fotograma, a out/chrwatch.bin (#74)
+    bool chr_spy = false;      // depuración: vigía por hardware en dos campos de un lobo que anda (#74)
+    bool chr_trace = false;    // depuración: en cada fotograma, la posición de los personajes cercanos, a out/chr.csv (#74)
     bool trace_flags = false;  // pruebas: cada indicador de evento que escribe el juego, con quién lo llama, a out/flags-seen.tsv (#70)
+    bool route_ring_fix = true;  // #74: la dirección de las rutas no se queda a cero cada 30 fotogramas a 60; --route-ring-off la deja
     int flip_mode = -1;        // el modo de volcado del juego (Game.FlipMode): 2 = 60 fps (#18)
     bool profile = false;      // depuración: cada 10 ms, dónde están los hilos del juego que no esperan, a out/profile.tsv; y en los tirones, todos (profile-slow.tsv)
     bool gpu_marks = false;    // depuración: una señal de la GPU tras cada dibujo; si se cae, dice por dónde iba

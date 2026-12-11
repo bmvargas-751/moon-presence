@@ -624,6 +624,14 @@ void debug_tick(float dt) {
         pad = g_fly_pad, inspect_id = g_inspect_flag;
     }
 
+    if (!g_opt.cheats.empty()) {  // --cheats: los interruptores del menú, puestos desde el arranque (pruebas, #74)
+        static const char* names[kCheatCount] = {"nodead", "exterminate", "nostamina", "nogoods", "hide", "silence", "aifreeze", "noattack", "nomove", "allnodead"};
+        static u32 told;
+        for (int i = 0; i < kCheatCount; i++)
+            if (("," + g_opt.cheats + ",").find("," + std::string(names[i]) + ",") != std::string::npos && valid_ptr(*PTR(u64, base + kRvaWorldDbg)) &&
+                !*PTR(u8, base + kCheatRva[i]))
+                apply_cheat_byte(base, i, true), told++ < 20 ? logf("debug: --cheats %s", names[i]) : void();
+    }
     PlayerPtrs p = resolve_player(mod);
     u64 ev_guard = *PTR(u64, base + kRvaEventGuard);
     u64 ev_mgr = ev_guard ? *PTR(u64, base + kRvaEventMan) : 0;

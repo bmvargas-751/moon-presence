@@ -168,6 +168,8 @@ python3 -I host/test/walk.py -200.6,210   # lleva al personaje a ese punto (x,z)
 host/test/live.sh dream 1200        # abre en vivo la partida del Sueño; «new», sin datos de guardado
 host/test/live.sh zone2 open        # sin límite y con sonido, para que el usuario la coja con el mando; BB_OUT=…/out-test host/watch.sh la sigue
 COLS=4 host/test/step.sh "w - 800" "- cross 150" "- - 300 90 0"   # mueve, pulsa, gira; capturas en out-test/live.png
+host/test/live.sh zone3 80 --chr-watch --flip-mode 2   # en el puente de Yharnam central, con los lobos (user-zone3)
+python3 -I tools/chr/watch.py out-test/chrwatch.bin --series 7:0xcc   # la memoria de cada enemigo, fotograma a fotograma: aquí, su animación
 host/test/close.sh                  # cierra la prueba como quien cierra la ventana; si no responde, a la fuerza
 host/test/install.sh                # pasa lo probado a lo que se juega, con copia de lo anterior
 ```
@@ -194,6 +196,7 @@ host/test/install.sh                # pasa lo probado a lo que se juega, con cop
 | `flags.cpp` | `--trace-flags` (#70): espía de `0x8013cfcc0`, la función del juego que escribe los indicadores |
 | `savedata.cpp` | Partidas en `~/bb-work/host/user/savedata` |
 | `steps.cpp` | Visor: en qué paso (`Clase::STEP_X`) está cada proceso del motor |
+| `chrtrace.cpp` | Enemigos por dentro (#74): `--chr-trace` (posiciones a `chr.csv`), `--chr-watch` (la memoria de los enemigos a menos de 40 m en cada fotograma: IA, personaje, módulos, palanca, ruta y las variables de su grafo de Havok, a `chrwatch.bin`) y `--chr-spy` (vigía por hardware con la pila de quien escribe). `--cheats` pone desde el arranque los interruptores del menú de depuración (`noattack`, `aifreeze`…) |
 | `tests.cpp` | `--selftest` |
 | `low.cpp` | Memoria por debajo de 1 TB para lo que recibe el juego |
 
