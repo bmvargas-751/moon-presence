@@ -233,10 +233,41 @@ static void read_options(int argc, wchar_t** argv, bool early) {
     }
 }
 
+// #93: sin opciones, como lo abre el acceso directo del instalador. Las rutas salen de thd.ini, junto al ejecutable
+// (game=, patch=, dlc=, una por línea, en UTF-8); módulos, registro y partidas, en carpetas junto a él.
+static std::vector<std::wstring> installed_args() {
+    wchar_t exe[MAX_PATH];
+    std::wstring dir(exe, GetModuleFileNameW(nullptr, exe, MAX_PATH));
+    dir.resize(dir.rfind(L'\\'));
+    std::vector<std::wstring> args = {L"bbnative", L"--play", L"--modules", dir + L"\\modules", L"--out", dir + L"\\out",
+                                      L"--user", dir + L"\\user"};
+    FILE* f = _wfopen((dir + L"\\thd.ini").c_str(), L"rb");
+    if (!f) fatal("falta %ls\\thd.ini: vuelve a abrir Setup.exe para instalar", dir.c_str());
+    char line[2048];
+    while (fgets(line, sizeof line, f)) {
+        std::string l(line);
+        while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+        size_t eq = l.find('=');
+        if (eq == l.npos) continue;
+        std::string key = l.substr(0, eq), value = l.substr(eq + 1);
+        if (value.empty()) continue;
+        if (key == "game" || key == "patch" || key == "dlc") args.push_back(L"--" + widen(key)), args.push_back(widen(value));
+    }
+    fclose(f);
+    return args;
+}
+
 int wmain(int argc, wchar_t** argv) {
     low_init();
     memory_init();
     SetConsoleOutputCP(CP_UTF8);
+    std::vector<std::wstring> installed;
+    std::vector<wchar_t*> installed_argv;
+    if (argc == 1) {
+        installed = installed_args();
+        for (auto& a : installed) installed_argv.push_back(a.data());
+        argc = int(installed_argv.size()), argv = installed_argv.data();
+    }
     read_options(argc, argv, true);
     if (g_opt.play && g_opt.settings.empty()) {  // al jugar, junto al ejecutable
         wchar_t exe[MAX_PATH];

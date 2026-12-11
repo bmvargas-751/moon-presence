@@ -204,6 +204,56 @@ void* find_host_symbol(std::string_view name) {
     return it == host_symbols().end() ? nullptr : it->second;
 }
 
+// NID de PS4: base64 de los 8 primeros bytes de SHA-1(nombre + sufijo), con '+' y '-'. Los .bbm del instalador
+// (setup/, #93) traen solo el NID; el nombre se sabe de las funciones que implementa el host.
+static std::string nid_of(const std::string& name) {
+    static constexpr u8 suffix[16] = {0x51, 0x8D, 0x64, 0xA6, 0x35, 0xDE, 0xD8, 0xC1, 0xE6, 0xB0, 0x39, 0xB1, 0xC3, 0xE5, 0x52, 0x30};
+    std::vector<u8> m(name.begin(), name.end());
+    m.insert(m.end(), suffix, suffix + 16);
+    const u64 bits = u64(m.size()) * 8;
+    m.push_back(0x80);
+    while (m.size() % 64 != 56) m.push_back(0);
+    for (int i = 7; i >= 0; i--) m.push_back(u8(bits >> (i * 8)));
+    u32 h[5] = {0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0};
+    auto rol = [](u32 x, int n) { return x << n | x >> (32 - n); };
+    for (size_t at = 0; at < m.size(); at += 64) {
+        u32 w[80];
+        for (int i = 0; i < 16; i++) w[i] = u32(m[at + 4 * i]) << 24 | u32(m[at + 4 * i + 1]) << 16 | u32(m[at + 4 * i + 2]) << 8 | m[at + 4 * i + 3];
+        for (int i = 16; i < 80; i++) w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+        u32 a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+        for (int i = 0; i < 80; i++) {
+            u32 f = i < 20 ? (b & c) | (~b & d) : i < 40 ? b ^ c ^ d : i < 60 ? (b & c) | (b & d) | (c & d) : b ^ c ^ d;
+            u32 k = i < 20 ? 0x5A827999 : i < 40 ? 0x6ED9EBA1 : i < 60 ? 0x8F1BBCDC : 0xCA62C1D6;
+            u32 t = rol(a, 5) + f + e + k + w[i];
+            e = d, d = c, c = rol(b, 30), b = a, a = t;
+        }
+        h[0] += a, h[1] += b, h[2] += c, h[3] += d, h[4] += e;
+    }
+    // los 8 primeros bytes, leídos como u64 little-endian y escritos big-endian: el orden queda invertido
+    u8 v[8];
+    for (int i = 0; i < 8; i++) v[i] = u8(h[(7 - i) / 4] >> (24 - 8 * ((7 - i) % 4)));
+    static constexpr char abc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-";
+    std::string out;
+    for (int i = 0; i < 8; i += 3) {
+        u32 n = u32(v[i]) << 16 | (i + 1 < 8 ? u32(v[i + 1]) << 8 : 0) | (i + 2 < 8 ? v[i + 2] : 0);
+        int chars = i + 2 < 8 ? 4 : i + 1 < 8 ? 3 : 2;
+        for (int j = 0; j < chars; j++) out += abc[(n >> (18 - 6 * j)) & 63];
+    }
+    return out;
+}
+
+// El nombre de la función del host con ese NID, o "" si el host no la implementa.
+static const std::string& host_name_of_nid(std::string_view nid) {
+    static const auto table = [] {
+        std::unordered_map<std::string, std::string> t;
+        for (auto& [name, _] : host_symbols()) t.emplace(nid_of(name), name);
+        return t;
+    }();
+    static const std::string none;
+    auto it = table.find(std::string(nid));
+    return it == table.end() ? none : it->second;
+}
+
 void load_modules() {
     u64 next = kModuleBase;
     for (const char* name : {"eboot", "libc", "libSceFios2"}) map_module(name, next);
@@ -229,6 +279,7 @@ void load_modules() {
         for (u32 i = 0; i < l->head->nimport; i++) {
             const FileImport& fi = l->imports[i];
             std::string_view nid = l->strings + fi.nid, lib = l->strings + fi.lib, name = l->strings + fi.name;
+            if (name.empty()) name = host_name_of_nid(nid);
             if (name.empty()) name = nid;
             auto it = exports.find(nid);
             if (it != exports.end() && lib != "libkernel" && lib != "libScePosix") {
