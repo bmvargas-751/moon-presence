@@ -1,11 +1,11 @@
 #!/bin/bash
 # Resistencia en movimiento (#16): vueltas de unos 3 min durante HOURS horas (4 por defecto), con la partida del Sueño.
-# Cada vuelta: de la clínica al Sueño por la lámpara y de vuelta por la lápida (dos cargas), anda hacia la bestia
-# atacando y rodando hasta que lo mata (otra carga), y apunta la telemetría en la lámpara: siempre en el mismo sitio,
-# para comparar los recursos al volver a la misma zona.
-# Uso: HOURS=4 host/test/endurance.sh [opciones de bbnative]      tabla: out-test/endurance.csv
+# Al empezar, del Sueño a la clínica por la lápida. Cada vuelta: anda hacia la bestia atacando y rodando hasta que lo
+# mata, reaparece en la lámpara (una carga) y apunta ahí la telemetría: siempre en el mismo sitio, para comparar los
+# recursos al volver a la misma zona. La lámpara no se usa: llegar a ella y elegir «Sí» no sale fiable (#16).
+# Uso: HOURS=4 host/test/endurance.sh [opciones de bbnative]; MINUTES=10 para una prueba corta      tabla: out-test/endurance.csv
 here=$(dirname "$0"); . "$here/env.sh"
-hours=${HOURS:-4}
+mins=${MINUTES:-$((${HOURS:-4} * 60))}
 table=$BB_OUT/endurance.csv
 bad() { grep -aq "$gone\|== FALLO" "$log"; }
 fail() { echo "MAL: $1 (vuelta $lap)"; "$here/close.sh"; exit 1; }
@@ -28,7 +28,7 @@ to_clinic() {  # desde la llegada al Sueño, como trip.sh: a la lápida y a la c
     go "- - 12000"
 }
 lap=0
-"$here/close.sh" && "$here/live.sh" dream $((hours * 3600 + 600)) "$@" || exit 1
+"$here/close.sh" && "$here/live.sh" dream $((mins * 60 + 600)) "$@" || exit 1
 loaded() { grep -aq 'm21_00_00_00.msb' "$log"; }
 for _ in 1 2 3; do  # si el título se come una pulsación, otra
     for _ in $(seq 15); do loaded && break 2; nap 1; done
@@ -37,17 +37,11 @@ done
 for _ in $(seq 30); do loaded && break; nap 1; done; nap 15
 to_clinic
 echo "lap,$(head -1 "$BB_OUT/telemetry.csv")" > "$table"
-end=$((SECONDS + hours * 3600))
+end=$((SECONDS + mins * 60))
 while [ $SECONDS -lt $end ]; do
     lap=$((lap + 1))
     go "- - 10000"
     echo "$lap,$(tail -1 "$BB_OUT/telemetry.csv")" >> "$table"
-    # Lámpara: «Regresar al sueño del cazador» y, en el Sueño, otra vez a la clínica
-    before=$(loads)
-    go "- cross 150" "- - 1500" "- cross 150" "- - 3000"
-    wait_load "$before" || fail "la lámpara no lleva al Sueño"
-    go "- - 10000"
-    to_clinic
     # Hacia la bestia, con golpes y volteretas, hasta que lo mata
     before=$(loads)
     python3 -I "$here/walk.py" -198,164.5 -194,165 >/dev/null

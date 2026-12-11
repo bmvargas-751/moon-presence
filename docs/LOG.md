@@ -1849,3 +1849,16 @@ BB 1.09 (`941f887a…5ae7`), Yharnam central, en el puente (`live.sh zone3`). Me
 | Últimos 10 min | `59,78` | `11.132` MB | `1.999` MB | `72.119` |
 
 `58` de `10.132` segundos por debajo de `58` fps. La memoria compartida de la gráfica pasó de `262` a `287` MB entre la hora 1 y la 1 h 30, y luego no se movió. Falta la prueba en movimiento (`host/test/endurance.sh`), de madrugada. Datos en `~/bb-work/host/out-test/endurance-4k-60.csv`.
+
+### 2026-12-11 — Prueba en movimiento, corta (#16)
+
+`host/test/endurance.sh` (`MINUTES=12`, `1080p`, `30` fps): del Sueño a la clínica una vez y, en cada vuelta, hacia la bestia con golpes y volteretas hasta morir; telemetría en la lámpara al reaparecer. La lámpara no se usa: tras cuatro intentos (acercarse, «Sí» en «¿Regresar al sueño del cazador?»), la posición y la cámara cambian entre llegar del Sueño y reaparecer, y no sale fiable. Rodeo anotado en el #16.
+
+| De la vuelta 3 a la 9 | Por vuelta |
+|---|---|
+| Memoria privada | `+60,8` MB (`8.754` → `9.119`) |
+| Memoria del juego (PS4) | `0` (`4.911` MB) |
+| Gráfica, búferes, shaders | `0` |
+| Texturas, vistas | `−4`, `−1` |
+
+`9` vueltas sin fallos; un tirón de `372` ms en la vuelta 8. La memoria privada que crece es del host, no del juego: la prueba de madrugada dirá si se estabiliza.
