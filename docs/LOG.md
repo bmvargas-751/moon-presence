@@ -1837,3 +1837,16 @@ BB 1.09 (`941f887a…5ae7`), Yharnam central, en el puente (`live.sh zone3`). Me
 | 30 fps (`p30`, 2082 fotogramas) | `0` giros; el punto cae encima `10` y `7` veces |
 | `trip.sh --check --warp --no-draw` | `todo bien` |
 | `trip.sh` y `trip.sh --flip-mode 2` | `todo bien`, `29,9` y `60,0` fps (la primera vuelta a 60 no llegó a viajar, sin caídas; la segunda sí) |
+
+### 2026-12-11 — Revisión del host (#94)
+
+- `hook.cpp`: el desplazamiento de 4 bytes tras un SIB con base 5 y `mod` 0 se cuenta al copiar instrucciones; si se acaba el sitio de puentes (`0x30000`) o de datos (`0x10000`), `fatal` en vez de escribir fuera.
+- `files.cpp`: cada archivo abierto se retiene (`shared_ptr`) mientras se lee o escribe, con su candado, y se cierra al soltarlo; `pread`/`pwrite` ya no mueven la posición compartida.
+- `savedata.cpp`: icono nulo, `ERR_PARAM`; al reiniciar por la resolución no se repite `--resolution`.
+- `--chr-spy`: se vuelve a armar cada `600` fotogramas, para los hilos nuevos (antes solo vigilaba los que había al armarlo), en el primer enemigo que anda; `--chr-spy-at R:OFF,…` elige los campos.
+
+| Prueba | Resultado |
+|---|---|
+| `--selftest` | sin fallos |
+| `trip.sh --check --warp --no-draw` | `todo bien`, `0` caídas |
+| `trip.sh` | `todo bien`, `30,0` fps |
