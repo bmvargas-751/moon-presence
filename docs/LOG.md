@@ -1724,6 +1724,20 @@ El usuario quería cambiar la resolución sin cerrar el juego. Cambiarla en marc
 | El usuario con la gráfica (`live.sh same open --settings`) | en partida, bloqueada; al volver al menú principal, libre; 2560×1440 y A: el juego se reinicia solo a 2560×1440 |
 | El usuario, con el ejecutable instalado | en la pantalla de carga también sale bloqueada |
 
+### 2026-12-11 — Con WARP, la prueba se caía al entrar en la partida (#80)
+
+Salió al medir el #22: `FALLO 0xc0000005 en D3D10Warp.dll+0xdc331`, en `GXRenderThread`, justo después de `iconos: Direct2D sobre WARP listo`. Solo pasa cuando el juego elige iconos de Xbox: entonces los iconos del #64 preparan Direct2D sobre un dispositivo WARP propio, y el juego también corre sobre WARP. Con la gráfica no se ha visto.
+
+No era la bandera `D3D11_CREATE_DEVICE_SINGLETHREADED`: sin ella se cae igual con `--buttons xbox`. Las pruebas sin la bandera que habían salido bien no llegaron a preparar Direct2D. Rodeo: con `--warp`, que solo se usa en las pruebas, los iconos no preparan Direct2D y los de Xbox no se dibujan.
+
+| Prueba | Resultado |
+|---|---|
+| `live.sh zone 120 --check --warp --no-draw --buttons xbox`, ejecutable instalado | `1` caída |
+| Lo mismo, sin la bandera | `1` caída |
+| Lo mismo, con el rodeo | `0` caídas |
+| `trip.sh --check --warp --no-draw --buttons xbox`, con el rodeo | todo bien |
+| `--selftest` | `35` comprobaciones, `0` mal |
+
 ### 2026-12-11 — Mapa del flujo: los indicadores que el código calcula, vistos en marcha (#70)
 
 Faltaban los indicadores que el código escribe con un número calculado: en el binario no se lee el número. Ahora se miden en marcha:
