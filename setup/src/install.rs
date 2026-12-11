@@ -109,3 +109,52 @@ pub fn remove(target: &Path, saves: bool) -> Vec<String> {
     }
     failed
 }
+
+/// Compila una carpeta de HLSL (list.tsv) a un .pak: en Windows, bbfxc.exe. Recibe el avance de 0 a 1.
+pub type Compile<'a> = &'a dyn Fn(&Path, &Path, &mut dyn FnMut(f32)) -> Result<String, String>;
+
+/// Los shaders del juego, para la tarjeta gráfica del jugador: se traducen (tools/shaders, en Rust) y se compilan.
+/// shaders.pak (los del juego), eboot.pak (Scaleform y CoreGraphics2) y yebis-only.pak (posproceso, solo de BB).
+pub fn shaders(plan: &Plan, p: &Shared, compile: Compile) -> Result<(), String> {
+    use crate::shader;
+    let (base, span) = (p.lock().unwrap().fraction, 0.8f32);
+    let set = |x: f32, step: Option<String>| {
+        let mut g = p.lock().unwrap();
+        g.fraction = base + span * x;
+        if let Some(s) = step {
+            g.step = s.clone();
+            g.log.push(s);
+        }
+    };
+    let work = plan.target.join("shaders-work");
+    let file = fs::read(eboot_of(plan)).map_err(|e| format!("eboot.bin: {e}"))?;
+    let elf = check::unself(&file).map_err(|e| e.explain())?;
+    let mut dirs = Vec::new();
+    if let Some(patch) = &plan.patch {
+        dirs.push(patch.join("dvdroot_ps4/shader"));
+    }
+    dirs.push(plan.game.join("dvdroot_ps4/shader"));
+    let groups: [(&str, &str, Vec<(String, Vec<u8>)>, bool); 3] = [
+        ("game", "shaders.pak", shader::game_shaders(&dirs)?, false),
+        ("eboot", "eboot.pak", shader::embedded(&elf), false),
+        ("yebis", "yebis-only.pak", shader::yebis_archive(&elf)?.into_iter().collect(), true),
+    ];
+    set(0.0, Some("Traduciendo los shaders del juego".into()));
+    let total: usize = groups.iter().map(|g| g.2.len()).sum();
+    let mut done = 0;
+    for (name, _, items, yebis) in &groups {
+        let (good, bad) = shader::translate_all(items, &work.join(name), *yebis, &mut |n, _| set(0.1 * (done + n) as f32 / total as f32, None))?;
+        done += items.len();
+        p.lock().unwrap().log.push(format!("  {name}: {good} traducidos{}", if bad.is_empty() { String::new() } else { format!(", {} sin traducir", bad.len()) }));
+    }
+    let mut at = 0.1;
+    for (name, pak, items, _) in &groups {
+        let w = 0.9 * items.len() as f32 / total as f32;
+        set(at, Some(format!("Compilando los shaders para tu tarjeta gráfica ({name})")));
+        let msg = compile(&work.join(name), &plan.target.join("modules").join(pak), &mut |x| set(at + w * x.clamp(0.0, 1.0), None))?;
+        p.lock().unwrap().log.push(format!("  {msg}"));
+        at += w;
+    }
+    let _ = fs::remove_dir_all(&work);
+    Ok(())
+}

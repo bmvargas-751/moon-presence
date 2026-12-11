@@ -543,17 +543,49 @@ mod win {
     }
 }
 
-/// Los shaders del juego, traducidos y compilados en el PC del jugador. Pendiente de pasar a Rust (#93).
+/// Los shaders del juego, traducidos y compilados en el PC del jugador.
 #[cfg(windows)]
-fn shaders_step(plan: &thd::install::Plan, _: &thd::install::Shared) -> Result<(), String> {
+fn shaders_step(plan: &thd::install::Plan, p: &thd::install::Shared) -> Result<(), String> {
     if let Some(dir) = win::SHADERS_FROM.lock().unwrap().clone() {
         // pruebas: los .pak ya hechos en otra carpeta
-        for pak in ["shaders.pak", "eboot.pak", "yebis-only.pak", "yebis.pak", "yebis-bb.pak"] {
+        for pak in ["shaders.pak", "eboot.pak", "yebis-only.pak"] {
             if dir.join(pak).exists() {
                 std::fs::copy(dir.join(pak), plan.target.join("modules").join(pak)).map_err(|e| format!("{pak}: {e}"))?;
             }
         }
         return Ok(());
     }
-    Err("la traducción de los shaders aún no está en Setup.exe (versión de desarrollo)".into())
+    let bbfxc = plan.target.join("bbfxc.exe");
+    thd::install::shaders(plan, p, &|dir, pak, progress| bbfxc_run(&bbfxc, dir, pak, progress))
+}
+
+/// bbfxc.exe CARPETA SALIDA.pak, sin ventana. Escribe «N de M, S s» cada 500 shaders y al final un resumen.
+#[cfg(windows)]
+fn bbfxc_run(exe: &std::path::Path, dir: &std::path::Path, pak: &std::path::Path, progress: &mut dyn FnMut(f32)) -> Result<String, String> {
+    use std::io::BufRead;
+    use std::os::windows::process::CommandExt;
+    let total = std::fs::read_to_string(dir.join("list.tsv")).map(|t| t.lines().count()).unwrap_or(1).max(1);
+    let mut child = std::process::Command::new(exe)
+        .arg(dir).arg(pak)
+        .stdout(std::process::Stdio::piped())
+        .creation_flags(0x0800_0000)
+        .spawn().map_err(|e| format!("bbfxc.exe: {e}"))?;
+    let (mut last, mut summary) = (String::new(), String::new());
+    for line in std::io::BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
+        if line.contains("compilados") {
+            summary = line.clone();
+        } else if let Some(n) = line.split(" de ").next().and_then(|n| n.trim().parse::<usize>().ok()) {
+            progress(n as f32 / total as f32);
+        }
+        last = line;
+    }
+    if !summary.is_empty() {
+        last = summary;
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if !status.success() || !pak.exists() {
+        return Err(format!("no se pudieron compilar los shaders: {last}"));
+    }
+    progress(1.0);
+    Ok(last)
 }

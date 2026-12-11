@@ -239,7 +239,8 @@ static std::vector<std::wstring> installed_args() {
     wchar_t exe[MAX_PATH];
     std::wstring dir(exe, GetModuleFileNameW(nullptr, exe, MAX_PATH));
     dir.resize(dir.rfind(L'\\'));
-    std::vector<std::wstring> args = {L"bbnative", L"--play", L"--modules", dir + L"\\modules", L"--out", dir + L"\\out",
+    // --yebis-bb: el posproceso con los shaders de BB que traduce Setup.exe (yebis-only.pak), sin nada de DS3
+    std::vector<std::wstring> args = {L"bbnative", L"--play", L"--yebis-bb", L"--modules", dir + L"\\modules", L"--out", dir + L"\\out",
                                       L"--user", dir + L"\\user"};
     FILE* f = _wfopen((dir + L"\\thd.ini").c_str(), L"rb");
     if (!f) fatal("falta %ls\\thd.ini: vuelve a abrir Setup.exe para instalar", dir.c_str());
@@ -264,6 +265,7 @@ int wmain(int argc, wchar_t** argv) {
     std::vector<std::wstring> installed;
     std::vector<wchar_t*> installed_argv;
     if (argc == 1) {
+        FreeConsole();  // abierto desde el acceso directo: sin la ventana de la consola; el registro va a out\\run.log
         installed = installed_args();
         for (auto& a : installed) installed_argv.push_back(a.data());
         argc = int(installed_argv.size()), argv = installed_argv.data();

@@ -73,10 +73,21 @@ pub fn bnd4(data: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
 }
 
 /// Los shaders de dvdroot_ps4/shader, sin repetir, con el nombre que les da unpack.py (sha1.ext), en orden.
-pub fn game_shaders(shader_dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let mut packs: Vec<_> = std::fs::read_dir(shader_dir).map_err(|e| format!("{}: {e}", shader_dir.display()))?
-        .flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().contains(".shaderbnd"))).collect();
-    packs.sort();
+/// Con varias carpetas (la de la actualización primero), cada paquete se toma de la primera que lo tenga.
+pub fn game_shaders(dirs: &[std::path::PathBuf]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut by_name = BTreeMap::new();
+    for dir in dirs.iter().filter(|d| d.is_dir()) {
+        for e in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.contains(".shaderbnd") {
+                by_name.entry(n).or_insert(e.path());
+            }
+        }
+    }
+    if by_name.is_empty() {
+        return Err("no hay shaders en dvdroot_ps4/shader".into());
+    }
+    let packs: Vec<_> = by_name.into_values().collect();
     let mut seen = BTreeMap::new();
     for p in packs {
         let data = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;

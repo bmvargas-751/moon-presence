@@ -10,7 +10,7 @@ fn main() {
     let t = Instant::now();
     let elf = thd::check::unself(&std::fs::read(game.join("eboot.bin")).unwrap()).map_err(|e| e.explain()).unwrap();
     let groups: Vec<(&str, Vec<(String, Vec<u8>)>, bool)> = vec![
-        ("game", shader::game_shaders(&game.join("dvdroot_ps4/shader")).unwrap(), false),
+        ("game", shader::game_shaders(&[game.join("dvdroot_ps4/shader")]).unwrap(), false),
         ("eboot", shader::embedded(&elf), false),
         ("yebis", shader::yebis_archive(&elf).unwrap().into_iter().collect(), true),
     ];
