@@ -1,6 +1,6 @@
 # Estado
 
-Actualizado: 2026-12-09. Se juega del título al Sueño del Cazador, también con partida nueva y su introducción, en D3D11, a `30` o `60` fps, con sonido, mando, guardado y un menú de opciones propio (Back + Start o `F1`).
+Actualizado: 2026-12-11. Se juega del título al Sueño del Cazador, también con partida nueva y su introducción, y se ha jugado por la clínica, Yharnam central y la zona del agua. Va en D3D11, a `30` o `60` fps y a 1080p, 1440p o 4K (#91, por fusionar), con sonido, mando, guardado, un menú de opciones propio (Back + Start o `F1`) y otro de depuración (L3 + R3 o `F2`).
 
 | Fase | Estado |
 |---|---|
@@ -11,11 +11,11 @@ Actualizado: 2026-12-09. Se juega del título al Sueño del Cazador, también co
 | 4 — Sistema | Hecha: 32 min en partida, sin fallos y con la memoria estable |
 | 5 — Gráficos | **En curso** |
 | 6 — Audio, mando, guardado y vídeos | **En curso**: falta la puerta, de la clínica a Gascoigne (#13) |
-| 7 — Resistencia | **En curso** |
-| 8 — Frecuencia de imagen | **En curso**: `60` fps con la misma velocidad de juego (#18) y la misma cámara (#46); falta jugarlo |
-| 9 — Reescritura | Sin empezar |
+| 7 — Resistencia | **En curso**: prueba de 4 h quieto a 4K (#16); falta la de 4 h en movimiento (`endurance.sh`) |
+| 8 — Frecuencia de imagen | **En curso**: `60` fps con la misma velocidad de juego (#18), la misma cámara (#46) y sin tirones de los enemigos (#74); falta jugarlo |
+| 9 — Reescritura | **Empezada** (#92): banco de pruebas diferencial (`--rewrite-diff`); falta perfilar y elegir la primera función |
 | 10 — DLC y actualizaciones | En marcha (#65): el juego ve los DLC y da el regalo de los mensajeros; falta jugar la zona de The Old Hunters |
-| 11 — Online | Sin empezar (#66); lo último |
+| 11 — Online | Inventario hecho (#66): 194 funciones de red y 37 llamadas al servidor de From, por HTTP; lo último |
 
 Lo pendiente está en los [issues](https://github.com/bmvargas-751/the-hunters-dream/issues), agrupado por fase en los [milestones](https://github.com/bmvargas-751/the-hunters-dream/milestones). Lo siguiente lleva la etiqueta `siguiente`. Aquí no se repite.
 

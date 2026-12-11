@@ -170,6 +170,9 @@ host/test/live.sh zone2 open        # sin límite y con sonido, para que el usua
 COLS=4 host/test/step.sh "w - 800" "- cross 150" "- - 300 90 0"   # mueve, pulsa, gira; capturas en out-test/live.png
 host/test/live.sh zone3 80 --chr-watch --flip-mode 2   # en el puente de Yharnam central, con los lobos (user-zone3)
 python3 -I tools/chr/watch.py out-test/chrwatch.bin --series 7:0xcc   # la memoria de cada enemigo, fotograma a fotograma: aquí, su animación
+HOURS=4 host/test/endurance.sh      # resistencia en movimiento (#16): vueltas de viajes, golpes y muertes; tabla en out-test/endurance.csv
+host/run.sh --rewrite-diff NOMBRE   # fase 9 (#92): la función reescrita y la original con la misma entrada; diferencias y ciclos al registro
+python3 -I tools/shaders/yebis.py --bb SPRJ.flat.elf --only-bb --out DIR   # posproceso solo de BB, sin DS3 PC (#93); el host lo usa con --yebis-bb
 host/test/close.sh                  # cierra la prueba como quien cierra la ventana; si no responde, a la fuerza
 host/test/install.sh                # pasa lo probado a lo que se juega, con copia de lo anterior
 ```
