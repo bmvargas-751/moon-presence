@@ -1851,3 +1851,15 @@ BB 1.09 (`941f887a…5ae7`), NVIDIA, con el montón de vídeo ya agrandado (LOG 
 | `--selftest`, `trip.sh --check --warp --no-draw` | `48` comprobaciones, `0` mal; `todo bien` |
 
 El menú de Opciones ofrece ahora `3840×2160 (4K)` en «Resolución».
+### 2026-12-11 — Revisión del host (#94)
+
+- `hook.cpp`: el desplazamiento de 4 bytes tras un SIB con base 5 y `mod` 0 se cuenta al copiar instrucciones; si se acaba el sitio de puentes (`0x30000`) o de datos (`0x10000`), `fatal` en vez de escribir fuera.
+- `files.cpp`: cada archivo abierto se retiene (`shared_ptr`) mientras se lee o escribe, con su candado, y se cierra al soltarlo; `pread`/`pwrite` ya no mueven la posición compartida.
+- `savedata.cpp`: icono nulo, `ERR_PARAM`; al reiniciar por la resolución no se repite `--resolution`.
+- `--chr-spy`: se vuelve a armar cada `600` fotogramas, para los hilos nuevos (antes solo vigilaba los que había al armarlo), en el primer enemigo que anda; `--chr-spy-at R:OFF,…` elige los campos.
+
+| Prueba | Resultado |
+|---|---|
+| `--selftest` | sin fallos |
+| `trip.sh --check --warp --no-draw` | `todo bien`, `0` caídas |
+| `trip.sh` | `todo bien`, `30,0` fps |

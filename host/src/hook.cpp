@@ -16,6 +16,9 @@ static void prepare() {
     Module* m = module_by_id(1);
     VirtualProtect(m->base, m->segs[0].memsz, PAGE_EXECUTE_READWRITE, &old);
 }
+static void room() {  // #94: que los puentes no pisen los datos, ni los datos se salgan de la reserva
+    if (g_code + 256 > g_end || g_data > g_end + 0x10000) fatal("ganchos: sin sitio (puentes %zu de %d bytes, datos %zu)", size_t(g_code - (g_end - 0x30000)), 0x30000, size_t(g_data - g_end));
+}
 bool code_patch(u64 rva, const void* expect, const void* bytes, size_t n) {
     prepare();
     u8* at = module_by_id(1)->base + rva;
@@ -28,6 +31,7 @@ void* hook_data(size_t n) {
     g_data = reinterpret_cast<u8*>((u64(g_data) + 15) & ~15ull);
     void* p = g_data;
     g_data += n;
+    room();
     return p;
 }
 void hooks_seal() {
@@ -37,6 +41,12 @@ void hooks_seal() {
     FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
 }
 
+// Bytes de desplazamiento tras ModRM (y SIB): con SIB de base 5 y mod 0 lleva 4 aunque mod diga 0 (#94).
+static int disp(int mod, int rm, u8 sib) {
+    if (mod == 1) return 1;
+    if (mod == 2) return 4;
+    return rm == 4 && (sib & 7) == 5 ? 4 : 0;
+}
 // Longitud de las instrucciones que aparecen en los prólogos del eboot; 0 si no la conoce.
 // rel: posición de un desplazamiento relativo de 4 bytes que hay que ajustar al copiarla, o -1.
 static int length(const u8* p, int& rel) {
@@ -57,14 +67,14 @@ static int length(const u8* p, int& rel) {
         int mod = q[1] >> 6, rm = q[1] & 7;
         if (mod == 3) return rex + 2;
         if (mod == 0 && rm == 5) return rel = rex + 2, rex + 6;  // relativa a rip
-        return rex + 2 + (rm == 4) + (mod == 1 ? 1 : mod == 2 ? 4 : 0);
+        return rex + 2 + (rm == 4) + disp(mod, rm, q[2]);
     }
     if (q[0] == 0x0F && (q[1] & 0xF0) == 0x90 && (q[2] >> 6 == 3 || (q[2] & 7) != 4) && (q[2] >> 6 || (q[2] & 7) != 5))  // setcc
         return rex + 3 + (q[2] >> 6 == 1 ? 1 : q[2] >> 6 == 2 ? 4 : 0);
     if (q[0] == 0xC7 || q[0] == 0x81 || q[0] == 0x83 || q[0] == 0x80 || q[0] == 0xC6) {  // op [m], imm
         int mod = q[1] >> 6, rm = q[1] & 7, imm = q[0] == 0xC7 || q[0] == 0x81 ? 4 : 1;
         if (mod == 0 && rm == 5) return rel = rex + 2, rex + 6 + imm;
-        return rex + 2 + (rm == 4) + (mod == 1 ? 1 : mod == 2 ? 4 : 0) + imm;
+        return rex + 2 + (rm == 4) + disp(mod, rm, q[2]) + imm;
     }
     return 0;
 }
@@ -120,6 +130,7 @@ static u8* original(u8* f) {  // copia del principio y salto al resto
 
 void* hook_function(u64 rva, void* target) {
     prepare();
+    room();
     u8* f = module_by_id(1)->base + rva;
     u8* orig = original(f);
     u8* bridge = g_code;
@@ -130,6 +141,7 @@ void* hook_function(u64 rva, void* target) {
 }
 std::atomic<u32>* hook_count(u64 rva) {
     prepare();
+    room();
     u8* f = module_by_id(1)->base + rva;
     u8* orig = original(f);
     u8* counter = g_data;
@@ -146,6 +158,7 @@ std::atomic<u32>* hook_count(u64 rva) {
 
 void hook_spy(u64 rva, Spy spy, u64 id) {
     prepare();
+    room();
     u8* f = module_by_id(1)->base + rva;
     u8* orig = original(f);
     u8 *start = g_code, *t = start;
