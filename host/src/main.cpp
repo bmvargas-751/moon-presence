@@ -133,6 +133,7 @@ static int whole(const std::wstring& v) { return _wtoi(v.c_str()); }
 static void usage();
 static const Option kOptions[] = {
     {L"--game", Arg::Text, "CARPETA", "carpeta del juego (/app0), solo lectura; obligatoria", [](auto& v) { g_opt.game = v; }},
+    {L"--patch", Arg::Text, "CARPETA", "carpeta de la actualización volcada: sus archivos van por delante de los de --game (#93)", [](auto& v) { g_opt.patch = v; }},
     {L"--modules", Arg::Text, "CARPETA", "carpeta de los .bbm y los shaders traducidos; obligatoria", [](auto& v) { g_opt.modules = v; }},
     {L"--out", Arg::Text, "CARPETA", "run.log, capturas y volcados; obligatoria", [](auto& v) { g_opt.out = v; }},
     {L"--dlc", Arg::Text, "CARPETA", "los .pkg de los DLC (licencias de CUSA00900): el juego los ve instalados (#65)", [](auto& v) { g_opt.dlc = v; }},

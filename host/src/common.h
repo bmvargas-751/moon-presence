@@ -54,6 +54,7 @@ void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 enum class Trace { First, All, Sequence };
 struct Options {
     std::wstring game;      // carpeta del juego (/app0), solo lectura
+    std::wstring patch;     // --patch: carpeta de la actualización; sus archivos van por delante de los del juego (#93)
     std::wstring modules;   // carpeta de los .bbm
     std::wstring user;      // carpeta donde el juego puede escribir
     std::wstring out;       // run.log y secuencias
