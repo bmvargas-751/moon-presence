@@ -96,8 +96,13 @@ void overlay_draw(ID3D11Texture2D* back);  // overlay.cpp: la capa de depuració
 void overlay_release();                    // suelta la imagen que guarda la capa: antes de ResizeBuffers
 // El cuadro de texto del teclado en pantalla, encima de la imagen (ime.cpp).
 void ime_draw(ID3D11Texture2D* back);
-void menu_draw(ID3D11Texture2D* back);  // menu.cpp: el menú de opciones, encima de todo
+void menu_draw(ID3D11Texture2D* back);   // menu.cpp: el menú de opciones, encima de todo
+void menu_release();                     // suelta la superficie Direct2D del menú antes de ResizeBuffers
 void menu_install();
+void debug_install();                    // debug.cpp (#76): menú de depuración y registro de indicadores
+void debug_tick(float dt);               // en el hilo principal del juego (h_task_run): aplica saltos, vuelo e indicadores
+void debug_draw(ID3D11Texture2D* back);
+void debug_release();
 void flags_install();  // flags.cpp: --trace-flags (#70)
 
 typedef GUEST u64 (*Fn)(u64, u64, u64, u64, u64, u64, u64, u64, u64, u64);

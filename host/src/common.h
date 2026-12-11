@@ -129,11 +129,21 @@ void window_type(const wchar_t* text);  // cg2.cpp: lo manda a la ventana como t
 bool ime_input(UINT msg, WPARAM wp);    // ime.cpp: teclas de la ventana; true si las usa el cuadro de texto
 bool ime_pad(u32& buttons);             // ime.cpp: true si el cuadro de texto está abierto; quita lo que el juego no debe ver
 void savedata_exit(const char* why, bool again = false);  // savedata.cpp: sale cuando no hay ninguna partida montada (como mucho, 5 s); again, y vuelve a abrir
+bool savedata_frozen();                // savedata.cpp: true si las escrituras van a una copia temporal en OUT (#76)
+void savedata_set_frozen(bool freeze);
+void savedata_auto_freeze();           // congela al tocar estado en --play, salvo que el usuario lo haya apagado
+void savedata_user_toggle_freeze();
 void settings_load();                  // menu.cpp: lee g_opt.settings
-bool menu_pad(u32& buttons);            // menu.cpp: Back + Start abre y cierra el menú; true si está abierto y se queda el mando
+bool menu_pad(u32& buttons);            // menu.cpp: Back + Start (Opciones) y L3 + R3 (Depuración); true si un menú está abierto
 bool menu_touch_swallowed();            // menu.cpp: Back pulsado en una combinación: el dedo tampoco llega al panel táctil
 void mark_fault();                      // cg2.cpp: Back + LB, «aquí hay un fallo»: captura, últimas miniaturas y volcado en out/marks
-bool menu_key(UINT msg, WPARAM wp);     // menu.cpp: F1 abre y cierra; true si el menú usa la tecla
+bool menu_key(UINT msg, WPARAM wp);     // menu.cpp: F1 (Opciones) y F2 (Depuración); true si un menú usa la tecla
+bool debug_open();                     // debug.cpp (#76): menú de depuración (L3 + R3 o F2)
+bool debug_flying();                   // debug.cpp: vuelo libre activo con el menú cerrado
+void debug_set_open(bool open);
+bool debug_pad_nav(u32 down);          // false si pide cerrar el menú de depuración
+void debug_pad_fly(const PadState& pad);
+bool debug_key(UINT msg, WPARAM wp);
 void window_place();                   // cg2.cpp: coloca la ventana según g_opt.window y g_opt.monitor
 int window_monitors();                 // cg2.cpp: cuántas pantallas hay
 

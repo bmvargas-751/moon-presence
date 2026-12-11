@@ -2102,6 +2102,7 @@ static GUEST u64 h_task_run(ARGS) {
             calls = 0, game = 0, t0 = t1;
         }
     }
+    debug_tick(a1 ? *PTR(float, a1 + 8) : 1.0f / 30);
     return o_task_run(PASS);
 }
 // #46: la cámara sigue al personaje suavizando su posición con un factor por fotograma, k (0x80143ba97), que a su vez se acerca a su objetivo
@@ -2181,7 +2182,7 @@ static bool scale_resize() {
     bool sharp = g_opt.scaling == 1 && cw >= 64 && ch >= 64 && (cw != UINT(g_opt.width) || ch != UINT(g_opt.height)) && scale_ready();
     UINT w = sharp ? cw : UINT(g_opt.width), h = sharp ? ch : UINT(g_opt.height);
     if (w != g_swap_w || h != g_swap_h) {
-        overlay_release();  // ResizeBuffers falla si alguien guarda una referencia a la imagen
+        overlay_release(), menu_release(), debug_release();  // ResizeBuffers falla si alguien guarda una referencia a la imagen
         HRESULT hr = g_swap->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0);
         static int told;
         if (SUCCEEDED(hr)) g_swap_w = w, g_swap_h = h;
@@ -2247,7 +2248,7 @@ HOOK(Swap_Present) {
     if (back) back->AddRef();
     Twin* t = twin(g_back);
     if (back && t && t->obj) g_imm->CopyResource(back, static_cast<ID3D11Resource*>(t->obj));
-    if (back) ime_draw(back), overlay_draw(back), menu_draw(back);
+    if (back) ime_draw(back), overlay_draw(back), menu_draw(back), debug_draw(back);
     if (swap && scaled) scale_draw(swap);
     u32 n = ++g_presents;
     read_shots();
@@ -2332,7 +2333,7 @@ static LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == WM_APP) return place(w), 0;
     if ((msg == WM_CHAR || msg == WM_KEYDOWN) && ime_input(msg, wp)) return 0;
-    if (msg == WM_KEYDOWN && menu_key(msg, wp)) return 0;
+    if ((msg == WM_CHAR || msg == WM_KEYDOWN) && menu_key(msg, wp)) return 0;
     if (msg == WM_SETCURSOR && g_opt.play) return SetCursor(nullptr), TRUE;
     return DefWindowProcW(w, msg, wp, lp);
 }
@@ -2488,6 +2489,7 @@ void cg2_install() {
     o_task_run = reinterpret_cast<Fn>(hook_function(0x20512A0, reinterpret_cast<void*>(h_task_run)));  // #18
     cam_install();  // #46
     menu_install();    // los interruptores del posproceso (#44)
+    debug_install();   // menú de depuración e indicadores (#76), antes de flags_install para encadenar con hook_spy
     flags_install();   // --trace-flags (#70)
     direct_install();  // detrás de los demás: cuenta y sigue con el gancho que haya
     gnm_install();
