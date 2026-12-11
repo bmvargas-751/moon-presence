@@ -1764,3 +1764,16 @@ En el #54 se tiñeron candidatos a ciegas para la niebla cortada. A partir de ah
 - `host/test/tint.sh NOMBRE CLAVE:COLOR…`: el paquete teñido para `--shader-pak` en una orden. Probado con `010a0c00df505476:y`: `1 de 1 compilados`.
 - La skill `ds3-compare` empieza mirando el catálogo.
 
+### 2026-12-11 — #54: la niebla cortada en recto sobre el agua
+
+BB 1.09 (`941f887a…5ae7`), `m24_01`, NVIDIA. Marca `003104` del usuario y pruebas en vivo con `--hitches` (una miniatura por segundo) y un detector de bordes horizontales rectos en la mitad derecha de abajo.
+
+- **El corte:** en la captura, fila `968` de `1080`, el brillo baja de `47,4` a `44,6` de golpe. Ya está en el destino de lo transparente (`31d32880`), no lo pone el posproceso. La fila cambia con la cámara (`117`, `119`, `125` de `135`): no es un recorte fijo.
+- **Qué lo dibuja (teñidos):** con el agua en azul, el corte sale encima del agua, en rojo y verde sin teñir (`B` fijo en `~223–227`). No es el agua, ni `GXFlver_Col_Fwd_[A]`, ni `ColDifSpcBumpDOL`, ni la hierba. Con las partículas teñidas, `GXFfxtessellateSoftTexture` llena la pantalla de verde: es la niebla. El primer tinte de partículas se dio por descartado a ojo y estaba mal: la niebla sale a ratos.
+- **Por qué (orden de ejecución de las listas, marca `003104`):** el juego copia la profundidad (`282b6a60` → `31d48450`) en la lista `30`; el agua la escribe (`z11`) en la `40` y la `41`; la niebla se dibuja de la `41` a la `47`. Se desvanece contra la copia, que tiene el suelo de debajo del agua, y la prueba de profundidad la recorta contra la superficie del agua: el borde no se suaviza y queda una línea recta. El shader da `examen: igual` frente a DS3 PC. En el vídeo de PS4 del sitio, el mismo detector solo salta con la interfaz y bordes de la geometría.
+- **Rodeo (`--fog-depth`, por defecto; `--no-fog-depth` lo quita):** a los dibujos que leen una copia de la profundidad sin escribirla se les da otra del host, rehecha la primera vez en cada lista y tras cada dibujo o borrado que escribe profundidad. La del juego no se toca, porque el agua la lee.
+- **Resultado:** con el rodeo, `0` cortes en `237` s por la zona del agua (sin él, `3` en `~150` s). El usuario rodó y se movió por la zona y no lo ve. Autotest `35/0`; `trip.sh --check --warp --no-draw`: todo bien.
+- **Contraprueba en el mismo sitio, con `--no-fog-depth`:** el corte vuelve (lo vio el usuario).
+- **Coste:** a `60` fps, `59,9` por segundo con y sin el rodeo. Preparar el dibujo, `0,4–0,5 / 2,4–2,8` ms por fotograma (hilo principal / los demás) con él y `0,3–0,5 / 1,7–2,2` sin él, en escenas parecidas (`739` y `607` dibujos). El rodeo alcanza a `~500` dibujos por fotograma (luces y calcos también leen la copia) con `12–18` copias.
+- **Aparte:** un parpadeo donde se para el personaje. Sale también sin el rodeo; queda en el #54, sin medir.
+
