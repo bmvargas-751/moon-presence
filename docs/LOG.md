@@ -1838,6 +1838,19 @@ BB 1.09 (`941f887a…5ae7`), Yharnam central, en el puente (`live.sh zone3`). Me
 | `trip.sh --check --warp --no-draw` | `todo bien` |
 | `trip.sh` y `trip.sh --flip-mode 2` | `todo bien`, `29,9` y `60,0` fps (la primera vuelta a 60 no llegó a viajar, sin caídas; la segunda sí) |
 
+### 2026-12-11 — 4K con la gráfica (#48, #45)
+
+BB 1.09 (`941f887a…5ae7`), NVIDIA, con el montón de vídeo ya agrandado (LOG del 9-12).
+
+| Prueba | Resultado |
+|---|---|
+| `trip.sh --resolution 3840x2160` | `todo bien`, `30,0` fps, `0` caídas |
+| `trip.sh --check --resolution 3840x2160` | `todo bien`, `0` avisos del validador |
+| `trip.sh --flip-mode 2 --resolution 3840x2160` | `todo bien`, `60,0` fps; el 99 % de los fotogramas por debajo de `23,9` ms (a 1080p, `18,6`); gráfica `3,2–3,4 GB` (a 1080p, `1,2–1,4`) |
+| Sueño a 4K, captura a `3840×2160` | nítida, sin piezas a 1080p; las hojas con bordes de color en las esquinas salen igual a 1080p: es la aberración cromática del juego |
+| `--selftest`, `trip.sh --check --warp --no-draw` | `48` comprobaciones, `0` mal; `todo bien` |
+
+El menú de Opciones ofrece ahora `3840×2160 (4K)` en «Resolución».
 ### 2026-12-11 — Banco de pruebas para reescribir funciones (#92)
 
 `host/src/rewrite.{h,cpp}`: cada función propia se declara con `REWRITE(nombre, rva, propia)`. `--rewrite NOMBRE,…` la pone en lugar de la del juego; `--rewrite-diff NOMBRE,…` llama a las dos con los mismos argumentos y cuenta las veces que difieren (flotantes por ULP, NaN igual a NaN, +0 igual a −0) y el tiempo de cada una con `rdtsc`. Un hilo escribe el resumen en el registro cada 10 s. Todavía no hay ninguna función reescrita: el banco va antes, para que la primera ya se compare.
