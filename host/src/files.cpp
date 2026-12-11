@@ -1,6 +1,8 @@
 // Archivos: /app0 es la carpeta del juego (solo lectura); lo demás va a la carpeta de usuario.
 #include "common.h"
 
+#include <memory>
+#include <mutex>
 #include <vector>
 
 bool savedata_path(int index, std::wstring& out);  // savedata.cpp
@@ -13,9 +15,12 @@ struct File {
     std::vector<WIN32_FIND_DATAW> entries;
     size_t next = 0;
     std::wstring path;
+    std::mutex io;  // la posición es de todos los hilos: leer, escribir y mover van de uno en uno (#94)
+    ~File() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
 };
 SRWLOCK g_lock = SRWLOCK_INIT;
-std::vector<File*> g_files(3);  // 0, 1 y 2 son la consola
+// Compartidos: si un hilo cierra el archivo mientras otro lo usa, se libera cuando acaba el último (#94).
+std::vector<std::shared_ptr<File>> g_files(3);  // 0, 1 y 2 son la consola
 
 struct Stat {
     u32 dev, ino;
@@ -66,9 +71,9 @@ bool translate(const char* guest, std::wstring& out, bool& writable) {
     return true;
 }
 
-File* get(int fd) {
+std::shared_ptr<File> get(int fd) {
     AcquireSRWLockShared(&g_lock);
-    File* f = fd >= 3 && fd < int(g_files.size()) ? g_files[fd] : nullptr;
+    std::shared_ptr<File> f = fd >= 3 && fd < int(g_files.size()) ? g_files[fd] : nullptr;
     ReleaseSRWLockShared(&g_lock);
     return f;
 }
@@ -79,11 +84,11 @@ i64 do_open(const char* path, int flags) {
     bool writable = false, write = flags & (O_WRONLY_ | O_RDWR_ | O_CREAT_ | O_TRUNC_);
     if (!translate(path, w, writable)) return -G_ENOENT;
     if (write && !writable) return -G_EROFS;
-    auto* f = new File;
+    auto f = std::make_shared<File>();
     f->path = w;
     DWORD attr = GetFileAttributesW(w.c_str());
     if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
-        if (write) { delete f; return -G_EISDIR; }
+        if (write) return -G_EISDIR;
         f->dir = true;
         WIN32_FIND_DATAW fd;
         HANDLE h = FindFirstFileW((w + L"\\*").c_str(), &fd);
@@ -92,17 +97,13 @@ i64 do_open(const char* path, int flags) {
             FindClose(h);
         }
     } else {
-        if (flags & O_DIRECTORY_) { delete f; return attr == INVALID_FILE_ATTRIBUTES ? -G_ENOENT : -G_ENOTDIR; }
+        if (flags & O_DIRECTORY_) { return attr == INVALID_FILE_ATTRIBUTES ? -G_ENOENT : -G_ENOTDIR; }
         DWORD access = flags & O_RDWR_ ? GENERIC_READ | GENERIC_WRITE : flags & O_WRONLY_ ? GENERIC_WRITE : GENERIC_READ;
         if (flags & O_APPEND_) access = (access & ~GENERIC_WRITE) | FILE_APPEND_DATA;
         DWORD mode = flags & O_CREAT_ ? (flags & O_EXCL_ ? CREATE_NEW : flags & O_TRUNC_ ? CREATE_ALWAYS : OPEN_ALWAYS)
                                       : flags & O_TRUNC_ ? TRUNCATE_EXISTING : OPEN_EXISTING;
         f->handle = CreateFileW(w.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, mode, 0, nullptr);
-        if (f->handle == INVALID_HANDLE_VALUE) {
-            int err = win_error();
-            delete f;
-            return -err;
-        }
+        if (f->handle == INVALID_HANDLE_VALUE) return -win_error();
     }
     AcquireSRWLockExclusive(&g_lock);
     size_t fd = 3;
@@ -114,13 +115,10 @@ i64 do_open(const char* path, int flags) {
 }
 i64 do_close(int fd) {
     AcquireSRWLockExclusive(&g_lock);
-    File* f = fd >= 3 && fd < int(g_files.size()) ? g_files[fd] : nullptr;
-    if (f) g_files[fd] = nullptr;
+    std::shared_ptr<File> f;
+    if (fd >= 3 && fd < int(g_files.size())) f = std::move(g_files[fd]);
     ReleaseSRWLockExclusive(&g_lock);
-    if (!f) return fd >= 0 && fd < 3 ? 0 : -G_EBADF;
-    if (!f->dir) CloseHandle(f->handle);
-    delete f;
-    return 0;
+    return f || (fd >= 0 && fd < 3) ? 0 : -G_EBADF;  // el último que lo use lo cierra
 }
 i64 do_io(int fd, void* buf, u64 n, i64 offset, bool write) {  // offset < 0: en la posición actual
     if (write && (fd == 1 || fd == 2)) {
@@ -128,9 +126,10 @@ i64 do_io(int fd, void* buf, u64 n, i64 offset, bool write) {  // offset < 0: en
         return i64(n);
     }
     if (fd == 0) return 0;
-    File* f = get(fd);
+    auto f = get(fd);
     if (!f) return -G_EBADF;
     if (f->dir) return -G_EISDIR;
+    std::lock_guard lock(f->io);
     OVERLAPPED ov = {};
     LARGE_INTEGER zero = {}, pos = {};
     if (offset >= 0) {  // pread/pwrite no mueven la posición; Windows sí
@@ -146,8 +145,9 @@ i64 do_io(int fd, void* buf, u64 n, i64 offset, bool write) {  // offset < 0: en
     return err ? -err : i64(done);
 }
 i64 do_seek(int fd, i64 off, int whence) {
-    File* f = get(fd);
+    auto f = get(fd);
     if (!f || f->dir) return -G_EBADF;
+    std::lock_guard lock(f->io);
     LARGE_INTEGER to, now;
     to.QuadPart = off;
     return whence < 0 || whence > 2 || !SetFilePointerEx(f->handle, to, &now, whence) ? -G_EINVAL : now.QuadPart;
@@ -174,7 +174,7 @@ i64 do_stat(const char* path, Stat* st) {
 }
 i64 do_fstat(int fd, Stat* st) {
     if (fd >= 0 && fd < 3) { *st = {}; st->mode = 0020666; return 0; }
-    File* f = get(fd);
+    auto f = get(fd);
     if (!f) return -G_EBADF;
     WIN32_FILE_ATTRIBUTE_DATA d;
     if (f->dir) {
@@ -186,9 +186,10 @@ i64 do_fstat(int fd, Stat* st) {
     return fill(st, i.dwFileAttributes, u64(i.nFileSizeHigh) << 32 | i.nFileSizeLow, i.ftLastWriteTime), 0;
 }
 i64 do_dirents(int fd, u8* buf, int n, i64* base) {
-    File* f = get(fd);
+    auto f = get(fd);
     if (!f) return -G_EBADF;
     if (!f->dir) return -G_EINVAL;
+    std::lock_guard lock(f->io);
     if (base) *base = i64(f->next);
     memset(buf, 0, n);
     int used = 0, last = -1;
@@ -223,7 +224,7 @@ i64 do_path(const char* path, int op, const char* other = nullptr) {  // 0 mkdir
     return ok ? 0 : -win_error();
 }
 i64 do_truncate(int fd, i64 size) {
-    File* f = get(fd);
+    auto f = get(fd);
     if (!f || f->dir) return -G_EBADF;
     FILE_END_OF_FILE_INFO info;
     info.EndOfFile.QuadPart = size;
@@ -278,4 +279,4 @@ HLE(int, sceKernelTruncate, (const char* p, i64 n)) {
     do_close(int(fd));
     return int(sce(r));
 }
-HLE(int, sceKernelFsync, (int fd)) { File* f = get(fd); if (f && !f->dir) FlushFileBuffers(f->handle); return 0; }
+HLE(int, sceKernelFsync, (int fd)) { auto f = get(fd); if (f && !f->dir) FlushFileBuffers(f->handle); return 0; }
