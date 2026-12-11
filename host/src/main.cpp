@@ -188,6 +188,7 @@ static const Option kOptions[] = {
     {L"--ring-discard", Arg::Flag, nullptr, "descarta cada anillo de vértices la primera vez que lo escribe una lista diferida (prueba del #54)", [](auto&) { g_opt.ring_discard = true; }},
     {L"--water-bias", Arg::Int, "N", "unidades de profundidad que se adelanta el agua pegada al suelo (rodeo del #54; 0 lo quita)", [](auto& v) { g_opt.water_bias = whole(v); }},
     {L"--reflect-sky", Arg::Flag, nullptr, "el cielo vuelve al reflejo plano del agua (sin la opción, no se dibuja: rodeo del #54)", [](auto&) { g_opt.no_reflect_sky = false; }},
+    {L"--no-fog-depth", Arg::Flag, nullptr, "la niebla se desvanece contra la copia de la profundidad del juego, sin el agua, y se corta en recto sobre ella (sin la opción, rodeo del #54)", [](auto&) { g_opt.fog_depth = false; }},
     {L"--yebis-off", Arg::Text, "RVA:N,…", "pruebas: pone a 0 el argumento N de esas funciones de YEBIS", [](auto& v) { g_opt.yebis_off = v; }},
     {L"--help", Arg::Flag, nullptr, "esta lista", [](auto&) { usage(); }, true},
 };

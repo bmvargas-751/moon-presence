@@ -75,6 +75,7 @@ struct Options {
     bool ring_discard = false;    // prueba del #54: descartar cada anillo la primera vez que lo escribe una lista diferida
     int water_bias = 2;           // rodeo del #54: unidades de profundidad que se adelanta el agua pegada al suelo (basta 1)
     bool no_reflect_sky = true;   // rodeo del #54: sin cielo en el reflejo plano del agua; --reflect-sky lo devuelve
+    bool fog_depth = true;        // rodeo del #54: la niebla se desvanece también contra el agua; --no-fog-depth lo quita
     unsigned long long null_srvs = 0;  // depuración: estas ranuras de textura (0 a 63) se enlazan vacías, en todas las etapas
     bool counts = false;       // depuración: valor de cada contador de partículas en cada paso, a out/counts.txt
     bool twins = false;        // depuración: al cerrar, los gemelos vivos a out/twins.tsv

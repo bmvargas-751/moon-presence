@@ -298,7 +298,7 @@ enum RowId {
     // Pestaña 2: Eventos
     rFlagEdit, rFlagToggle, rFlagCapture, rFlagClear, rFlagRecent0,
     // Pestaña 3: Gráficos y partida
-    rSaveFreeze = 100, rOverlay, rWaterBias, rReflectSky, rIdleTargets, rAllVis, rMarkFault, rDumpFrame
+    rSaveFreeze = 100, rOverlay, rWaterBias, rReflectSky, rFogDepth, rIdleTargets, rAllVis, rMarkFault, rDumpFrame
 };
 
 std::vector<int> rows_for_tab(int tab, size_t recent_count) {
@@ -311,7 +311,7 @@ std::vector<int> rows_for_tab(int tab, size_t recent_count) {
         for (size_t i = 0; i < show; i++) v.push_back(rFlagRecent0 + int(i));
         return v;
     }
-    case 3: return {rSaveFreeze, rOverlay, rWaterBias, rReflectSky, rIdleTargets, rAllVis, rMarkFault, rDumpFrame};
+    case 3: return {rSaveFreeze, rOverlay, rWaterBias, rReflectSky, rFogDepth, rIdleTargets, rAllVis, rMarkFault, rDumpFrame};
     }
     return {};
 }
@@ -426,6 +426,10 @@ void activate_row(int rid, int step) {  // step: -1 izquierda, +1 derecha, 0 ace
     case rReflectSky:
         g_opt.no_reflect_sky = !g_opt.no_reflect_sky;
         logf("debug: no_reflect_sky = %d", int(g_opt.no_reflect_sky));
+        break;
+    case rFogDepth:
+        g_opt.fog_depth = !g_opt.fog_depth;
+        logf("debug: fog_depth = %d", int(g_opt.fog_depth));
         break;
     case rIdleTargets:
         g_opt.idle_targets = !g_opt.idle_targets;
@@ -945,6 +949,10 @@ void debug_draw(ID3D11Texture2D* back) {
             case rReflectSky:
                 ln = {L"Quitar cielo en reflejo de agua (#54)", L"", g_opt.no_reflect_sky ? L"Sí" : L"No",
                       L"Oculta el cielo en el reflejo plano del agua para evitar destellos espurios.", g_opt.no_reflect_sky ? tOn : tOff, true};
+                break;
+            case rFogDepth:
+                ln = {L"Niebla con profundidad de agua (#54)", L"", g_opt.fog_depth ? L"Sí" : L"No",
+                      L"Suaviza la niebla contra la profundidad actualizada del agua para evitar cortes rectos (--fog-depth).", g_opt.fog_depth ? tOn : tWarn, true};
                 break;
             case rIdleTargets:
                 ln = {L"Quitar destinos sin salida (#62)", L"", g_opt.idle_targets ? L"Sí (como GCN)" : L"No (todos)",

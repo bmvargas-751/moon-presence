@@ -112,6 +112,7 @@ python3 -I host/test/flicker.py out-test/burst   # fotogramas sueltos que no se 
 host/run.sh --water-bias N …      # unidades de profundidad que se adelanta el agua pegada al suelo (rodeo del #54; por defecto 2, 0 lo quita)
 host/run.sh --all-targets …        # pone también los destinos a los que el PS no escribe (sin la opción se quitan, como en GCN: #54, los anillos en el aire, y #62); en marcha, pad.sh - idle 800 lo alterna
 host/run.sh --ring-discard …       # prueba del #54: descarta cada anillo de vértices la primera vez que lo escribe una lista diferida
+host/run.sh --no-fog-depth …        # la niebla vuelve a desvanecerse contra la copia de la profundidad del juego, sin el agua, y se corta en recto (sin la opción, rodeo del #54)
 host/run.sh --reflect-sky …         # el cielo vuelve al reflejo plano del agua; sin la opción no se dibuja (rodeo del #54)
 host/run.sh --check --warp --no-draw …   # valida cada dibujo como la capa de depuración, por software y a 30 fps. Con --live, «host/pad.sh - look 9000» dibuja solo para esa captura
 host/run.sh --keep-destroyed …      # no suelta lo que el juego destruye ni lo que suelta YEBIS (prueba)
