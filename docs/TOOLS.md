@@ -52,6 +52,7 @@ python3 -I tools/rosetta/gxmap.py --mode same --a ~/bb-work/ds3ps4/export --b ~/
 | `tools/inventory/ps4nid.py` | NID de PS4 a partir de un nombre (verificado con 4 NIDs conocidos) |
 | `tools/inventory/ps4elf.py` | SELF en claro → ELF en memoria; imports por biblioteca; `--scan`: SSE4a, TLS, syscall, rdtsc |
 | `tools/inventory/assets.py` | Tipos de archivo de `dvdroot_ps4` por cabecera; anota enlaces rotos |
+| `tools/shaders/frame.py` | Los dibujos de un volcado o de una marca, con el nombre de cada shader (#83). Lo medido de cada uno, en `docs/DRAWS.md` |
 | `tools/flow/flow.py` | Flujo del juego (#70): `build` lee eventos, conversaciones, parámetros, mapas, textos y llamadas del código a `~/bb-work/flow`; `text`, `flag`, `entity`, `event`, `lot` y `talk` dicen qué dispara algo y de qué depende; `seen` junta lo que escribió el juego en una prueba con `--trace-flags`, también los indicadores calculados |
 | `tools/rosetta/texutil.py` | Empareja los 2.551 shaders de YEBIS de BB y DS3 PC, con controles barajados |
 | `tools/rosetta/anchors.py` | RTTI, cadenas, `.cpp` y binarios de shader compartidos entre los tres ejecutables |
@@ -115,6 +116,7 @@ host/run.sh --check --warp --no-draw …   # valida cada dibujo como la capa de 
 host/run.sh --keep-destroyed …      # no suelta lo que el juego destruye ni lo que suelta YEBIS (prueba)
 host/run.sh --monitor 2 …           # la ventana, en el segundo monitor (1 es el principal; los demás, de izquierda a derecha). Las pruebas en vivo abren en el 2
 host/run.sh --twins …               # al cerrar, los gemelos vivos a out/twins.tsv: cuándo nació cada uno, tipo, clase del juego (vtable) y descripción
+host/test/tint.sh NOMBRE CLAVE:COLOR …   # tiñe esos PS de un color liso (#83); deja ~/bb-work/tint/NOMBRE.pak para --shader-pak
 host/run.sh --trace-flags …         # cada indicador de evento que escribe el juego, con quién lo llama, a out/flags-seen.tsv; luego flow.py seen (#70)
 host/run.sh --hitches …             # en cada fotograma de más de 60 ms, una línea «tirón:» en el registro: dónde estaban los hilos, dibujos, tiempo
                                     # dentro de los ganchos del host (los que más) y una captura out/slow-T.bmp con su brillo medio; cada 10 s, el host

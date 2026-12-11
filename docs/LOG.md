@@ -1755,3 +1755,12 @@ Faltaban los indicadores que el código escribe con un número calculado: en el 
 
 El `9801` que pide la entrada a The Old Hunters no aparece en estas pruebas. No está medido por qué: puede ser que no tenemos el DLC instalado (#65). Cuando se pruebe el DLC, con `--trace-flags` saldrá quién lo escribe.
 
+### 2026-12-11 — Catálogo de qué dibuja cada shader (#83)
+
+En el #54 se tiñeron candidatos a ciegas para la niebla cortada. A partir de ahora queda escrito:
+
+- `docs/DRAWS.md`: lo medido de cada shader (qué dibuja, cómo se supo, issue), lo descartado y lo que solo se intuye por el nombre.
+- `tools/shaders/frame.py VOLCADO|MARCA [--grep] [--all]`: los dibujos de un volcado con el nombre de cada shader. Probado con la marca `003104`.
+- `host/test/tint.sh NOMBRE CLAVE:COLOR…`: el paquete teñido para `--shader-pak` en una orden. Probado con `010a0c00df505476:y`: `1 de 1 compilados`.
+- La skill `ds3-compare` empieza mirando el catálogo.
+

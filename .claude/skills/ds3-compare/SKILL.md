@@ -14,6 +14,7 @@ python3 -I tools/ds3/compare.py shader <nombre, trozo del nombre, clave del regi
 python3 -I tools/ds3/compare.py func <dirección, clase de DS3 PC o texto> [--game bb|ps4|pc] [--code]
 ```
 
+0. **Mirar `docs/DRAWS.md`:** qué dibuja cada shader, ya medido, y lo descartado. `python3 -I tools/shaders/frame.py MARCA` pone nombre a los dibujos de un volcado; `host/test/tint.sh` tiñe candidatos. Lo que se averigüe, se anota allí.
 1. **De qué se trata.** Si es un dibujo, `host/pad.sh - dump 1500` en una prueba en vivo da las claves de sus shaders (`out-test/frame.txt`). Si es otra cosa, una clase, un texto o una dirección.
 2. **Shader:** leer el DXBC de From, el GCN de PS4 y nuestro HLSL. `examen: igual` quiere decir que el traductor da lo mismo que From; entonces el fallo está en lo que se le enlaza, no en el shader. Los nombres y la posición de cada constante salen en la cabecera del DXBC.
 3. **Función:** `--code` deja las versiones decompiladas en `~/bb-work/compare`. Si no tiene pareja, seguir por los vecinos que enseña, o buscar la clase en DS3 PC (solo él tiene nombres).
