@@ -1707,3 +1707,19 @@ Al probar el PR #72, el usuario eligió 2560×1440 y siguió jugando a 1080 sin 
 | `newgame.sh --overlay 2 --buttons xbox` | todo bien |
 
 Lo que vio el usuario en esa sesión va aparte: la niebla cortada en la zona de agua, en el #54, y los tirones del lobo a 60 fps, en el #74.
+
+### 2026-12-10 — Resolución desde el menú principal, con reinicio (#77)
+
+El usuario quería cambiar la resolución sin cerrar el juego. Cambiarla en marcha no ha salido: lo medido está en el #77 y sigue en el #78. Lo que queda, tal como lo decidió el usuario: lo que pide reiniciar solo se cambia en el menú principal y, al confirmarlo, el juego se reinicia solo.
+
+- En partida, Resolución sale en gris con «solo en el menú principal». «En partida» quiere decir que se dibuja el mundo (el posproceso de YEBIS, `0x8021d5f80` en 1.09 `941f887a…5ae7`) y 5 s más; al volver al menú principal se libera sola.
+- En el menú principal, al cambiarla dice «reinicia el juego». Con A, el juego sale sin cortar una escritura de la partida y se vuelve a abrir con la misma línea de órdenes y `--resolution` al final. Sin confirmar no se guarda: al salir de la fila o cerrar el menú vuelve a la que había.
+- El preajuste no toca la resolución en partida.
+- Un espía en la carga de zona (`0x80156fec0`) tiraba WARP al entrar en la partida (`D3D10Warp.dll+0xdc331`, en `GXRenderThread`). Con él, `3` caídas de `3`; sin él, y con `main`, todo bien. No se usa.
+
+| Prueba | Resultado |
+|---|---|
+| `--selftest` | `35` comprobaciones, `0` mal |
+| `trip.sh --check --warp --no-draw` | todo bien, `0` caídas |
+| El usuario con la gráfica (`live.sh same open --settings`) | en partida, bloqueada; al volver al menú principal, libre; 2560×1440 y A: el juego se reinicia solo a 2560×1440 |
+

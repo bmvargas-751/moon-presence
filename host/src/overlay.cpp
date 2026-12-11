@@ -103,7 +103,7 @@ void overlay_draw(ID3D11Texture2D* back) {
         lines.push_back(L"imagen " + size(u32(g_opt.width), u32(g_opt.height)) +
                         (scaler ? L" → " + size(ow, oh) + (scaler == 1 ? L" (Windows)" : L" (el port)") : std::wstring()));
         lines.push_back(L"objetivo " + std::to_wstring(want) + L" fps · capa " + number(cost_ms, 2) + L" ms");
-        if (g_opt.next_height && g_opt.next_height != g_opt.height) pending = L"al volver a abrir: " + size(u32(g_opt.next_height * 16 / 9), u32(g_opt.next_height));
+        if (g_opt.next_height && g_opt.next_height != g_opt.height) pending = L"reinicia al confirmar: " + size(u32(g_opt.next_height * 16 / 9), u32(g_opt.next_height));
     }
     constexpr float kLeft = 16, kTop = 16, kPad = 12, kHead = 44, kLine = 26, kGraphH = 80, kBar = 2;
     constexpr u32 kFrames = 240;

@@ -64,6 +64,7 @@ std::string float_stats(ID3D11Resource* res, DXGI_FORMAT f);
 
 // YEBIS graba en su contexto; se ejecuta en cuanto el motor vuelve a usar el inmediato.
 void yebis_install();
+u64 world_last_ms();  // yebis.cpp: GetTickCount64 del último posproceso del mundo, o 0
 extern std::recursive_mutex g_imm_lock;  // para usar g_imm
 bool yebis_flush();
 // Scaleform, igual (scaleform.cpp).
