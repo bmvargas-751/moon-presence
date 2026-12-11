@@ -85,6 +85,7 @@ struct Options {
     int burst_shrink = 4;      // pad.sh … burst: cada fotograma, reducido a 1/N (4: 480x270)
     bool chr_watch = false;    // depuración: la memoria de los enemigos cercanos en cada fotograma, a out/chrwatch.bin (#74)
     bool chr_spy = false;      // depuración: vigía por hardware en dos campos de un lobo que anda (#74)
+    std::string chr_spy_at;        // --chr-spy-at R:OFF,R:OFF: qué vigila --chr-spy (regiones de --chr-watch)
     bool chr_trace = false;    // depuración: en cada fotograma, la posición de los personajes cercanos, a out/chr.csv (#74)
     bool trace_flags = false;  // pruebas: cada indicador de evento que escribe el juego, con quién lo llama, a out/flags-seen.tsv (#70)
     bool route_ring_fix = true;  // #74: la dirección de las rutas no se queda a cero cada 30 fotogramas a 60; --route-ring-off la deja

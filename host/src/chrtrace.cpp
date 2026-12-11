@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <utility>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -158,14 +159,14 @@ GUEST u64 h_follow(u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, __m128 x0, __
     return r;
 }
 
-// --chr-spy: vigía por hardware (DR0 y DR1, escritura de 4 bytes) en dos campos de un lobo que anda: módulo 3 +0xcc (la
-// animación) y módulo 1 +0x1c0, que cambian en el fotograma en que empieza el giro 602/603 (medido con --chr-watch). Cada vez que cambian
-// apunta el valor, la instrucción y las direcciones del juego que hay en la pila.
+// --chr-spy: vigía por hardware (DR0 y DR1, escritura de 4 bytes) en dos campos del primer enemigo que anda (1,5 m en 2 s).
+// Los campos, con --chr-spy-at R:OFF,R:OFF: región R de --chr-watch (la numeración de tools/chr/watch.py) más OFF. Cada vez
+// que cambian apunta el valor, la instrucción y las direcciones del juego que hay en la pila. Cada 10 s se vuelve a armar,
+// para los hilos nuevos (#94).
 std::atomic<u64> g_spy_addr[2];
 u32 g_spy_prev[2];
 std::atomic<int> g_spy_logged;
 bool g_spy_armed;
-u64 g_spy_phys;  // el módulo de física del lobo vigilado
 
 LONG CALLBACK on_spy(EXCEPTION_POINTERS* e) {
     if (e->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP) return EXCEPTION_CONTINUE_SEARCH;
@@ -180,12 +181,6 @@ LONG CALLBACK on_spy(EXCEPTION_POINTERS* e) {
         if (v == g_spy_prev[i]) continue;
         u32 old = g_spy_prev[i];
         g_spy_prev[i] = v;
-        if (i == 0 && v != 0 && old != 0) continue;  // la dirección: solo cuando se pone a cero o sale de cero
-        if (i == 1) {  // el punto de la ruta: solo cuando cae encima del lobo
-            float nv, px = *PTR(const float, g_spy_phys + 0x1E0);
-            memcpy(&nv, &v, 4);
-            if (std::fabs(nv - px) > 0.1f) continue;
-        }
         if (g_spy_logged++ > 600) continue;
         std::string st;
         char b[24];
@@ -202,7 +197,7 @@ LONG CALLBACK on_spy(EXCEPTION_POINTERS* e) {
         logf("--chr-spy: [%d] %d → %d en %llx, fotograma %llu; pila%s", i, int(old), int(v),
              (unsigned long long)(c.Rip - base + 0x800000000ull), (unsigned long long)g_frame, st.c_str());
         static int regs;
-        if (i == 1 && regs++ < 2)
+        if (regs++ < 2)
             logf("--chr-spy:   rbx %llx rbp %llx r12 %llx r13 %llx r14 %llx r15 %llx rdi %llx rsi %llx", c.Rbx, c.Rbp, c.R12, c.R13, c.R14, c.R15,
                  c.Rdi, c.Rsi);
     }
@@ -232,34 +227,62 @@ void spy_arm_all() {
         CloseHandle(h);
     }
     CloseHandle(snap);
-    logf("--chr-spy: vigía puesto en %d hilos (%llx, %llx)", armed, (unsigned long long)g_spy_addr[0].load(),
+    static bool told;
+    if (!std::exchange(told, true)) logf("--chr-spy: vigía puesto en %d hilos (%llx, %llx)", armed, (unsigned long long)g_spy_addr[0].load(),
          (unsigned long long)g_spy_addr[1].load());
 }
 
-void spy_try_arm(u64 ai, u64 chr, u64 bag, const float* p) {
-    if (!g_opt.chr_spy || g_spy_armed) return;
+// La dirección de la región R de --chr-watch de este enemigo (0 si no la tiene).
+u64 region_base(u64 ai, int r) {
+    u64 owner = rd64(ai + 8), chr = rd64(owner + 0x10), bag = rd64(chr + 0x3B0);
+    if (r < 4) return r == 0 ? ai : r == 1 ? owner : r == 2 ? chr : bag;
+    if (r < 36) return rd64(bag + u64(r - 4) * 8);
+    u64 ctrl = rd64(chr + 0x58), pad = rd64(ctrl + 0x280);
+    if (!pad) pad = rd64(ctrl + 0x80);
+    u64 mv = rd64(pad + 0xB0), route = rd64(mv + 0x790);
+    switch (r) {
+        case 36: return pad;
+        case 37: return mv;
+        case 38: return route;
+        case 39: return rd64(route + 0x20);
+        case 40: return rd64(route + 0xF8);
+    }
+    return 0;
+}
+
+void spy_try_arm(u64 ai, const float* p) {
+    if (!g_opt.chr_spy) return;
+    if (g_spy_armed) {
+        if (g_frame % 600 == 0) std::thread(spy_arm_all).detach();  // los hilos nuevos
+        return;
+    }
     static std::unordered_map<u64, std::pair<u64, std::array<float, 3>>> seen;  // dónde estaba hace 2 s
     auto& [when, at] = seen[ai];
     if (!when || g_frame - when > 240) when = g_frame, at = {p[0], p[1], p[2]};
     float dx = p[0] - at[0], dz = p[2] - at[2];
-    if (g_frame - when < 120 || dx * dx + dz * dz < 1.5f * 1.5f) return;  // un lobo que patrulla: 1,5 m en 2 s
-    u64 m3 = rd64(bag + 3 * 8), ctrl = rd64(chr + 0x58);
-    if (!m3 || !ctrl || rd64(m3 + 0xC8) >> 32 != 200) return;  // anda: animación 200
-    u64 pad = rd64(ctrl + 0x280);
-    if (!pad) pad = rd64(ctrl + 0x80);
-    if (!pad) return;
-    u64 mv = rd64(pad + 0xB0), st = rd64(mv + 0x20);  // el controlador de movimiento de la IA y su estado (0x80151a720)
-    if (!mv || !st) return;
+    if (g_frame - when < 120 || dx * dx + dz * dz < 1.5f * 1.5f) return;  // anda: 1,5 m en 2 s
+    std::string spec = g_opt.chr_spy_at.empty() ? "40:0x210,40:0xE0" : g_opt.chr_spy_at;  // por defecto, lo último del #74
+    u64 addr[2] = {};
+    int n = 0;
+    for (size_t at = 0; at < spec.size() && n < 2;) {
+        size_t end = spec.find(',', at);
+        if (end == std::string::npos) end = spec.size();
+        int r = -1;
+        unsigned long long off = 0;
+        if (sscanf(spec.substr(at, end - at).c_str(), "%d:%lli", &r, &off) != 2) return complain("--chr-spy-at: R:OFF,R:OFF");
+        u64 base = region_base(ai, r);
+        if (!base) return;  // este enemigo no tiene esa región; otro
+        addr[n++] = base + off;
+        at = end + 1;
+    }
+    if (!n) return;
     g_spy_armed = true;
-    u64 route = rd64(mv + 0x790);  // el gestor de rutas: su reloj (+0xb0) y lo recorrido (+0xb4)
-    if (!route) return;
-    u64 follow = rd64(route + 0xF8);  // el seguidor de caminos: su estado (+0xf0)
-    if (!follow) return;
-    g_spy_addr[0] = follow + 0x210, g_spy_addr[1] = follow + 0xE0;  // dirección (x) y punto (x) del seguidor
-    g_spy_prev[0] = *PTR(const u32, follow + 0x210), g_spy_prev[1] = *PTR(const u32, follow + 0xE0);
-    g_spy_phys = rd64(bag + 0x68);
-    logf("--chr-spy: lobo %llx, palanca %llx, movimiento %llx (modo %u), estado %llx (%u)", (unsigned long long)chr, (unsigned long long)pad,
-         (unsigned long long)mv, g_spy_prev[0], (unsigned long long)st, g_spy_prev[1]);
+    for (int i = 0; i < 2; i++) {
+        g_spy_addr[i] = addr[i < n ? i : 0];
+        g_spy_prev[i] = *PTR(const u32, g_spy_addr[i].load());
+    }
+    logf("--chr-spy: enemigo %llx; vigilo %llx (%u) y %llx (%u)", (unsigned long long)ai, (unsigned long long)addr[0], g_spy_prev[0],
+         (unsigned long long)g_spy_addr[1].load(), g_spy_prev[1]);
     AddVectoredExceptionHandler(1, on_spy);
     std::thread(spy_arm_all).detach();
 }
@@ -289,7 +312,7 @@ void chr_watch_frame(u8* base, u64 me, u32 present, float dt) {
         const float* p = PTR(const float, phys + 0x1E0);
         float dx = p[0] - mp[0], dy = p[1] - mp[1], dz = p[2] - mp[2];
         if (!(dx * dx + dy * dy + dz * dz < 40.0f * 40.0f)) continue;
-        spy_try_arm(ai, chr, bag, p);
+        spy_try_arm(ai, p);
         WatchSlot& w = g_slots[ai];
         WatchHeader sh{u32(g_frame), present, ai, 0, 0xFFFE, 3, 0};  // este enemigo se mira en este fotograma
         fwrite(&sh, sizeof sh, 1, g_watch);
