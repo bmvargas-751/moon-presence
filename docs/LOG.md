@@ -1837,3 +1837,13 @@ BB 1.09 (`941f887a…5ae7`), Yharnam central, en el puente (`live.sh zone3`). Me
 | 30 fps (`p30`, 2082 fotogramas) | `0` giros; el punto cae encima `10` y `7` veces |
 | `trip.sh --check --warp --no-draw` | `todo bien` |
 | `trip.sh` y `trip.sh --flip-mode 2` | `todo bien`, `29,9` y `60,0` fps (la primera vuelta a 60 no llegó a viajar, sin caídas; la segunda sí) |
+
+### 2026-12-11 — Banco de pruebas para reescribir funciones (#92)
+
+`host/src/rewrite.{h,cpp}`: cada función propia se declara con `REWRITE(nombre, rva, propia)`. `--rewrite NOMBRE,…` la pone en lugar de la del juego; `--rewrite-diff NOMBRE,…` llama a las dos con los mismos argumentos y cuenta las veces que difieren (flotantes por ULP, NaN igual a NaN, +0 igual a −0) y el tiempo de cada una con `rdtsc`. Un hilo escribe el resumen en el registro cada 10 s. Todavía no hay ninguna función reescrita: el banco va antes, para que la primera ya se compare.
+
+| Prueba | Resultado |
+|---|---|
+| `--selftest` | `51` comprobaciones, `0` mal (`3` nuevas del banco) |
+| `trip.sh --check --warp --no-draw` | `todo bien` |
+| `trip.sh` | `todo bien`, `29,9` fps |
