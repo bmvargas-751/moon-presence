@@ -438,7 +438,7 @@ mod win {
             }
             ui.add_space(18.0);
             let open = failed || self.details;
-            if ui.add(egui::Label::new(RichText::new(if open { "Ocultar detalles" } else { "Ver detalles" }).size(13.0).color(DIM)).sense(egui::Sense::click())).clicked() {
+            if ui.add(egui::Label::new(RichText::new(if open { "Ocultar detalles" } else { "Ver detalles" }).size(13.0).color(DIM)).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.details = !self.details;
             }
             if open {
