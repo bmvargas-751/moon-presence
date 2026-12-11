@@ -1722,4 +1722,5 @@ El usuario quería cambiar la resolución sin cerrar el juego. Cambiarla en marc
 | `--selftest` | `35` comprobaciones, `0` mal |
 | `trip.sh --check --warp --no-draw` | todo bien, `0` caídas |
 | El usuario con la gráfica (`live.sh same open --settings`) | en partida, bloqueada; al volver al menú principal, libre; 2560×1440 y A: el juego se reinicia solo a 2560×1440 |
+| El usuario, con el ejecutable instalado | en la pantalla de carga también sale bloqueada |
 
