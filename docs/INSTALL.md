@@ -2,6 +2,8 @@
 
 Bloodborne en PC con **tu propia copia** del juego. El instalador no trae nada del juego: lo prepara a partir de lo que le das.
 
+**Hace falta:** Windows 10 u 11 de 64 bits, una tarjeta gráfica con DirectX 11 y un mando de Xbox o compatible.
+
 ## Lo que necesitas: tres cosas
 
 | | Qué es | ¿Obligatorio? | Cómo lo comprueba el instalador |
@@ -24,12 +26,12 @@ Bloodborne en PC con **tu propia copia** del juego. El instalador no trae nada d
 
 ## Paso a paso
 
-1. Descomprime la release y abre `Setup.exe`.
+1. Abre `Setup.exe`. Windows puede avisar de que es un programa sin firmar: «Más información» → «Ejecutar de todas formas».
 2. **Juego:** elige la carpeta `CUSA00900` del juego.
 3. **Actualización:** elige la carpeta de la actualización 1.09, o marca «mi juego ya es la 1.09».
 4. **DLC:** elige la carpeta donde están sus `.pkg`, o sáltalo.
 5. **Dónde instalar:** la carpeta del port (necesita unos 2 GB). El juego no se copia: se lee de donde está.
-6. **Preparar:** el instalador empaqueta el código del juego y traduce sus shaders para tu tarjeta gráfica. Tarda unos minutos, con barra de progreso.
+6. **Instalar:** el instalador empaqueta el código del juego, traduce sus 7.000 shaders y los compila para tu tarjeta gráfica. Tarda unos minutos, con barra de progreso. Si se corta, se vuelve a abrir y sigue.
 7. **Accesos directos:** en el escritorio y en el menú Inicio. Las opciones (pantalla, resolución, 30 o 60 fps) están dentro del juego: Back + Start en el mando, o `F1`.
 
 Tus partidas se guardan en la carpeta del port, aparte de las de cualquier otro programa. Para quitarlo: «Agregar o quitar programas» de Windows.
