@@ -8,6 +8,7 @@
 #include <dwrite.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -30,7 +31,7 @@ const Setting kSettings[kSaved] = {
     {"motion_blur", "desenfoque de movimiento: 1 o 0"},
     {"aberration", "aberración cromática: 1 o 0"},
     {"background_sound", "con la ventana en segundo plano, suena: 1 o 0"},
-    {"resolution", "alto de la imagen del juego, en 16:9, al volver a abrir: 1080 o 1440 (2160, en pruebas)"},
+    {"resolution", "alto de la imagen del juego, en 16:9: 1080 o 1440 (2160, en pruebas); en el menú, solo desde el principal, y reinicia el juego"},
     {"scaling", "si la ventana no es del tamaño del juego: 0, la escala Windows; 1, el port, más nítida"},
     {"buttons", "iconos de botones: auto (según el mando), xbox o ps4"},
     {"overlay", "capa de depuración: 0, no; 1, fps; 2, fps, tiempos de fotograma, dibujos y memoria"},
@@ -60,8 +61,16 @@ bool valid(int i, int v) {
     }
     return false;
 }
+// Lo que pide reiniciar (#77), hoy solo la resolución: se cambia solo en el menú principal del juego, y al confirmarlo el juego se
+// cierra y se vuelve a abrir. Sin confirmar no se guarda: al salir de la fila vuelve a la que hay.
+// En partida: mientras se dibuje el mundo (el posproceso de YEBIS, 0x8021d5f80 en BB 1.09, 941f887a…5ae7, en cada fotograma de
+// juego) y 5 s más. Medido (#77): en el menú principal, también al volver de una partida, no se dibuja. Un espía en la carga de
+// zona (0x80156fec0) tiraba WARP al entrar en la partida, así que no se usa.
+bool g_restarting;
+bool in_game() { u64 w = world_last_ms(); return w && GetTickCount64() - w < 5000; }
 void save() {
     if (g_opt.settings.empty()) return;
+    const int pending = std::exchange(g_val[kRes], g_restarting ? g_val[kRes] : g_opt.height);
     std::string text = "# Ajustes del port. Se cambian en el juego: Back + Start en el mando, o F1.\n";
     for (int i = 0; i < kSaved; i++) {
         char line[160];
@@ -75,6 +84,7 @@ void save() {
     bool ok = f != INVALID_HANDLE_VALUE && WriteFile(f, text.data(), DWORD(text.size()), &done, nullptr) && done == text.size();
     if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
     if (!ok || !MoveFileExW(tmp.c_str(), g_opt.settings.c_str(), MOVEFILE_REPLACE_EXISTING)) complain("menú: no se pueden guardar los ajustes");
+    g_val[kRes] = pending;
 }
 
 // ---- El menú
@@ -126,7 +136,7 @@ int current(const Row& r) {  // el índice del valor que tiene, o -1
 // Lo que se ve de cada fila (#75): qué hace y cuándo se aplica, con el estado de ahora. Todo se aplica al momento salvo la
 // resolución: el anisótropo entra en la clave de la caché de muestreadores (cg2.cpp) y lo demás se mira en cada uso.
 std::wstring size_text(u32 w, u32 h) { return std::to_wstring(w) + L"×" + std::to_wstring(h); }
-enum Tone { kPlain, kOn, kOff, kPending, kIdle };  // Sí, No, espera a volver a abrir, ahora no hace nada
+enum Tone { kPlain, kOn, kOff, kPending, kIdle };  // Sí, No, espera a confirmar (reinicia el juego), ahora no hace nada
 struct Look { std::wstring value, tag, help; Tone tone = kPlain; };
 Look look(const Row& r, int at) {
     Look o;
@@ -158,16 +168,23 @@ Look look(const Row& r, int at) {
         break;
     case kOverlay: o.help = L"FPS: los fotogramas por segundo arriba a la izquierda. Completo: además, tiempos, dibujos y memoria." + now; break;
     case kRes:
-        if (g_val[kRes] != g_opt.height) o.tag = L"al volver a abrir", o.tone = kPending,
-                                          o.help = L"Se aplica al volver a abrir el juego. Ahora dibuja a " + game + L".";
-        else o.help = L"A qué tamaño dibuja el juego. Se aplica al volver a abrir el juego.";
+        if (in_game()) o.tag = L"solo en el menú principal", o.tone = kIdle,
+                       o.help = L"Cambiarla reinicia el juego, así que solo se cambia en el menú principal. Ahora dibuja a " + game + L".";
+        else if (g_val[kRes] != g_opt.height)
+            o.tag = L"reinicia el juego", o.tone = kPending,
+            o.help = std::wstring(L"Pulsa ") + (icons_use_xbox() ? L"A" : L"✕") + L" y el juego se reinicia a " + size_text(u32(g_val[kRes] * 16 / 9), u32(g_val[kRes])) +
+                     L". Si sales de la fila, se queda en " + game + L".";
+        else o.help = L"A qué tamaño dibuja el juego. Cambiarla reinicia el juego, así que solo se cambia en el menú principal.";
         break;
     case kExit: o.help = L"Cierra el juego en cuanto no esté escribiendo la partida."; break;
     }
     return o;
 }
-void open() { build(), g_open = true, g_row = 0, g_confirm = false, logf("menú: abierto"); }
-void close() { g_open = g_confirm = false, logf("menú: cerrado"); }
+void open() { build(), g_open = true, g_row = 0, g_confirm = false, logf("menú: abierto (%s)", in_game() ? "en partida" : "en el menú principal"); }
+void drop_pending() {  // lo que pide reiniciar, sin confirmar, vuelve a lo que hay
+    if (g_val[kRes] != g_opt.height) g_val[kRes] = g_opt.height, to_opt(), logf("menú: resolución sin confirmar; se queda en %d", g_opt.height);
+}
+void close() { drop_pending(), g_open = g_confirm = false, logf("menú: cerrado"); }
 void change(int step) {
     Row& r = g_rows[size_t(g_row)];
     if (r.setting == kExit) {
@@ -177,19 +194,29 @@ void change(int step) {
         CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { return savedata_exit("salir desde el menú"), 0; }, nullptr, 0, nullptr));
         return;
     }
+    if (r.setting == kRes) {
+        if (in_game()) return;
+        if (!step && g_val[kRes] != g_opt.height) {
+            g_restarting = true, save();
+            logf("menú: resolución = %d; se reinicia el juego", g_val[kRes]);
+            CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { return savedata_exit("resolución desde el menú", true), 0; }, nullptr, 0, nullptr));
+            return;
+        }
+    }
     int n = int(r.values.size()), at = current(r);
     at = at < 0 ? (step < 0 ? 0 : n - 1) : (at + (step ? step : 1) + n) % n;
-    if (r.setting == kPreset)
-        for (const Preset& x : at ? kHigh : kOriginal) g_val[x.setting] = x.value;
-    else g_val[r.setting] = r.values[size_t(at)];
+    if (r.setting == kPreset) {
+        for (const Preset& x : at ? kHigh : kOriginal)
+            if (x.setting != kRes || !in_game()) g_val[x.setting] = x.value;
+    } else g_val[r.setting] = r.values[size_t(at)];
     to_opt(), save();
     if (r.setting == kWindow || r.setting == kMonitor) window_place();
     logf("menú: %s = %s", narrow(r.label).c_str(), narrow(r.names[size_t(at)]).c_str());
 }
 void navigate(u32 down) {
     int n = int(g_rows.size());
-    if (down & kUp) g_row = (g_row + n - 1) % n, g_confirm = false;
-    else if (down & kDown) g_row = (g_row + 1) % n, g_confirm = false;
+    if (down & kUp) drop_pending(), g_row = (g_row + n - 1) % n, g_confirm = false;
+    else if (down & kDown) drop_pending(), g_row = (g_row + 1) % n, g_confirm = false;
     else if (down & kLeft) change(-1);
     else if (down & kRight) change(1);
     else if (down & kCross) change(0);

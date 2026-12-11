@@ -103,7 +103,7 @@ struct Options {
     int scaling = 0;                // la imagen, si la ventana no es del tamaño del juego: 0, la escala Windows; 1, el host, nítida (#44)
     int buttons = 0;                // iconos de botones (#64): 0, según el mando (auto); 1, Xbox; 2, PS4
     int overlay = 0;                // capa de depuración (#73): 0, no; 1, fps; 2, fps, tiempos de fotograma, dibujos y memoria
-    int next_height = 0;            // la resolución elegida en el menú: la de height hasta volver a abrir el juego (#75)
+    int next_height = 0;            // la resolución elegida en el menú, sin confirmar: al confirmarla, el juego se reinicia con ella (#77)
 };
 extern Options g_opt;
 extern std::atomic<bool> g_live_dump, g_live_shot, g_live_burst;  // system.cpp: pide guardar la pantalla; burst, cada fotograma mientras dure la orden
@@ -127,7 +127,7 @@ void window_output(u32& w, u32& h, int& scaler);  // cg2.cpp: a qué tamaño se 
 void window_type(const wchar_t* text);  // cg2.cpp: lo manda a la ventana como teclas (WM_CHAR)
 bool ime_input(UINT msg, WPARAM wp);    // ime.cpp: teclas de la ventana; true si las usa el cuadro de texto
 bool ime_pad(u32& buttons);             // ime.cpp: true si el cuadro de texto está abierto; quita lo que el juego no debe ver
-void savedata_exit(const char* why);   // savedata.cpp: sale cuando no hay ninguna partida montada (como mucho, 5 s)
+void savedata_exit(const char* why, bool again = false);  // savedata.cpp: sale cuando no hay ninguna partida montada (como mucho, 5 s); again, y vuelve a abrir
 void settings_load();                  // menu.cpp: lee g_opt.settings
 bool menu_pad(u32& buttons);            // menu.cpp: Back + Start abre y cierra el menú; true si está abierto y se queda el mando
 bool menu_touch_swallowed();            // menu.cpp: Back pulsado en una combinación: el dedo tampoco llega al panel táctil

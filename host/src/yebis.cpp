@@ -300,7 +300,9 @@ HOOK(Yc_CopyResource) {
 // El motor entrega la escena a YEBIS con un dibujo directo a Gnm (eboot+0x21d5f80): un cuadrado con la luz HDR
 // sobre el destino que YEBIS acaba de poner. Se repite igual, con sus objetos de CoreGraphics2.
 static thread_local u64 t_filter, t_params;
-static GUEST void spy_filter(u64, u64* regs) { t_filter = regs[0], t_params = regs[2]; }
+static std::atomic<u64> g_world_ms;  // el último fotograma con el mundo: el menú lo mira para saber si se está en partida (#77)
+u64 world_last_ms() { return g_world_ms; }
+static GUEST void spy_filter(u64, u64* regs) { t_filter = regs[0], t_params = regs[2], g_world_ms = GetTickCount64(); }
 static Fn o_gnm_draw_index;
 static GUEST u64 h_gnm_draw_index(ARGS) {
     u64 r = o_gnm_draw_index(PASS);

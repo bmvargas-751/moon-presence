@@ -170,7 +170,7 @@ HLE(int, sceSaveDataSetSaveDataMemory, (i32, const void* buf, u64 n, i64 off)) {
 
 // Salir sin cortar una escritura de la partida (#44): el juego monta, escribe y desmonta en unos 30 ms, cada pocos segundos.
 // Se espera a que no quede ninguna montada y se sale con el candado tomado, para que no empiece otra. Como mucho, 5 s.
-void savedata_exit(const char* why) {
+void savedata_exit(const char* why, bool again) {
     for (int i = 0;; i++) {
         g_lock.lock();
         int busy = -1;
@@ -179,6 +179,21 @@ void savedata_exit(const char* why) {
             if (busy < 0) logf("salir (%s): ninguna partida montada", why);
             else logf("salir (%s): «%s» sigue montada tras 5 s; se sale igual", why, g_mounted[busy].c_str());
             telemetry_close(why);
+            if (again) {  // reiniciar (#77): el mismo ejecutable, con la misma línea de órdenes y la misma carpeta
+                // Al final, el tamaño nuevo: manda sobre el que hubiera antes en la línea y sobre settings.ini, que puede no existir
+                std::wstring line = std::wstring(GetCommandLineW()) + L" --resolution " + std::to_wstring(g_opt.next_height * 16 / 9) + L"x" +
+                                    std::to_wstring(g_opt.next_height);
+                STARTUPINFOW si{};
+                si.cb = sizeof si;
+                si.dwFlags = STARTF_USESTDHANDLES;  // el registro sigue en el mismo sitio
+                si.hStdInput = GetStdHandle(STD_INPUT_HANDLE), si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE), si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+                for (HANDLE h : {si.hStdInput, si.hStdOutput, si.hStdError})
+                    if (h && h != INVALID_HANDLE_VALUE) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+                PROCESS_INFORMATION pi{};
+                if (CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi))
+                    CloseHandle(pi.hThread), CloseHandle(pi.hProcess), logf("reiniciar (%s): abierto de nuevo", why);
+                else logf("reiniciar (%s): no se puede abrir de nuevo (%lu)", why, GetLastError());
+            }
             TerminateProcess(GetCurrentProcess(), 0);
         }
         g_lock.unlock();
