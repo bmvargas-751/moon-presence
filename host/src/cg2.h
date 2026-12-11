@@ -84,15 +84,30 @@ void telemetry_frame();
 extern std::atomic<u64> g_all_draws;  // dibujos mandados desde el arranque
 void telemetry_present_begin();  // al entrar en el Present, para --hitches
 u64 telemetry_last_frame();      // cuándo acabó el Present anterior (µs del proceso)
-struct LiveStats {               // telemetry.cpp, para la capa de depuración (#73): el último segundo completo
+struct LiveStats {               // telemetry.cpp, para el panel de depuración en tiempo real (#73, #88): último segundo completo
     double seconds = 0;          // desde que arrancó el proceso
-    u32 fps = 0, late = 0;       // fotogramas de ese segundo; de ellos, los de más de 40 ms
-    double avg_ms = 0, max_ms = 0, draws = 0;  // tiempo medio y el peor; dibujos por fotograma
-    double ws_mb = 0, priv_mb = 0, gpu_mb = 0;  // memoria en uso, privada y de la gráfica
-    u32 textures = 0, buffers = 0, shaders = 0;  // gemelos vivos
+    u64 total_frames = 0;        // fotogramas acumulados en la sesión
+    u32 fps = 0, late = 0, total_late = 0;     // fotogramas del último segundo; tirones (>40 ms) del segundo y de toda la sesión
+    double avg_ms = 0, max_ms = 0, draws = 0;  // tiempo medio y pico del segundo; dibujos por fotograma
+    double cpu_pct = 0;          // uso total de CPU del proceso (0–100 % sobre todos los hilos lógicos)
+    u32 threads = 0;             // hilos vivos creados por el juego
+    double ws_mb = 0, priv_mb = 0, guest_mb = 0, gpu_mb = 0, gpu_shared_mb = 0;  // RAM física, comprometida, PS4 y VRAM D3D11
+    u32 textures = 0, buffers = 0, shaders = 0, views = 0, lists = 0;            // recursos vivos en D3D11
+};
+struct FrameWindowStats {
+    double p99_ms = 0;           // percentil 99 de tiempo de fotograma en la ventana reciente
+    double low1_fps = 0;         // 1% Low FPS sobre la ventana reciente
+};
+struct DebugOverlayInfo {
+    bool player_ok = false, frozen = false, flying = false;
+    u32 active_cheats = 0;
+    char map[24] = "";
+    float pos[3]{};
+    float yaw_deg = 0;
 };
 void telemetry_live(LiveStats& s, std::vector<float>& recent);  // recent: ms de los últimos fotogramas, del más viejo al último
-void overlay_draw(ID3D11Texture2D* back);  // overlay.cpp: la capa de depuración (#73), encima de la imagen y debajo del menú
+FrameWindowStats overlay_frame_stats(const std::vector<float>& recent);
+void overlay_draw(ID3D11Texture2D* back);  // overlay.cpp: panel de depuración en tiempo real (#73, #88)
 void overlay_release();                    // suelta la imagen que guarda la capa: antes de ResizeBuffers
 // El cuadro de texto del teclado en pantalla, encima de la imagen (ime.cpp).
 void ime_draw(ID3D11Texture2D* back);
@@ -103,6 +118,7 @@ void debug_install();                    // debug.cpp (#76): menú de depuració
 void debug_tick(float dt);               // en el hilo principal del juego (h_task_run): aplica saltos, vuelo e indicadores
 void debug_draw(ID3D11Texture2D* back);
 void debug_release();
+void debug_overlay_info(DebugOverlayInfo& out);
 void flags_install();  // flags.cpp: --trace-flags (#70)
 
 typedef GUEST u64 (*Fn)(u64, u64, u64, u64, u64, u64, u64, u64, u64, u64);

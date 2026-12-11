@@ -19,9 +19,9 @@ namespace {
 constexpr u32 kBuckets = 10000;  // tiempos de fotograma de 0,1 ms en 0,1 ms; el último junta lo que pasa de 1 s
 std::mutex g_frame_lock;         // lo de los fotogramas
 u32 g_hist[kBuckets];
-u64 g_second_us, g_second_n, g_second_max, g_second_late, g_frames, g_worst;  // late: de más de 40 ms
+u64 g_second_us, g_second_n, g_second_max, g_second_late, g_frames, g_worst, g_total_late;  // late: de más de 40 ms
 u64 g_second_draws;                 // dibujos del segundo en curso
-constexpr u32 kRecent = 240;        // los últimos fotogramas, en ms, para la capa de depuración (#73)
+constexpr u32 kRecent = 250;        // los últimos fotogramas, en ms, para el panel de depuración (#73, #88)
 float g_recent[kRecent];
 u32 g_recent_n;                     // cuántos se han apuntado en total
 struct Slow { u64 from, begin, end, draws, host_main, host_other; std::string hooks; };  // --hitches: fin del Present anterior, entrada en este y fin; dibujos y ciclos dentro de los ganchos del fotograma
@@ -151,15 +151,31 @@ void write_census(u64 second) {
 }
 
 DWORD WINAPI telemetry_thread(void*) {
+    u64 last_cpu_us = 0, last_wall_us = 0;
+    SYSTEM_INFO si{};
+    GetSystemInfo(&si);
+    const u32 ncpu = std::max<u32>(si.dwNumberOfProcessors, 1);
+    auto ft_us = [](const FILETIME& ft) { return ((u64(ft.dwHighDateTime) << 32) | ft.dwLowDateTime) / 10; };
+
     for (u64 second = 1;; second++) {
         u64 now = process_time_us();
         if (second * 1000000 > now) Sleep(DWORD((second * 1000000 - now) / 1000));
-        u64 count, sum, max, late, draws;
+        u64 count, sum, max, late, draws, total_frames, total_late;
         {
             std::lock_guard lock(g_frame_lock);
             count = std::exchange(g_second_n, 0), sum = std::exchange(g_second_us, 0), max = std::exchange(g_second_max, 0), late = std::exchange(g_second_late, 0);
-            draws = std::exchange(g_second_draws, 0);
+            draws = std::exchange(g_second_draws, 0), total_frames = g_frames, total_late = g_total_late;
         }
+        u64 wall_us = process_time_us();
+        double cpu_pct = 0;
+        if (FILETIME ct{}, et{}, kt{}, ut{}; GetProcessTimes(GetCurrentProcess(), &ct, &et, &kt, &ut)) {
+            u64 cpu_us = ft_us(kt) + ft_us(ut);
+            if (last_wall_us && wall_us > last_wall_us && cpu_us >= last_cpu_us)
+                cpu_pct = std::min(100.0, 100.0 * double(cpu_us - last_cpu_us) / double((wall_us - last_wall_us) * ncpu));
+            last_cpu_us = cpu_us;
+        }
+        last_wall_us = wall_us;
+        u32 nthreads = u32(game_threads().size());
         PROCESS_MEMORY_COUNTERS_EX m{};
         m.cb = sizeof m;
         GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof m);
@@ -178,13 +194,16 @@ DWORD WINAPI telemetry_thread(void*) {
             heaps = std::to_string(llround(mb));
         }
         std::lock_guard lock(g_lock);
-        double t = double(process_time_us()) / 1e6, ws = double(m.WorkingSetSize) / 1048576, priv = double(m.PrivateUsage) / 1048576, gpu = double(c.gpu) / 1048576;
+        double t = double(process_time_us()) / 1e6, ws = double(m.WorkingSetSize) / 1048576, priv = double(m.PrivateUsage) / 1048576;
+        double gpu = double(c.gpu) / 1048576, gpu_shared = double(c.gpu_shared) / 1048576;
         g_samples.push_back({t, ws, priv, gpu});
         g_last = c;
-        g_live = {t, u32(count), u32(late), count ? sum / 1000.0 / double(count) : 0.0, max / 1000.0, count ? double(draws) / double(count) : 0.0,
-                  ws, priv, gpu, c.kinds[2], c.kinds[1], c.kinds[5]};
+        g_live = {t, total_frames, u32(count), u32(late), u32(total_late),
+                  count ? sum / 1000.0 / double(count) : 0.0, max / 1000.0, count ? double(draws) / double(count) : 0.0,
+                  cpu_pct, nthreads, ws, priv, guest, gpu, gpu_shared,
+                  c.kinds[2], c.kinds[1], c.kinds[5], c.kinds[3], c.kinds[7]};
         fprintf(g_csv, "%llu,%llu,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%llu,%.0f,%s,%llu\n", second, count, count ? sum / 1000.0 / double(count) : 0.0,
-                max / 1000.0, ws, priv, gpu, double(c.gpu_shared) / 1048576, c.kinds[1], c.kinds[2], c.kinds[3], c.kinds[4], c.kinds[5], c.kinds[6],
+                max / 1000.0, ws, priv, gpu, gpu_shared, c.kinds[1], c.kinds[2], c.kinds[3], c.kinds[4], c.kinds[5], c.kinds[6],
                 c.kinds[7], c.kinds[8], c.made[5], handles, late, guest, heaps.c_str(), c.entries);
         fflush(g_csv);
         if (second % 10 == 0) write_summary(nullptr);
@@ -342,7 +361,7 @@ void telemetry_frame() {  // en cada Present, siempre desde el mismo hilo
     if (last) {
         u64 us = now - last;
         g_hist[std::min<u64>(us / 100, kBuckets - 1)]++;
-        g_second_us += us, g_second_n++, g_second_max = std::max(g_second_max, us), g_second_late += us > 40000, g_worst = std::max(g_worst, us);
+        g_second_us += us, g_second_n++, g_second_max = std::max(g_second_max, us), g_second_late += us > 40000, g_total_late += us > 40000, g_worst = std::max(g_worst, us);
         g_second_draws += draws - last_draws, g_recent[g_recent_n++ % kRecent] = float(double(us) / 1000);
         if (g_opt.profile && us > 60000) profile_slow(last, now);
         if (g_opt.hitches && us > 40000) g_slow.push_back({last, g_begin, now, draws - last_draws, host[0] - last_host[0], host[1] - last_host[1], hooks_of_frame()});
