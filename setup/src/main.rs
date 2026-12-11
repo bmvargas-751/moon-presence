@@ -66,9 +66,17 @@ mod win {
     /// Lo que dice una fila: el texto y su color.
     struct Status { text: String, color: Color32 }
 
+    /// Una carpeta de usuario de Windows (Personal = Documentos, Desktop…) donde esté de verdad, también en OneDrive.
+    fn shell_folder(name: &str, fallback: &str) -> PathBuf {
+        let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+        hkcu.open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders")
+            .and_then(|k| k.get_value::<String, _>(name))
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\".into())).join(fallback))
+    }
+
     fn default_target() -> String {
-        let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| "C:\\".into());
-        format!("{base}\\Programs\\The Hunter's Dream")
+        shell_folder("Personal", "Documents").join(APP).display().to_string()
     }
 
     fn pick_folder(current: &str) -> Option<String> {
@@ -628,7 +636,7 @@ mod win {
     fn shortcut_dirs(plan: &Plan) -> Vec<PathBuf> {
         let mut v = Vec::new();
         if plan.desktop {
-            v.extend(known_folder("USERPROFILE", "Desktop"));
+            v.push(shell_folder("Desktop", "Desktop"));
         }
         if plan.start_menu {
             v.extend(known_folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs"));
