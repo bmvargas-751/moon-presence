@@ -18,6 +18,6 @@ host/play.sh   # jugar
 | [De cero a jugar](docs/SETUP.md) | Instalación desde las copias propias |
 | [Herramientas](docs/TOOLS.md) | Comandos, rutas y pruebas |
 | [Hallazgos](docs/FINDINGS.md) | Cómo funciona el motor; [mapa de métodos](docs/engine-map.md) |
-| [Diario](docs/LOG.md) | Todo lo probado, con cifras |
+| [Diario](docs/log/) | Todo lo probado, con cifras: un archivo por issue; lo anterior al 2026-12-12, en [LOG.md](docs/LOG.md) |
 
 El código propio, con licencia MIT. `host/third_party/atrac9` lleva la suya.

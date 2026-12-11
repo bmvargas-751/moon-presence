@@ -1,5 +1,7 @@
 # Registro
 
+Cerrado el 2026-12-11. Las entradas nuevas van en `docs/log/`, un archivo por issue (`docs/log/N.md`), para que las ramas no choquen al fusionar. Los binarios y sus hashes siguen aquí.
+
 Una entrada por prueba: fecha, versión y hash del binario, qué se probó, resultado y si se cruzó la puerta.
 
 ## Binarios
