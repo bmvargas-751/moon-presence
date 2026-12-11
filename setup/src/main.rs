@@ -595,7 +595,7 @@ mod win {
                 let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop")));
                 painter.rect_filled(screen, egui::Rounding::same(0.0), Color32::from_black_alpha(200));
                 painter.rect_stroke(screen.shrink(12.0), egui::Rounding::same(10.0), egui::Stroke::new(2.0_f32, ACCENT));
-                painter.text(screen.center(), egui::Align2::CENTER_CENTER, "Suelta la carpeta del juego, de la actualización o de los DLC", egui::FontId::new(17.0, semi()), INK);
+                painter.text(screen.center(), egui::Align2::CENTER_CENTER, "Suelta la carpeta del juego, updates o DLC's", egui::FontId::new(17.0, semi()), INK);
             }
         }
     }
