@@ -248,6 +248,10 @@ struct Painter {
     bool open() {
         if (tried) return ok;
         tried = true;
+        if (g_opt.warp) {  // rodeo (#80): con el juego también sobre WARP, preparar Direct2D aquí tiraba WARP en GXRenderThread
+            logf("iconos: con --warp no se prepara Direct2D; los iconos de Xbox no se dibujan (#80)");
+            return false;
+        }
         auto start = std::chrono::steady_clock::now();
         D3D11_TEXTURE2D_DESC rtd{kCanvas, kCanvas, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
         D3D11_TEXTURE2D_DESC sd{kCanvas, kCanvas, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0};
@@ -382,7 +386,7 @@ Pair upload_mipmapped(const u8* top, u32 pitch) {
 void build_icon(u8 id) {
     std::vector<u8> px;
     if (g_painter.paint(kSize, kSize, [&] { draw_icon(id, g_painter); }, px)) g_icons[id] = upload_mipmapped(px.data(), kSize * 4);
-    if (!g_icons[id].unorm) complain("iconos: no se pudo generar el icono %u", id);
+    if (!g_icons[id].unorm && !g_opt.warp) complain("iconos: no se pudo generar el icono %u", id);
 }
 
 // Copia del atlas con los botones de Xbox en el sitio de los de PS4: cada recuadro se dibuja a kSuper x kSuper muestras
@@ -407,7 +411,7 @@ void build_atlas(u32 a) {
                                        D2D1::Matrix3x2F::Translation((q.cx - q.x) * kSuper, (q.cy - q.y) * kSuper));
             draw_patch(q.icon, g_painter);
         };
-        if (!g_painter.paint(q.w * kSuper, q.h * kSuper, draw, big)) return complain("iconos: no se pudo dibujar el atlas %u", a);
+        if (!g_painter.paint(q.w * kSuper, q.h * kSuper, draw, big)) return g_opt.warp ? void() : complain("iconos: no se pudo dibujar el atlas %u", a);
         rgba.assign(size_t(q.w) * q.h * 4, 0);  // RGBA, alfa sin premultiplicar
         for (u32 y = 0; y < q.h; y++)
             for (u32 x = 0; x < q.w; x++) {
