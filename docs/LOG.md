@@ -1796,3 +1796,15 @@ Se separan en dos menús independientes las opciones pensadas para cualquier jug
 | En vivo en el Sueño (`--check --warp --no-draw`) | las `3` pestañas de Opciones y las `4` de Depuración verificadas en captura: empujones, vuelo libre (`X -9,20 Y -6,77 Z -19,40` → `X -17,33 Y -1,23 Z -27,99`), ranura `1` guardada y restaurada al centímetro, curación e interruptores de `WorldChrManDbg`, captura y conmutación `0 ↔ 1` del indicador `12100000` y `GUARDADO CONGELADO` |
 | Viaje Sueño → clínica (`--check --warp --no-draw --buttons xbox --trace-flags`) | `todo bien`: `0` caídas, `894` archivos de la clínica (`m24_01_00_00`), `0` avisos de `CHECK`, `0` tramos con dibujos saltados y `1.130` líneas en `flags-seen.tsv` encadenando ambos ganchos |
 
+### 2026-12-11 — Predicación de grupos de mallas: solo en Light Pre-pass, descartado (#24)
+
+Análisis estático en BB 1.09 (`941f887a…5ae7`), DS3 PS4 (`74e0d5f3…7318`) y DS3 PC `1.15.2.0` (`ef5e07c5…498c`) de por qué `Gnm directo por fotograma` siempre daba `0` grupos en modo `3` o `4` y `0` llamadas a `gnm_predicate_on`:
+
+- Solo `0x80224df10` saca predicados del depósito de `1.000` (`0x800e31820`, creado al arrancar en `0x80219e900` → `0x800e31510` → `0x8021675d0`) y emite grupos en modo `3` (`Begin`/`End`) y modo `4` (`SetPredication` incrustado en `0x802250690`), y únicamente cuando `render_ctx + 0x524 == 1` (con `0x80513acc5`, «Enable Predicated Rendering» en `0x8022b8280`, a `1`).
+- `render_ctx + 0x524` copia `view + 0x68` («Shading Mode» en `0x8022c67b0`): `0` = `ForwardShading`, `1` = `Light Pre-pass`, `2` = `DeferredShading`. La escena principal corre en `DeferredShading` (`2`, fijado en `0x8022979b0` con la bandera `0x2000`) y las vistas secundarias usan `2` o `0`; en `0x8022c53e0` solo se elige `1` con `0x1000` sin `0x2000`, que ninguna vista activa.
+- En DS3 PS4 (`0x8021dd290`, pareja de `0x80224df10`), From eliminó esa rama de `Light Pre-pass`.
+- `CGDeviceContext::SetPredication` (`0x80216a770` ↔ DS3 PC `0x141921a70`) tiene `0` llamadores directos en BB 1.09; `0x801077570` y `0x801077600` solo se llaman desde `0x80216a770` y el modo `4` de `0x802250690`.
+
+Cerrado sin cambios en el host: enganchar `CreatePredicate` solo crearía `1.000` `ID3D11Predicate` (`D3D11_QUERY_OCCLUSION_PREDICATE` con `D3D11_QUERY_MISC_PREDICATEHINT`, como DS3 PC `0x141930ad0`) sin uso en cada arranque, y el espía de `cg2.cpp` sigue activo por si alguna vez apareciera.
+
+
