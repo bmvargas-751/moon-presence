@@ -1738,3 +1738,20 @@ No era la bandera `D3D11_CREATE_DEVICE_SINGLETHREADED`: sin ella se cae igual co
 | `trip.sh --check --warp --no-draw --buttons xbox`, con el rodeo | todo bien |
 | `--selftest` | `35` comprobaciones, `0` mal |
 
+### 2026-12-11 — Mapa del flujo: los indicadores que el código calcula, vistos en marcha (#70)
+
+Faltaban los indicadores que el código escribe con un número calculado: en el binario no se lee el número. Ahora se miden en marcha:
+
+- `--trace-flags` (pruebas): un espía en `0x8013cfcc0` (BB 1.09, `941f887a…5ae7`), la función que escribe los indicadores, apunta cada (vuelta, indicador, estado) la primera vez en `out/flags-seen.tsv`.
+- `flow.py seen ARCHIVO [NOMBRE]` lo junta en `~/bb-work/flow/seen.tsv`. `flow.py flag N` lo enseña como «escribe en marcha», con la llamada y su función, y el nombre de la prueba.
+
+| Prueba | Resultado |
+|---|---|
+| `--selftest` | `35` comprobaciones, `0` mal |
+| `trip.sh --check --warp --no-draw --trace-flags` | todo bien; `1128` escrituras distintas |
+| `live.sh zone 120 --check --warp --no-draw --trace-flags` | `0` caídas; `1031` escrituras, todas ya vistas en el viaje (son de la carga de la partida) |
+| Cobertura | de `1122` indicadores vistos, `841` no tenían quién los escribiera a la vista; `840` los escribe `0x801ab1f80` (por ejemplo, `94005500`) |
+| `flow.py flag 6900` | sale lo de antes (`6900 + n`, `0x801fb556c`) y lo visto en marcha, con la misma llamada |
+
+El `9801` que pide la entrada a The Old Hunters no aparece en estas pruebas. No está medido por qué: puede ser que no tenemos el DLC instalado (#65). Cuando se pruebe el DLC, con `--trace-flags` saldrá quién lo escribe.
+

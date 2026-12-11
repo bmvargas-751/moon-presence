@@ -166,6 +166,7 @@ static const Option kOptions[] = {
     {L"--no-draw", Arg::Flag, nullptr, "prepara cada dibujo, pero no lo manda", [](auto&) { g_opt.no_draw = true; }},
     {L"--debug-layer", Arg::Flag, nullptr, "capa de depuración de D3D11, si está instalada", [](auto&) { g_opt.debug_layer = true; }},
     {L"--gpu-marks", Arg::Flag, nullptr, "una señal tras cada dibujo: si la GPU se cae, dice por cuál iba", [](auto&) { g_opt.gpu_marks = true; }},
+    {L"--trace-flags", Arg::Flag, nullptr, "pruebas: cada indicador de evento que escribe el juego, con quién lo llama, en OUT\\flags-seen.tsv (#70)", [](auto&) { g_opt.trace_flags = true; }},
     {L"--hitches", Arg::Flag, nullptr, "los fotogramas lentos, con captura; una miniatura por segundo en OUT\\timeline", [](auto&) { g_opt.hitches = true; }},
     {L"--profile", Arg::Flag, nullptr, "cada 10 ms, dónde está cada hilo del juego, a OUT\\profile.tsv", [](auto&) { g_opt.profile = true; }},
     {L"--census", Arg::Flag, nullptr, "cada 60 s, la memoria del host por tamaños, a OUT\\census-N.tsv", [](auto&) { g_opt.census = true; }},

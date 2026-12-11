@@ -98,6 +98,7 @@ void overlay_release();                    // suelta la imagen que guarda la cap
 void ime_draw(ID3D11Texture2D* back);
 void menu_draw(ID3D11Texture2D* back);  // menu.cpp: el menú de opciones, encima de todo
 void menu_install();
+void flags_install();  // flags.cpp: --trace-flags (#70)
 
 typedef GUEST u64 (*Fn)(u64, u64, u64, u64, u64, u64, u64, u64, u64, u64);
 #define ARGS u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9
