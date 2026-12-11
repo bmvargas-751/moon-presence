@@ -19,4 +19,4 @@ Actualizado: 2026-12-09. Se juega del título al Sueño del Cazador, también co
 
 Lo pendiente está en los [issues](https://github.com/bmvargas-751/the-hunters-dream/issues), agrupado por fase en los [milestones](https://github.com/bmvargas-751/the-hunters-dream/milestones). Lo siguiente lleva la etiqueta `siguiente`. Aquí no se repite.
 
-Las puertas de cada fase, en `docs/ROADMAP.md`. Lo hecho, con cifras, en `docs/LOG.md`.
+Las puertas de cada fase, en `docs/ROADMAP.md`. Lo hecho, con cifras, en `docs/log/` (un archivo por issue) y, hasta el 2026-12-11, en `docs/LOG.md`.

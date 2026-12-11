@@ -241,6 +241,6 @@ Si la fase 5 se atascara, el mismo mapa del motor sirve para otro camino: llevar
 
 1. Cada fase es un milestone, y cada tarea, un issue con sus pasos y su «Listo cuando».
 2. Lo que tienes que probar tú lleva la etiqueta `tu parte`.
-3. Cuando un milestone se queda sin issues, ejecutas la prueba de la fase y decidimos si se cruza la puerta. Se anota en `docs/LOG.md`.
+3. Cuando un milestone se queda sin issues, ejecutas la prueba de la fase y decidimos si se cruza la puerta. Se anota en `docs/log/fase-N.md`.
 
 Las reglas para trabajar un issue, en `AGENTS.md`.
