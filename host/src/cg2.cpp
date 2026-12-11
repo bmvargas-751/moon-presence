@@ -2,6 +2,7 @@
 // De momento los métodos originales también se llaman: Scaleform y YEBIS leen los objetos de PS4.
 #include <chrono>
 #include "cg2.h"
+#include "rewrite.h"
 #include "stream_out.h"
 #include "cg2_table.h"
 #include "detile.h"
@@ -2586,6 +2587,7 @@ void cg2_install() {
     menu_install();    // los interruptores del posproceso (#44)
     debug_install();   // menú de depuración e indicadores (#76), antes de flags_install para encadenar con hook_spy
     flags_install();   // --trace-flags (#70)
+    rewrite_install();  // --rewrite y --rewrite-diff (#92)
     direct_install();  // detrás de los demás: cuenta y sigue con el gancho que haya
     gnm_install();
     hooks_seal();

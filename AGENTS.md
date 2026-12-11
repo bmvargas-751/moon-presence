@@ -1,6 +1,6 @@
 # Reglas del repo
 
-Al empezar: `docs/STATUS.md` y los issues con la etiqueta `siguiente`. No rehacer cifras ni inventarios: están en `docs/LOG.md`.
+Al empezar: `docs/STATUS.md` y los issues con la etiqueta `siguiente`. No rehacer cifras ni inventarios: están en `docs/log/` (desde el 2026-12-12) y en `docs/LOG.md` (hasta entonces).
 
 ## Método
 
@@ -26,7 +26,7 @@ Al empezar: `docs/STATUS.md` y los issues con la etiqueta `siguiente`. No rehace
 1. Coger uno con `siguiente`. Rama `N-nombre-corto`, donde `N` es el número del issue.
 2. Seguir sus casillas y marcarlas al cumplirse.
 3. Probar según lo tocado: la tabla está en la skill `issue` (`.claude/skills/issue/SKILL.md`).
-4. Anotar en `docs/LOG.md` qué se probó y con qué cifras. Si cambia una fase, `docs/STATUS.md`.
+4. Anotar en `docs/log/N.md`, el archivo del issue, qué se probó y con qué cifras. Un archivo por issue, para que dos ramas no choquen. Si cambia una fase, `docs/STATUS.md`.
 5. Commit, push y pull request con `Closes #N`, sin pedir permiso. Si el anterior sigue abierto, se sigue en esa misma rama.
 6. El usuario fusiona; el agente nunca fusiona. Todo cambio en `main` entra así.
 7. Lo probado se pasa a lo que se juega con `host/test/install.sh`.

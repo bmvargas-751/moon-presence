@@ -1,5 +1,7 @@
 # Registro
 
+Cerrado el 2026-12-11. Las entradas nuevas van en `docs/log/`, un archivo por issue (`docs/log/N.md`), para que las ramas no choquen al fusionar. Los binarios y sus hashes siguen aquí.
+
 Una entrada por prueba: fecha, versión y hash del binario, qué se probó, resultado y si se cruzó la puerta.
 
 ## Binarios
@@ -1863,27 +1865,12 @@ El menú de Opciones ofrece ahora `3840×2160 (4K)` en «Resolución».
 | `--selftest` | sin fallos |
 | `trip.sh --check --warp --no-draw` | `todo bien`, `0` caídas |
 | `trip.sh` | `todo bien`, `30,0` fps |
-### 2026-12-11 — Prueba larga, quieto, a 4K y 60 fps (#16)
+### 2026-12-11 — Banco de pruebas para reescribir funciones (#92)
 
-`live.sh zone3 14700 --cheats noattack,nodead --flip-mode 2 --hitches --resolution 3840x2160`, con el personaje quieto en el puente. El usuario la dio por buena a las `2 h 50 min` (`10.191` s) y cerró la ventana; salida limpia, `0` errores en el registro.
+`host/src/rewrite.{h,cpp}`: cada función propia se declara con `REWRITE(nombre, rva, propia)`. `--rewrite NOMBRE,…` la pone en lugar de la del juego; `--rewrite-diff NOMBRE,…` llama a las dos con los mismos argumentos y cuenta las veces que difieren (flotantes por ULP, NaN igual a NaN, +0 igual a −0) y el tiempo de cada una con `rdtsc`. Un hilo escribe el resumen en el registro cada 10 s. Todavía no hay ninguna función reescrita: el banco va antes, para que la primera ya se compare.
 
-| Tramo | fps | Memoria privada | Gráfica | Búferes |
-|---|---|---|---|---|
-| Minutos 1–11 | `59,94` | `11.132` MB | `3.166` MB (carga) | — |
-| Desde la media hora | `60` | `11.100`–`11.194` MB, sin crecer | `1.999` MB, fija | `72.119`, fijo |
-| Últimos 10 min | `59,78` | `11.132` MB | `1.999` MB | `72.119` |
-
-`58` de `10.132` segundos por debajo de `58` fps. La memoria compartida de la gráfica pasó de `262` a `287` MB entre la hora 1 y la 1 h 30, y luego no se movió. Falta la prueba en movimiento (`host/test/endurance.sh`), de madrugada. Datos en `~/bb-work/host/out-test/endurance-4k-60.csv`.
-
-### 2026-12-11 — Prueba en movimiento, corta (#16)
-
-`host/test/endurance.sh` (`MINUTES=12`, `1080p`, `30` fps): del Sueño a la clínica una vez y, en cada vuelta, hacia la bestia con golpes y volteretas hasta morir; telemetría en la lámpara al reaparecer. La lámpara no se usa: tras cuatro intentos (acercarse, «Sí» en «¿Regresar al sueño del cazador?»), la posición y la cámara cambian entre llegar del Sueño y reaparecer, y no sale fiable. Rodeo anotado en el #16.
-
-| De la vuelta 3 a la 9 | Por vuelta |
+| Prueba | Resultado |
 |---|---|
-| Memoria privada | `+60,8` MB (`8.754` → `9.119`) |
-| Memoria del juego (PS4) | `0` (`4.911` MB) |
-| Gráfica, búferes, shaders | `0` |
-| Texturas, vistas | `−4`, `−1` |
-
-`9` vueltas sin fallos; un tirón de `372` ms en la vuelta 8. La memoria privada que crece es del host, no del juego: la prueba de madrugada dirá si se estabiliza.
+| `--selftest` | `51` comprobaciones, `0` mal (`3` nuevas del banco) |
+| `trip.sh --check --warp --no-draw` | `todo bien` |
+| `trip.sh` | `todo bien`, `29,9` fps |
