@@ -183,6 +183,8 @@ static const Option kOptions[] = {
              if (unsigned long n = wcstoul(p, const_cast<wchar_t**>(&e), 10); n < 64 && e != p) g_opt.null_srvs |= 1ull << n;
              else fatal("--null-srv: números de 0 a 63 separados por comas");
      }},
+    {L"--rewrite", Arg::Text, "LISTA", "funciones del juego reescritas en C++ que sustituyen a la original (fase 9, #92)", [](auto& v) { g_opt.rewrite = narrow(v); }},
+    {L"--rewrite-diff", Arg::Text, "LISTA", "llama a la reescrita y a la original con la misma entrada y apunta en el registro si difieren y cuánto tarda cada una (#92)", [](auto& v) { g_opt.rewrite_diff = narrow(v); }},
     {L"--route-ring-off", Arg::Flag, nullptr, "deja el suavizado de las rutas de los enemigos como en el original: a 60 fps se queda a cero cada 30 fotogramas (#74)", [](auto&) { g_opt.route_ring_fix = false; }},
     {L"--cheats", Arg::Text, "LISTA", "interruptores del menú de depuración desde el arranque: nodead, exterminate, nostamina, nogoods, hide, silence, aifreeze, noattack, nomove, allnodead (pruebas)", [](auto& v) { g_opt.cheats = narrow(v); }},
     {L"--burst-shrink", Arg::Int, "N", "la ráfaga de pad.sh … burst, reducida a 1/N (por defecto 4, 480x270)", [](auto& v) { g_opt.burst_shrink = whole(v); }},

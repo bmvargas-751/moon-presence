@@ -87,6 +87,7 @@ struct Options {
     bool chr_spy = false;      // depuración: vigía por hardware en dos campos de un lobo que anda (#74)
     bool chr_trace = false;    // depuración: en cada fotograma, la posición de los personajes cercanos, a out/chr.csv (#74)
     bool trace_flags = false;  // pruebas: cada indicador de evento que escribe el juego, con quién lo llama, a out/flags-seen.tsv (#70)
+    std::string rewrite, rewrite_diff;  // fase 9 (#92): reescrituras que sustituyen o se comparan con la original
     bool route_ring_fix = true;  // #74: la dirección de las rutas no se queda a cero cada 30 fotogramas a 60; --route-ring-off la deja
     int flip_mode = -1;        // el modo de volcado del juego (Game.FlipMode): 2 = 60 fps (#18)
     bool profile = false;      // depuración: cada 10 ms, dónde están los hilos del juego que no esperan, a out/profile.tsv; y en los tirones, todos (profile-slow.tsv)

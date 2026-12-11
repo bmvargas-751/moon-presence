@@ -1,10 +1,12 @@
 // bbnative --selftest: prueba las funciones de libkernel tal como las llama el juego (por nombre y con su ABI).
 #include "cg2.h"
+#include "rewrite.h"
 
 #include <windows.h>
 #include <xinput.h>
 PadState pad_from_xinput(const XINPUT_GAMEPAD& g);  // pad.cpp
 
+#include <cmath>
 #include <vector>
 
 template <class R = int, class... A> static R call(const char* name, A... args) {
@@ -268,10 +270,23 @@ static void overlay_stats() {
     check(!dbg.player_ok && !dbg.flying && dbg.active_cheats == 0, "panel: estado inicial de escena limpio sin jugador cargado");
 }
 
+
+static void rewrites() {  // fase 9 (#92): la comparación de la prueba diferencial
+    float a[4] = {1.0f, 0.0f, NAN, 3.0f}, b[4] = {1.0f, -0.0f, NAN, std::nextafter(3.0f, 4.0f)};
+    check(!rw_same_floats(a, b, 4) && rw_same_floats(a, b, 4, 1), "reescrituras: +0 y -0 iguales, NaN con NaN, y 1 ULP solo con tolerancia");
+    float c = -1.0f, d = std::nextafter(-1.0f, 0.0f), e = 1.0f;
+    check(rw_same_floats(&c, &d, 1, 1) && !rw_same_floats(&c, &e, 1, 1000), "reescrituras: los negativos también por ULP, y el signo cuenta");
+    Rewrite r{"prueba", 0, nullptr, nullptr};
+    rw_result(r, true), rw_result(r, false, "detalle"), rw_result(r, true);
+    int v = rw_time(r, true, [] { return 7; });
+    check(r.calls == 3 && r.differ == 1 && v == 7, "reescrituras: cuenta llamadas y diferencias, y rw_time devuelve el valor");
+}
+
 int run_selftest() {
     pad();
     icons();
     overlay_stats();
+    rewrites();
     threads();
     events();
     memory();
