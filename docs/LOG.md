@@ -1863,3 +1863,12 @@ El menú de Opciones ofrece ahora `3840×2160 (4K)` en «Resolución».
 | `--selftest` | sin fallos |
 | `trip.sh --check --warp --no-draw` | `todo bien`, `0` caídas |
 | `trip.sh` | `todo bien`, `30,0` fps |
+### 2026-12-11 — Banco de pruebas para reescribir funciones (#92)
+
+`host/src/rewrite.{h,cpp}`: cada función propia se declara con `REWRITE(nombre, rva, propia)`. `--rewrite NOMBRE,…` la pone en lugar de la del juego; `--rewrite-diff NOMBRE,…` llama a las dos con los mismos argumentos y cuenta las veces que difieren (flotantes por ULP, NaN igual a NaN, +0 igual a −0) y el tiempo de cada una con `rdtsc`. Un hilo escribe el resumen en el registro cada 10 s. Todavía no hay ninguna función reescrita: el banco va antes, para que la primera ya se compare.
+
+| Prueba | Resultado |
+|---|---|
+| `--selftest` | `51` comprobaciones, `0` mal (`3` nuevas del banco) |
+| `trip.sh --check --warp --no-draw` | `todo bien` |
+| `trip.sh` | `todo bien`, `29,9` fps |
