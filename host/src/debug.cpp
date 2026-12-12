@@ -650,6 +650,29 @@ void debug_tick(float dt) {
     u64 ev_mgr = ev_guard ? *PTR(u64, base + kRvaEventMan) : 0;
     bool ev_ok = o_get_flag && o_set_flag && valid_ptr(ev_mgr) && *PTR(u32, ev_mgr + 0x1C) != 0;
 
+    // 0. Pruebas (#112), solo con --live: órdenes en OUT\debug-cmd.txt, una por línea («warp X Y Z [grados]», «heal»),
+    // que se leen y se borran; y la posición del jugador en OUT\player.txt («mapa X Y Z grados»), cada 10 fotogramas.
+    static u32 frame;
+    if (g_opt.live && ++frame % 10 == 0) {
+        std::wstring path = g_opt.out + L"\\debug-cmd.txt";
+        if (FILE* f = _wfopen(path.c_str(), L"rb")) {
+            char line[256];
+            while (fgets(line, sizeof line, f)) {
+                float x, y, z, deg = NAN;
+                if (sscanf(line, "warp %f %f %f %f", &x, &y, &z, &deg) >= 3)
+                    cmds.push_back({CmdKind::WarpAbs, 0, 0, {x, y, z}, std::isfinite(deg) ? deg * (3.14159265f / 180.0f) : NAN});
+                else if (!strncmp(line, "heal", 4)) cmds.push_back({CmdKind::Heal});
+                else logf("debug: orden desconocida en debug-cmd.txt: %s", line);
+            }
+            fclose(f);
+            _wremove(path.c_str());
+        }
+        if (FILE* f = _wfopen((g_opt.out + L"\\player.txt").c_str(), L"wb")) {
+            fprintf(f, "%s %.2f %.2f %.2f %.1f\n", g_snap.map.empty() ? "-" : g_snap.map.c_str(), g_snap.pos[0], g_snap.pos[1], g_snap.pos[2], g_snap.yaw_deg);
+            fclose(f);
+        }
+    }
+
     // 1. Órdenes encoladas desde la interfaz
     for (const Cmd& c : cmds) {
         switch (c.kind) {

@@ -2587,7 +2587,52 @@ static void blur_samples_install() {
     logf("desenfoque: con menos de 3 niveles ya no aborta (#105)");
 }
 
+// Medida (#105): quién fija los niveles base del desenfoque recursivo de YEBIS (0x800c20770: rdi el contexto, esi el
+// número, que guarda en +0x2168c; con 1 o menos, el desenfoque usa 4).
+static GUEST void spy_blur_base(u64, u64* regs) {
+    static std::atomic<u64> last{~0ull};
+    u64 caller = *reinterpret_cast<const u64*>(regs[6]), key = caller << 8 ^ u32(regs[1]);
+    if (last.exchange(key) != key) logf("YEBIS: niveles base del desenfoque = %d, desde %s", int(regs[1]), describe(caller).c_str());
+}
+
+// Medida (#105): al entrar en el desenfoque por giro (0x800c32740; rdi el contexto, la columna en el 4.º argumento de pila),
+// qué niveles tienen datos en esa columna: los mismos campos que recorre antes de contar.
+static GUEST void spy_blur_levels(u64, u64* regs) {
+    static std::atomic<u64> last{~0ull};
+    u64 ctx = regs[0];
+    if (!ctx) return;
+    int col = *reinterpret_cast<const int*>(regs[6] + 0x20), base = *reinterpret_cast<const int*>(ctx + 0x2168c);
+    u64 mask = 0;
+    for (int l = 1; l <= 8; l++) {
+        u64 at = ctx + 0x1a72c + u64(l + 1) * 0x58 + u64(col) * 4;
+        if (*reinterpret_cast<const int*>(at)) mask |= 1ull << (l - 1);
+        if (*reinterpret_cast<const int*>(at - 0x580)) mask |= 1ull << (l + 7);
+    }
+    u64 key = mask << 32 ^ u64(u32(col)) << 8 ^ u32(base);
+    if (last.exchange(key) == key) return;
+    std::string sm3, t1;
+    for (int l = 0; l < 8; l++) sm3 += mask >> l & 1 ? '1' : '.', t1 += mask >> (l + 8) & 1 ? '1' : '.';
+    logf("YEBIS: desenfoque por giro, columna %d, niveles base %d; con datos (niveles 1 a 8) SM3 %s, T1 %s", col, base, sm3.c_str(), t1.c_str());
+}
+
+// Medida (#105): GPUTexUtil_GetRecursiveSampleParameters (0x800bbc3e0): edi los niveles, esi el modo; cada combinación
+// nueva por debajo de lo que exige (3; con modo 1, impar; con modo 2, par y 4 o más), con quién llama.
+static GUEST void spy_recursive(u64, u64* regs) {
+    int n = int(regs[0]), mode = int(regs[1]);
+    bool bad = n < 3 || (mode == 1 && n % 2 == 0) || (mode == 2 && (n % 2 || n < 4));
+    if (!bad) return;
+    static std::mutex m;
+    static std::set<std::pair<u64, int>> seen;
+    u64 caller = *reinterpret_cast<const u64*>(regs[6]);
+    std::lock_guard lock(m);
+    if (seen.insert({caller, n << 4 | mode}).second)
+        logf("YEBIS: muestreo recursivo con %d niveles en modo %d, desde %s", n, mode, describe(caller).c_str());
+}
+
 void cg2_install() {
+    hook_spy(0xBBC3E0, spy_recursive, 0);
+    hook_spy(0xC20770, spy_blur_base, 0);
+    hook_spy(0xC32740, spy_blur_levels, 0);
     blur_samples_install();
     load_pak(L"shaders.pak");
     if (g_opt.yebis_bb) load_pak(L"yebis-only.pak");  // #93: posproceso, todos traducidos de BB (yebis.py --only-bb)
