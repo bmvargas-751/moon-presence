@@ -292,7 +292,7 @@ const wchar_t* const kTabNames[kTabCount] = {L"Posición", L"Jugador y mundo", L
 
 enum RowId {
     // Pestaña 0: Posición
-    rFly, rFlySpeed, rNudgeFwd, rNudgeY, rNudgeX, rNudgeZ, rSlot, rSlotSave, rSlotGo,
+    rFly, rFlySpeed, rNudgeFwd, rNudgeY, rNudgeX, rNudgeZ, rSlot, rSlotSave, rSlotGo, rRecord,
     // Pestaña 1: Jugador y mundo
     rHeal, rNoDead, rExterm, rNoStam, rNoGoods, rHide, rSilence, rAiFreeze, rNoAtk, rNoMove, rAllNoDead,
     // Pestaña 2: Eventos
@@ -303,7 +303,7 @@ enum RowId {
 
 std::vector<int> rows_for_tab(int tab, size_t recent_count) {
     switch (tab) {
-    case 0: return {rFly, rFlySpeed, rNudgeFwd, rNudgeY, rNudgeX, rNudgeZ, rSlot, rSlotSave, rSlotGo};
+    case 0: return {rFly, rFlySpeed, rNudgeFwd, rNudgeY, rNudgeX, rNudgeZ, rSlot, rSlotSave, rSlotGo, rRecord};
     case 1: return {rHeal, rNoDead, rExterm, rNoStam, rNoGoods, rHide, rSilence, rAiFreeze, rNoAtk, rNoMove, rAllNoDead};
     case 2: {
         std::vector<int> v = {rFlagEdit, rFlagToggle, rFlagCapture, rFlagClear};
@@ -371,6 +371,13 @@ void activate_row(int rid, int step) {  // step: -1 izquierda, +1 derecha, 0 ace
             save_bookmarks();
             logf("debug: ranura %d guardada en %s (%.2f, %.2f, %.2f)", g_slot + 1, g_snap.map.c_str(), g_snap.pos[0], g_snap.pos[1], g_snap.pos[2]);
             notify_unlocked(L"Posición guardada en la ranura " + std::to_wstring(g_slot + 1));
+        }
+        break;
+    case rRecord:
+        if (!step) {
+            g_opt.record_route = !g_opt.record_route;
+            logf("debug: grabar recorrido %s", g_opt.record_route ? "activado" : "desactivado");
+            notify_unlocked(g_opt.record_route ? L"Grabando el recorrido en out\\route-rec.tsv" : L"Grabación del recorrido parada");
         }
         break;
     case rSlotGo:
@@ -673,6 +680,26 @@ void debug_tick(float dt) {
         }
     }
 
+    // Grabar recorrido (#112): una línea por metro andado o mapa nuevo, y otra por cada pulsación de A / ✕ con el menú
+    // cerrado: «segundos mapa X Y Z grados [interactuar]», en OUT\route-rec.tsv (se añade; tools/nav/recorded.py la lee).
+    if (g_opt.record_route && !menu_open && !g_snap.map.empty() && g_snap.map != "sin mapa") {
+        static float last[3] = {1e9f, 1e9f, 1e9f};
+        static std::string last_map;
+        static bool was_down;
+        bool down = (pad_seen_buttons() & 0x4000) != 0, press = down && !was_down;
+        was_down = down;
+        const float* q = g_snap.pos;
+        float moved = std::hypot(q[0] - last[0], q[2] - last[2]) + std::fabs(q[1] - last[1]);
+        if (moved >= 1.0f || g_snap.map != last_map || press) {
+            if (FILE* f = _wfopen((g_opt.out + L"\\route-rec.tsv").c_str(), L"ab")) {
+                fprintf(f, "%.2f\t%s\t%.2f\t%.2f\t%.2f\t%.1f%s\n", process_time_us() / 1e6, g_snap.map.c_str(), q[0], q[1], q[2], g_snap.yaw_deg,
+                        press ? "\tinteractuar" : "");
+                fclose(f);
+            }
+            memcpy(last, q, sizeof last), last_map = g_snap.map;
+        }
+    }
+
     // 1. Órdenes encoladas desde la interfaz
     for (const Cmd& c : cmds) {
         switch (c.kind) {
@@ -894,6 +921,11 @@ void debug_draw(ID3D11Texture2D* back) {
             case rSlotSave:
                 ln = {L"Guardar posición actual en la ranura", L"", xbox ? L"Pulsa A" : L"Pulsa ✕",
                       L"Guarda las coordenadas X, Y, Z, el ángulo y el mapa actual en la ranura elegida.", tAccent, false};
+                break;
+            case rRecord:
+                ln = {L"Grabar recorrido", L"", g_opt.record_route ? L"Sí" : L"No",
+                      L"Apunta por dónde vas (cada metro) y cada vez que pulsas A / ✕ en out\\route-rec.tsv, para que las pruebas repitan el camino (#112).",
+                      g_opt.record_route ? tOn : tOff, true};
                 break;
             case rSlotGo:
                 ln = {L"Saltar a la posición de la ranura", L"", xbox ? L"Pulsa A" : L"Pulsa ✕",

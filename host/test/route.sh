@@ -1,7 +1,7 @@
 #!/bin/bash
 # Recorrido por puntos (#112). Uso: host/test/route.sh NOMBRE [opciones de bbnative]; KEEP=1 deja el juego abierto.
 # Cada recorrido, en host/test/routes/NOMBRE.sh, abre su partida y usa: warp X Y Z GRADOS (salto del menú de depuración),
-# walk x,z… (walk.py), go (step.sh), roll, hit, look (vuelta de cámara) y shot NOMBRE. Capturas en out-test/route/NOMBRE.
+# play PARTIDA, wait_map MAPA, walk x,z… (walk.py), goto X Y Z (por la malla de navegación), door X Y Z, go (step.sh), roll, hit, look (vuelta de cámara) y shot NOMBRE. Capturas en out-test/route/NOMBRE.
 here=$(cd "$(dirname "$0")" && pwd); . "$here/env.sh"
 down='== FALLO\|== El juego lanza\|== __stack_chk_fail\|== El hilo principal ha terminado'  # caídas; «== Entrada…» es normal
 name=$1; shift || { echo "uso: route.sh NOMBRE [opciones]; recorridos: $(ls "$here/routes" | sed 's/\.sh$//' | tr '\n' ' ')" >&2; exit 1; }
@@ -17,10 +17,41 @@ warp() {
     fail "no salta a $*"
 }
 walk() { python3 -I "$here/walk.py" "$@" > "$dir/walk.txt" || fail "$(head -1 "$dir/walk.txt")"; }
+goto() {  # goto X Y Z: el camino por la malla de navegación (tools/nav/navmesh.py); si se atasca, otro que evite ese punto
+    local map x y z pts avoid= try
+    for try in 1 2 3 4; do
+        read -r map x y z _ < "$BB_OUT/player.txt"
+        pts=$(python3 -I "$here/../../tools/nav/navmesh.py" path "$map" "$x,$y,$z" "$1,$2,$3" --avoid "$avoid" 2>/dev/null) || pts="$1,$3"  # sin malla: recto
+        echo "goto $* (intento $try): $pts" >> "$dir/goto.txt"
+        python3 -I "$here/walk.py" $pts > "$dir/walk.txt" && return 0
+        avoid="$avoid;$(grep -o 'no llega a [-0-9.]*,[-0-9.]*' "$dir/walk.txt" | cut -d' ' -f4)"
+        go "s - 400" "- - 200"
+    done
+    fail "$(head -1 "$dir/walk.txt") (tras 4 caminos)"
+}
+
+door() { goto "$@"; go "- cross 150" "- - 4000"; }  # door X Y Z: hasta el centro de la puerta (del .msb), mirándola, y se abre
+hud() { grep -a 'Scaleform: .* dibujos por fotograma' "$log" | tail -1 | grep -o '[0-9]*\.[0-9]* dibujos' | cut -d. -f1; }  # más de 40, jugando
+play() {  # play PARTIDA [opciones]: abre una copia (dream, zone, zone2… como live.sh) y espera a estar jugando
+    local save=$1; shift
+    "$here/close.sh" && "$here/live.sh" "$save" 1500 "$@" >/dev/null || fail "no abre la partida $save"
+    for _ in $(seq 90); do
+        local m; m=$(cut -d' ' -f1 "$BB_OUT/player.txt" 2>/dev/null)
+        [[ $m == m* ]] && [ "$(hud)" -gt 40 ] 2>/dev/null && { go "- - 2000"; return 0; }
+        [[ $m == m* ]] && go "- - 1500" || go "- cross 150" "- - 1500"  # en el título, por si se come la pulsación de --input
+    done
+    fail "la partida $save no llega a jugarse"
+}
+wait_map() {  # wait_map MAPA: tras una carga, hasta estar en ese mapa y jugando
+    for _ in $(seq 60); do [ "$(cut -d' ' -f1 "$BB_OUT/player.txt")" = "$1" ] && [ "$(hud)" -gt 40 ] 2>/dev/null && { go "- - 1500"; return 0; }; go "- - 1000"; done
+    fail "no llega al mapa $1"
+}
 roll() { go "w circle,tap 150" "- - 900"; }
 hit() { go "- r1 150" "- - 900"; }
 look() { go "- - 700 120 0" "- - 700 120 0" "- - 700 120 0" "- - 700 120 0"; }
-shot() { go "- - 100"; python3 -I -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGB").resize((960, 540)).save(sys.argv[2])' "$BB_OUT/live.bmp" "$dir/$1.png"; }  # live.png sale mal por encima de 1080p
+shot() { go "- - 100"; python3 -I -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGB").resize((960, 540)).save(sys.argv[2])' "$BB_OUT/live.bmp" "$dir/$1.png"
+    local map x y z _; read -r map x y z _ < "$BB_OUT/player.txt"
+    echo "$1: $(python3 -I "$here/../../tools/nav/navmesh.py" where "$map" "$x,$y,$z" 2>&1)" >> "$dir/where.txt"; }  # live.png sale mal por encima de 1080p
 . "$here/routes/$name.sh" "$@"
 [ -n "$KEEP" ] || "$here/close.sh"
 echo "$name: $(grep -a 'salud:' "$log" | tail -1 | grep -oE 'salud: [0-9]+ s|\([0-9.]+ por segundo\)' | tr '\n' ' ')en $(where)"

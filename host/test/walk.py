@@ -4,6 +4,7 @@ import math
 import os
 import subprocess
 import sys
+import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.environ.get("BB_OUT") or os.path.expanduser("~/bb-work/host/out-test")
@@ -19,6 +20,12 @@ def where():
     pad("-", "-", 250)  # que la cámara se asiente
     x, y, z, yaw = map(float, open(OUT + "/camera.txt").read().split())
     a = math.radians(yaw)
+    try:  # la posición exacta del personaje (#112, con --live); la cámara solo da hacia dónde mira
+        p = open(OUT + "/player.txt").read().split()
+        if time.time() - os.path.getmtime(OUT + "/player.txt") < 2:
+            return float(p[-4]), float(p[-3]), float(p[-2]), yaw
+    except (OSError, ValueError, IndexError):
+        pass
     return x + BEHIND * math.sin(a), y, z + BEHIND * math.cos(a), yaw
 
 

@@ -242,6 +242,8 @@ static DWORD WINAPI live_thread(void*) {
     }
 }
 void live_start() { CloseHandle(CreateThread(nullptr, 0, live_thread, nullptr, 0, nullptr)); }
+static std::atomic<u32> g_seen_buttons;  // los botones que vio el juego en la última lectura (para grabar recorridos, #112)
+u32 pad_seen_buttons() { return g_seen_buttons.load(std::memory_order_relaxed); }
 HLE(int, scePadReadState, (int, u8* d)) {
     memset(d, 0, 120);
     u64 live = g_live_pad;
@@ -267,6 +269,7 @@ HLE(int, scePadReadState, (int, u8* d)) {
     if (menu_pad(buttons) || ime_pad(buttons)) memset(d + 4, 128, 4), d[8] = d[9] = 0, d[0x34] = 0;  // el menú o el cuadro de texto se quedan el mando
     else if (debug_flying()) d[4] = d[5] = 128, d[8] = d[9] = 0, buttons &= ~(0x100u | 0x200u | 0x2000u);
     memcpy(d, &buttons, 4);
+    g_seen_buttons.store(buttons, std::memory_order_relaxed);
     memcpy(d + 0x50, &now, 8);
     return 0;
 }
