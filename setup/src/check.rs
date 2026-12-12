@@ -149,6 +149,31 @@ pub struct Dlc {
     pub title: String,
 }
 
+/// Las claves de texto de un param.sfo.
+fn sfo_values(sfo: &[u8]) -> Option<Vec<(String, String)>> {
+    if sfo.len() < 20 || &sfo[..4] != b"\0PSF" {
+        return None;
+    }
+    let (keys, values, n) = (u32le(sfo, 8)? as usize, u32le(sfo, 12)? as usize, u32le(sfo, 16)? as usize);
+    let mut out = Vec::new();
+    for i in 0..n.min(256) {
+        let e = 20 + i * 16;
+        let key = u16le(sfo, e)? as usize;
+        let len = u32le(sfo, e + 4)? as usize;
+        let at = u32le(sfo, e + 12)? as usize;
+        let k = sfo.get(keys + key..)?.split(|&b| b == 0).next()?;
+        let v = sfo.get(values + at..values + at + len)?.split(|&b| b == 0).next()?;
+        out.push((String::from_utf8_lossy(k).to_string(), String::from_utf8_lossy(v).to_string()));
+    }
+    Some(out)
+}
+
+/// Qué es una carpeta volcada, por su sce_sys/param.sfo: «gd», el juego; «gp», una actualización.
+pub fn folder_category(dir: &Path) -> Option<String> {
+    let sfo = fs::read(dir.join("sce_sys/param.sfo")).ok()?;
+    sfo_values(&sfo)?.into_iter().find(|(k, _)| k == "CATEGORY").map(|(_, v)| v)
+}
+
 /// Lee el param.sfo de un .pkg (entrada 0x1000, sin cifrar), como dlc_labels() en host/src/system.cpp.
 pub fn read_dlc(path: &Path) -> Option<Dlc> {
     let mut f = fs::File::open(path).ok()?;
@@ -171,24 +196,13 @@ pub fn read_dlc(path: &Path) -> Option<Dlc> {
             f.read_exact(&mut sfo).ok()?;
         }
     }
-    if sfo.len() < 20 || &sfo[..4] != b"\0PSF" {
-        return None;
-    }
-    let (keys, values, n) = (u32le(&sfo, 8)? as usize, u32le(&sfo, 12)? as usize, u32le(&sfo, 16)? as usize);
     let (mut category, mut title_id, mut content_id, mut title) = (String::new(), String::new(), String::new(), String::new());
-    for i in 0..n {
-        let e = 20 + i * 16;
-        let key = u16le(&sfo, e)? as usize;
-        let len = u32le(&sfo, e + 4)? as usize;
-        let at = u32le(&sfo, e + 12)? as usize;
-        let k = sfo.get(keys + key..)?.split(|&b| b == 0).next()?;
-        let v = sfo.get(values + at..values + at + len)?.split(|&b| b == 0).next()?;
-        let v = String::from_utf8_lossy(v).to_string();
-        match k {
-            b"CATEGORY" => category = v,
-            b"TITLE_ID" => title_id = v,
-            b"CONTENT_ID" => content_id = v,
-            b"TITLE" => title = v,
+    for (k, v) in sfo_values(&sfo)? {
+        match k.as_str() {
+            "CATEGORY" => category = v,
+            "TITLE_ID" => title_id = v,
+            "CONTENT_ID" => content_id = v,
+            "TITLE" => title = v,
             _ => {}
         }
     }

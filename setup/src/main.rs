@@ -25,22 +25,29 @@ mod win {
     const APP: &str = "The Hunter's Dream";
     const REG_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\TheHuntersDream";
 
-    const OK: Color32 = Color32::from_rgb(120, 190, 120);
-    const BAD: Color32 = Color32::from_rgb(230, 110, 100);
-    const DIM: Color32 = Color32::from_rgb(160, 160, 165);
-    const ACCENT: Color32 = Color32::from_rgb(196, 164, 98);
+    // Paleta: oscura y sobria, con el dorado de las lámparas solo en la acción principal y el foco.
+    const BG: Color32 = Color32::from_rgb(19, 19, 23);
+    const SURFACE: Color32 = Color32::from_rgb(29, 29, 35);
+    const SURFACE_HI: Color32 = Color32::from_rgb(37, 36, 44);
+    const LINE: Color32 = Color32::from_rgb(54, 53, 62);
+    const INK: Color32 = Color32::from_rgb(234, 231, 226);
+    const DIM: Color32 = Color32::from_rgb(163, 160, 168);
+    const ACCENT: Color32 = Color32::from_rgb(204, 168, 98);
+    const ACCENT_INK: Color32 = Color32::from_rgb(30, 23, 12);
+    const OK: Color32 = Color32::from_rgb(132, 198, 136);
+    const WARN: Color32 = Color32::from_rgb(226, 182, 96);
+    const BAD: Color32 = Color32::from_rgb(236, 124, 112);
 
     #[derive(PartialEq, Clone, Copy)]
-    enum Page { Welcome, Game, Patch, Dlc, Target, Work, Done }
+    enum Page { Setup, Work, Done }
 
     #[derive(PartialEq, Clone, Copy)]
-    enum PatchMode { AlreadyIn, Separate }
+    enum Slot { Game, Patch, Dlc }
 
     struct App {
         page: Page,
         game: String,
         game_check: Option<check::Game>,
-        patch_mode: PatchMode,
         patch: String,
         patch_check: Option<Eboot>,
         dlc: String,
@@ -50,13 +57,37 @@ mod win {
         start_menu: bool,
         progress: Option<Shared>,
         uninstall: Option<Uninstall>,
+        notice: Option<String>,
+        details: bool,
     }
 
     struct Uninstall { dir: PathBuf, keep_saves: bool, result: Option<Vec<String>> }
 
+    /// Lo que dice una fila: el texto y su color.
+    struct Status { text: String, color: Color32 }
+
+    /// Una carpeta de usuario de Windows (Personal = Documentos, Desktop…) donde esté de verdad, también en OneDrive.
+    fn shell_folder(name: &str, fallback: &str) -> PathBuf {
+        let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+        hkcu.open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders")
+            .and_then(|k| k.get_value::<String, _>(name))
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\".into())).join(fallback))
+    }
+
+    /// La carpeta del port siempre es una «The Hunter's Dream» propia: elegir Documentos o D:\Juegos no instala
+    /// suelto entre otros archivos (y la desinstalación no toca nada ajeno).
+    fn own_folder(dir: &str) -> String {
+        let d = dir.trim().trim_end_matches(['\\', '/']);
+        if d.is_empty() || Path::new(d).file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(APP)) {
+            d.to_string()
+        } else {
+            Path::new(d).join(APP).display().to_string()
+        }
+    }
+
     fn default_target() -> String {
-        let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| "C:\\".into());
-        format!("{base}\\Programs\\The Hunter's Dream")
+        shell_folder("Personal", "Documents").join(APP).display().to_string()
     }
 
     fn pick_folder(current: &str) -> Option<String> {
@@ -67,40 +98,81 @@ mod win {
         d.pick_folder().map(|p| p.display().to_string())
     }
 
-    fn line(ui: &mut egui::Ui, ok: bool, text: &str) {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(if ok { "✔" } else { "✖" }).color(if ok { OK } else { BAD }).strong());
-            ui.label(text);
-        });
+    /// Qué es lo que se ha soltado en la ventana. Un archivo cuenta como su carpeta (eboot.bin, un .pkg…). Una
+    /// carpeta con el juego entero es el juego aunque su ficha diga «actualización» (los volcados con la 1.09 ya
+    /// dentro); una actualización aparte solo se reconoce cuando ya hay un juego elegido.
+    fn classify(p: &Path, have_game: bool) -> Option<(Slot, PathBuf)> {
+        let dir = if p.is_file() { p.parent()?.to_path_buf() } else { p.to_path_buf() };
+        let category = check::folder_category(&dir);
+        let full = dir.join("dvdroot_ps4").is_dir() && dir.join("sce_module").is_dir();
+        if category.as_deref() == Some("gd") || (full && !have_game) {
+            return Some((Slot::Game, dir));
+        }
+        if dir.join("eboot.bin").is_file() {
+            return Some((if have_game { Slot::Patch } else { Slot::Game }, dir));
+        }
+        let pkg = std::fs::read_dir(&dir).ok()?.flatten().any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("pkg")));
+        pkg.then_some((Slot::Dlc, dir))
     }
 
-    fn path_row(ui: &mut egui::Ui, value: &mut String) -> bool {
-        let mut changed = false;
-        ui.horizontal(|ui| {
-            let w = ui.available_width() - 90.0;
-            changed |= ui.add(egui::TextEdit::singleline(value).desired_width(w)).changed();
-            if ui.button("Elegir…").clicked() {
-                if let Some(p) = pick_folder(value) {
-                    *value = p;
-                    changed = true;
-                }
-            }
-        });
-        changed
+    /// Segoe UI de Windows si está: la letra del sistema, en dos pesos.
+    fn fonts(ctx: &egui::Context) {
+        let dir = Path::new(&std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into())).join("Fonts");
+        let (Ok(regular), Ok(semi)) = (std::fs::read(dir.join("segoeui.ttf")), std::fs::read(dir.join("seguisb.ttf"))) else { return };
+        let mut f = egui::FontDefinitions::default();
+        f.font_data.insert("segoe".into(), egui::FontData::from_owned(regular));
+        f.font_data.insert("segoe-semi".into(), egui::FontData::from_owned(semi));
+        f.families.get_mut(&egui::FontFamily::Proportional).unwrap().insert(0, "segoe".into());
+        let mut semi_family = vec!["segoe-semi".to_string()];
+        semi_family.extend(f.families[&egui::FontFamily::Proportional].iter().cloned());
+        f.families.insert(egui::FontFamily::Name("semi".into()), semi_family);
+        ctx.set_fonts(f);
+    }
+
+    fn semi() -> egui::FontFamily { egui::FontFamily::Name("semi".into()) }
+
+    fn strong(text: impl Into<String>, size: f32) -> RichText {
+        RichText::new(text).family(semi()).size(size).color(INK)
+    }
+
+    fn primary(ui: &mut egui::Ui, enabled: bool, label: &str, width: f32) -> bool {
+        let text = RichText::new(label).family(semi()).size(15.0).color(if enabled { ACCENT_INK } else { DIM });
+        let b = egui::Button::new(text).fill(if enabled { ACCENT } else { SURFACE_HI }).stroke(if enabled { egui::Stroke::NONE } else { egui::Stroke::new(1.0_f32, LINE) }).rounding(egui::Rounding::same(6.0)).min_size(egui::vec2(width, 38.0));
+        ui.add_enabled(enabled, b).clicked()
+    }
+
+    fn secondary(ui: &mut egui::Ui, label: &str, width: f32) -> bool {
+        let b = egui::Button::new(RichText::new(label).size(14.0).color(INK)).fill(SURFACE_HI).stroke(egui::Stroke::new(1.0_f32, LINE)).rounding(egui::Rounding::same(6.0)).min_size(egui::vec2(width, 32.0));
+        ui.add(b).clicked()
     }
 
     impl App {
         fn new(cc: &eframe::CreationContext) -> Self {
+            fonts(&cc.egui_ctx);
             let mut style = (*cc.egui_ctx.style()).clone();
-            style.visuals = egui::Visuals::dark();
-            style.visuals.selection.bg_fill = ACCENT.linear_multiply(0.6);
-            style.visuals.hyperlink_color = ACCENT;
-            style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+            let mut v = egui::Visuals::dark();
+            v.panel_fill = BG;
+            v.window_fill = SURFACE;
+            v.extreme_bg_color = SURFACE;
+            v.override_text_color = Some(INK);
+            v.selection.bg_fill = ACCENT.linear_multiply(0.45);
+            v.selection.stroke = egui::Stroke::new(1.0_f32, ACCENT);
+            v.hyperlink_color = ACCENT;
+            v.widgets.inactive.bg_fill = SURFACE_HI;
+            v.widgets.inactive.weak_bg_fill = SURFACE_HI;
+            v.widgets.hovered.weak_bg_fill = Color32::from_rgb(48, 47, 56);
+            v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, ACCENT.linear_multiply(0.7));
+            v.widgets.active.weak_bg_fill = Color32::from_rgb(56, 54, 64);
+            style.visuals = v;
+            style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+            style.spacing.button_padding = egui::vec2(14.0, 6.0);
+            style.spacing.interact_size.y = 28.0;
             for (t, f) in style.text_styles.iter_mut() {
                 f.size = match t {
-                    egui::TextStyle::Heading => 24.0,
-                    egui::TextStyle::Small => 12.0,
-                    _ => 15.0,
+                    egui::TextStyle::Heading => 22.0,
+                    egui::TextStyle::Small => 12.5,
+                    egui::TextStyle::Button => 14.0,
+                    _ => 14.0,
                 };
             }
             cc.egui_ctx.set_style(style);
@@ -110,11 +182,10 @@ mod win {
                 keep_saves: true,
                 result: None,
             });
-            App {
-                page: Page::Welcome,
+            let mut app = App {
+                page: Page::Setup,
                 game: String::new(),
                 game_check: None,
-                patch_mode: PatchMode::AlreadyIn,
                 patch: String::new(),
                 patch_check: None,
                 dlc: String::new(),
@@ -124,23 +195,55 @@ mod win {
                 start_menu: true,
                 progress: None,
                 uninstall,
+                notice: None,
+                details: false,
+            };
+            // --preview JUEGO [DLC] [work|done]: rellena la ventana, solo para hacerle capturas en las pruebas
+            if args.get(1).map(String::as_str) == Some("--preview") {
+                if let Some(g) = args.get(2) { app.set(Slot::Game, g.clone()); }
+                if let Some(d) = args.get(3) { app.set(Slot::Dlc, d.clone()); }
+                match args.get(4).map(String::as_str) {
+                    Some("work") => {
+                        let p = Progress { fraction: 0.42, step: "Compilando los shaders para tu tarjeta gráfica (game)".into(), log: vec!["Comprobando el juego".into(), "Empaquetando el código del juego (eboot)".into(), "Traduciendo los shaders del juego".into(), "  game: 4376 traducidos".into()], ..Default::default() };
+                        app.progress = Some(Arc::new(Mutex::new(p)));
+                        app.page = Page::Work;
+                    }
+                    Some("done") => app.page = Page::Done,
+                    _ => {}
+                }
             }
+            app
         }
 
-        fn game_ok(&self) -> bool { self.game_check.as_ref().is_some_and(|g| g.ok()) }
-
-        /// La 1.09 está si el eboot que se usará (el de la actualización o el del juego) es el bueno.
-        fn version_ok(&self) -> bool {
-            match self.patch_mode {
-                PatchMode::AlreadyIn => self.game_check.as_ref().is_some_and(|g| g.eboot == Eboot::Ok109),
-                PatchMode::Separate => self.patch_check == Some(Eboot::Ok109),
+        fn set(&mut self, slot: Slot, path: String) {
+            let p = Path::new(&path);
+            match slot {
+                Slot::Game => self.game_check = Some(check::check_game(p)),
+                Slot::Patch => {
+                    let eb = p.join("eboot.bin");
+                    self.patch_check = Some(if eb.exists() { check::check_eboot(&eb) } else { Eboot::Unreadable("no hay eboot.bin en esa carpeta".into()) });
+                }
+                Slot::Dlc => self.dlc_found = Some(check::scan_dlc(p)),
             }
+            match slot {
+                Slot::Game => self.game = path,
+                Slot::Patch => self.patch = path,
+                Slot::Dlc => self.dlc = path,
+            }
+            self.notice = None;
+        }
+
+        fn game_is_109(&self) -> bool { self.game_check.as_ref().is_some_and(|g| g.ok() && g.eboot == Eboot::Ok109) }
+
+        fn ready(&self) -> bool {
+            let game = self.game_check.as_ref().is_some_and(|g| g.ok() && matches!(g.eboot, Eboot::Ok109 | Eboot::OtherVersion(_)));
+            game && (self.game_is_109() || self.patch_check == Some(Eboot::Ok109)) && !self.target.trim().is_empty()
         }
 
         fn plan(&self) -> Plan {
             Plan {
                 game: PathBuf::from(&self.game),
-                patch: (self.patch_mode == PatchMode::Separate).then(|| PathBuf::from(&self.patch)),
+                patch: (!self.game_is_109() && !self.patch.is_empty()).then(|| PathBuf::from(&self.patch)),
                 dlc: self.dlc_found.as_ref().filter(|d| !d.0.is_empty()).map(|_| PathBuf::from(&self.dlc)),
                 target: PathBuf::from(&self.target),
                 desktop: self.desktop,
@@ -148,31 +251,8 @@ mod win {
             }
         }
 
-        fn nav(&mut self, ui: &mut egui::Ui, back: Option<Page>, next: Option<(Page, bool, &str)>) {
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::RIGHT), |ui| {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if let Some((page, enabled, label)) = next {
-                            if ui.add_enabled(enabled, egui::Button::new(RichText::new(label).strong()).min_size(egui::vec2(110.0, 30.0))).clicked() {
-                                if page == Page::Work {
-                                    self.start();
-                                }
-                                self.page = page;
-                            }
-                        }
-                        if let Some(page) = back {
-                            if ui.add(egui::Button::new("Atrás").min_size(egui::vec2(90.0, 30.0))).clicked() {
-                                self.page = page;
-                            }
-                        }
-                    });
-                });
-                ui.separator();
-            });
-        }
-
         fn start(&mut self) {
+            self.target = own_folder(&self.target);
             let shared: Shared = Arc::new(Mutex::new(Progress::default()));
             self.progress = Some(shared.clone());
             let plan = self.plan();
@@ -191,193 +271,286 @@ mod win {
                     g.error = Some(e);
                 }
             });
+            self.page = Page::Work;
         }
 
-        fn welcome(&mut self, ui: &mut egui::Ui) {
-            ui.heading(RichText::new(APP).color(ACCENT));
-            ui.label(RichText::new(format!("Bloodborne en PC, con tu propia copia · versión {VERSION}")).color(DIM));
-            ui.add_space(10.0);
-            ui.label("Este instalador no trae nada del juego: lo prepara a partir de lo que tú le das. Necesita tres cosas:");
-            ui.add_space(4.0);
-            egui::Grid::new("need").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
-                ui.label(RichText::new("1. El juego").strong());
-                ui.label("La carpeta CUSA00900 volcada de tu PS4, con eboot.bin, sce_module, sce_sys y dvdroot_ps4.");
-                ui.end_row();
-                ui.label(RichText::new("2. La actualización 1.09").strong());
-                ui.label("Su carpeta volcada. Si tu juego ya es la 1.09, no hace falta: el port solo funciona con esa versión.");
-                ui.end_row();
-                ui.label(RichText::new("3. Los DLC (opcional)").strong());
-                ui.label("Los .pkg de The Old Hunters y de los sombreros. Son licencias: el contenido viene con la 1.09.");
-                ui.end_row();
-            });
-            ui.add_space(8.0);
-            ui.label(RichText::new("No valen los .pkg del juego o de la actualización tal como se descargan de la tienda: están cifrados para tu consola.").color(DIM));
-            self.nav(ui, None, Some((Page::Game, true, "Empezar")));
-        }
-
-        fn game_page(&mut self, ui: &mut egui::Ui) {
-            ui.heading("1. El juego");
-            ui.label("Elige la carpeta del juego volcada de tu PS4 (la que se llama CUSA00900).");
-            if path_row(ui, &mut self.game) || (self.game_check.is_none() && !self.game.is_empty()) {
-                self.game_check = Some(check::check_game(Path::new(&self.game)));
-            }
-            if let Some(g) = &self.game_check {
-                ui.add_space(6.0);
-                for need in ["eboot.bin", "sce_module/libc.prx", "sce_module/libSceFios2.prx", "sce_sys/param.sfo", "dvdroot_ps4"] {
-                    let here = !g.missing.iter().any(|m| m == need);
-                    line(ui, here, &if here { format!("{need}: está") } else { format!("{need}: no está") });
-                }
-                if g.ok() {
-                    let ok = g.eboot == Eboot::Ok109;
-                    let text = match &g.eboot {
-                        Eboot::OtherVersion(_) => "eboot.bin de otra versión: en el paso siguiente, la carpeta de la actualización 1.09".to_string(),
-                        e => e.explain(),
-                    };
-                    line(ui, ok || matches!(g.eboot, Eboot::OtherVersion(_)), &text);
-                }
-            }
-            let ok = self.game_ok() && !matches!(self.game_check.as_ref().map(|g| &g.eboot), Some(Eboot::Encrypted | Eboot::Unreadable(_)));
-            self.nav(ui, Some(Page::Welcome), Some((Page::Patch, ok, "Siguiente")));
-        }
-
-        fn patch_page(&mut self, ui: &mut egui::Ui) {
-            ui.heading("2. La actualización 1.09");
-            ui.label("El port está hecho para la 1.09 exacta: sus arreglos van a direcciones concretas de ese eboot.bin.");
-            ui.add_space(4.0);
-            let game_is_109 = self.game_check.as_ref().is_some_and(|g| g.eboot == Eboot::Ok109);
-            ui.radio_value(&mut self.patch_mode, PatchMode::AlreadyIn, "Mi juego ya es la 1.09 (la actualización está dentro de su carpeta)");
-            ui.radio_value(&mut self.patch_mode, PatchMode::Separate, "Tengo la actualización en otra carpeta (CUSA00900-patch o similar)");
-            if self.patch_mode == PatchMode::Separate {
-                if path_row(ui, &mut self.patch) || (self.patch_check.is_none() && !self.patch.is_empty()) {
-                    let eb = Path::new(&self.patch).join("eboot.bin");
-                    self.patch_check = Some(if eb.exists() { check::check_eboot(&eb) } else { Eboot::Unreadable("no hay eboot.bin en esa carpeta".into()) });
-                }
-                if let Some(e) = &self.patch_check {
-                    line(ui, *e == Eboot::Ok109, &e.explain());
-                }
+        fn game_status(&self) -> Option<Status> {
+            let g = self.game_check.as_ref()?;
+            Some(if !g.ok() {
+                Status { text: format!("No es la carpeta del juego: falta {}", g.missing.join(", ")), color: BAD }
             } else {
-                line(ui, game_is_109, if game_is_109 { "El eboot.bin del juego es el de la 1.09" } else { "El eboot.bin del juego no es el de la 1.09: elige la carpeta de la actualización" });
-            }
-            let ok = self.version_ok();
-            self.nav(ui, Some(Page::Game), Some((Page::Dlc, ok, "Siguiente")));
+                match &g.eboot {
+                    Eboot::Ok109 => Status { text: "Bloodborne 1.09".into(), color: OK },
+                    Eboot::OtherVersion(_) => Status { text: "Bloodborne, versión anterior: añade la actualización 1.09".into(), color: WARN },
+                    e => Status { text: e.explain(), color: BAD },
+                }
+            })
         }
 
-        fn dlc_page(&mut self, ui: &mut egui::Ui) {
-            ui.heading("3. Los DLC (opcional)");
-            ui.label("Elige la carpeta donde tienes los .pkg de los DLC. Sin ellos, el juego funciona igual, sin The Old Hunters ni los sombreros.");
-            if path_row(ui, &mut self.dlc) {
-                self.dlc_found = Some(check::scan_dlc(Path::new(&self.dlc)));
+        fn patch_status(&self) -> Option<Status> {
+            if self.game_is_109() {
+                return Some(Status { text: "No hace falta: tu juego ya es la 1.09".into(), color: DIM });
             }
-            match &self.dlc_found {
-                Some((ok, other)) => {
-                    if ok.is_empty() {
-                        line(ui, false, "No hay DLC de Bloodborne en esa carpeta");
-                    }
-                    for d in ok {
-                        line(ui, true, &format!("{} ({})", d.title.trim(), d.label));
-                    }
-                    for o in other {
-                        line(ui, false, &format!("{o}: no es un DLC de Bloodborne; no se usa"));
-                    }
-                }
-                None => {
-                    ui.label(RichText::new("Sin carpeta: se instala sin DLC.").color(DIM));
-                }
-            }
-            self.nav(ui, Some(Page::Patch), Some((Page::Target, true, "Siguiente")));
+            let e = self.patch_check.as_ref()?;
+            Some(match e {
+                Eboot::Ok109 => Status { text: "Actualización 1.09".into(), color: OK },
+                e => Status { text: e.explain(), color: BAD },
+            })
         }
 
-        fn target_page(&mut self, ui: &mut egui::Ui) {
-            ui.heading("Dónde instalar");
-            ui.label("La carpeta del port: el programa, el código del juego preparado, los shaders y tus partidas. Unos 2 GB. El juego no se copia: se lee de donde está.");
-            path_row(ui, &mut self.target);
+        fn dlc_status(&self) -> Option<Status> {
+            let (ok, other) = self.dlc_found.as_ref()?;
+            Some(if ok.is_empty() {
+                Status { text: if other.is_empty() { "No hay ningún .pkg en esa carpeta".into() } else { format!("Ninguno es de Bloodborne ({})", other.join(", ")) }, color: BAD }
+            } else {
+                let names: Vec<String> = ok.iter().map(|d| d.title.trim().trim_start_matches("Bloodborne").trim().to_string()).collect();
+                Status { text: names.join(" · "), color: OK }
+            })
+        }
+
+        /// Una fila: nombre, carpeta o pista, estado y «Buscar». Devuelve la carpeta elegida.
+        fn source_row(ui: &mut egui::Ui, title: &str, hint: &str, path: &str, status: Option<Status>, enabled: bool) -> Option<String> {
+            let mut picked = None;
+            let filled = status.as_ref().is_some_and(|s| s.color == OK);
+            let stroke = if filled { OK.linear_multiply(0.35) } else { LINE };
+            egui::Frame::none().fill(SURFACE).stroke(egui::Stroke::new(1.0_f32, stroke)).rounding(egui::Rounding::same(8.0)).inner_margin(egui::Margin::symmetric(16.0, 12.0)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let mark = match &status { Some(s) if s.color == OK => ("✔", OK), Some(s) if s.color == BAD => ("✖", BAD), Some(s) if s.color == WARN => ("!", WARN), _ => ("○", DIM) };
+                    ui.add_sized([18.0, 20.0], egui::Label::new(RichText::new(mark.0).size(15.0).color(mark.1)));
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width() - 100.0);
+                        ui.label(strong(title, 15.0).color(if enabled { INK } else { DIM }));
+                        if !path.is_empty() && enabled {
+                            ui.add(egui::Label::new(RichText::new(path).size(12.5).color(DIM)).truncate());
+                        }
+                        match &status {
+                            Some(s) => { ui.add(egui::Label::new(RichText::new(&s.text).size(13.0).color(s.color)).wrap()); }
+                            None => { ui.add(egui::Label::new(RichText::new(hint).size(13.0).color(DIM)).wrap()); }
+                        }
+                    });
+                    if enabled {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if secondary(ui, if path.is_empty() { "Buscar…" } else { "Cambiar…" }, 88.0) {
+                                picked = pick_folder(path);
+                            }
+                        });
+                    }
+                });
+            });
+            picked
+        }
+
+        fn setup_page(&mut self, ui: &mut egui::Ui) {
+            ui.label(strong(APP, 24.0));
+            ui.label(RichText::new("Elige tus carpetas o arrástralas a esta ventana.").size(14.0).color(DIM));
+            ui.add_space(14.0);
+
+            let rows: [(Slot, &str, &str); 3] = [
+                (Slot::Game, "Juego", "La carpeta CUSA00900 volcada de tu PS4"),
+                (Slot::Patch, "Actualización 1.09", "Solo si tu juego no es ya la 1.09"),
+                (Slot::Dlc, "DLC (opcional)", "La carpeta con los .pkg de The Old Hunters y los sombreros"),
+            ];
+            for (slot, title, hint) in rows {
+                let (path, status, enabled) = match slot {
+                    Slot::Game => (self.game.clone(), self.game_status(), true),
+                    Slot::Patch => (self.patch.clone(), self.patch_status(), !self.game_is_109()),
+                    Slot::Dlc => (self.dlc.clone(), self.dlc_status(), true),
+                };
+                if let Some(p) = Self::source_row(ui, title, hint, &path, status, enabled) {
+                    self.set(slot, p);
+                }
+                ui.add_space(4.0);
+            }
+            if let Some(n) = &self.notice {
+                ui.label(RichText::new(n).size(13.0).color(BAD));
+            }
+
+            ui.add_space(14.0);
+            ui.label(strong("Instalar en", 14.0));
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 34.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if secondary(ui, "Cambiar…", 88.0) {
+                    if let Some(p) = pick_folder(&self.target) {
+                        self.target = own_folder(&p);
+                    }
+                }
+                ui.add(egui::TextEdit::singleline(&mut self.target).desired_width(ui.available_width()).margin(egui::vec2(8.0, 6.0)));
+            });
+            ui.label(RichText::new("Se crea la carpeta The Hunter's Dream. Unos 2 GB: el juego no se copia, se lee de su carpeta.").size(12.5).color(DIM));
             ui.add_space(6.0);
-            ui.checkbox(&mut self.desktop, "Acceso directo en el escritorio");
-            ui.checkbox(&mut self.start_menu, "Acceso directo en el menú Inicio");
-            ui.add_space(6.0);
-            ui.label(RichText::new("Las opciones (pantalla, resolución, 30 o 60 fps) están dentro del juego: Back + Start en el mando, o F1.").color(DIM));
-            let ok = !self.target.trim().is_empty();
-            self.nav(ui, Some(Page::Dlc), Some((Page::Work, ok, "Instalar")));
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.desktop, "Acceso directo en el escritorio");
+                ui.add_space(12.0);
+                ui.checkbox(&mut self.start_menu, "En el menú Inicio");
+            });
+        }
+
+        fn setup_footer(&mut self, ui: &mut egui::Ui) {
+            ui.horizontal(|ui| {
+                let game_usable = self.game_check.as_ref().is_some_and(|g| g.ok() && matches!(g.eboot, Eboot::Ok109 | Eboot::OtherVersion(_)));
+                let hint = if self.game.is_empty() {
+                    "Falta la carpeta del juego"
+                } else if !game_usable {
+                    "Esa carpeta no sirve: mira el aviso en rojo"
+                } else if !self.game_is_109() && self.patch_check != Some(Eboot::Ok109) {
+                    "Falta la actualización 1.09"
+                } else if self.target.trim().is_empty() {
+                    "Falta la carpeta donde instalar"
+                } else {
+                    "La primera vez tarda unos 15 minutos"
+                };
+                ui.label(RichText::new(hint).size(13.0).color(DIM));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if primary(ui, self.ready(), "Instalar", 140.0) {
+                        self.start();
+                    }
+                });
+            });
         }
 
         fn work_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
             let p = self.progress.as_ref().unwrap().lock().unwrap().clone();
-            ui.heading(if !p.done { "Instalando" } else if p.error.is_some() { "No se pudo instalar" } else { "Instalado" });
-            ui.add_space(6.0);
-            ui.add(egui::ProgressBar::new(p.fraction).text(&p.step).animate(!p.done));
-            ui.add_space(6.0);
-            egui::ScrollArea::vertical().max_height(220.0).stick_to_bottom(true).show(ui, |ui| {
-                for l in &p.log {
-                    ui.label(RichText::new(l).color(DIM).small());
-                }
+            if p.done && p.error.is_none() {
+                self.page = Page::Done;
+            }
+            let failed = p.done && p.error.is_some();
+            ui.label(strong(if failed { "No se pudo instalar" } else { "Instalando" }, 24.0));
+            ui.label(RichText::new(if failed { "Nada de tu juego se ha tocado. Puedes volver y probar otra vez." } else { "Prepara el código del juego y compila sus shaders para tu tarjeta gráfica." }).size(14.0).color(DIM));
+            ui.add_space(26.0);
+            ui.horizontal(|ui| {
+                ui.label(strong(&p.step, 14.0));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(format!("{:.0} %", p.fraction * 100.0)).size(14.0).color(DIM));
+                });
             });
+            ui.add_space(4.0);
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::hover());
+            ui.painter().rect_filled(rect, egui::Rounding::same(4.0), SURFACE_HI);
+            let mut bar = rect;
+            bar.set_width(rect.width() * p.fraction.clamp(0.0, 1.0));
+            ui.painter().rect_filled(bar, egui::Rounding::same(4.0), if failed { BAD } else { ACCENT });
             if let Some(e) = &p.error {
-                ui.add_space(6.0);
-                ui.label(RichText::new(e).color(BAD));
+                ui.add_space(14.0);
+                egui::Frame::none().fill(BAD.linear_multiply(0.12)).rounding(egui::Rounding::same(8.0)).inner_margin(egui::Margin::same(12.0)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(egui::Label::new(RichText::new(e).size(13.5).color(BAD)).wrap());
+                });
+            }
+            ui.add_space(18.0);
+            let open = failed || self.details;
+            if ui.add(egui::Label::new(RichText::new(if open { "Ocultar detalles" } else { "Ver detalles" }).size(13.0).color(DIM)).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.details = !self.details;
+            }
+            if open {
+                egui::Frame::none().fill(SURFACE).rounding(egui::Rounding::same(8.0)).inner_margin(egui::Margin::same(12.0)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical().max_height(170.0).stick_to_bottom(true).show(ui, |ui| {
+                        for l in &p.log {
+                            ui.label(RichText::new(l).size(12.5).color(DIM).monospace());
+                        }
+                    });
+                });
             }
             if !p.done {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
-            } else if p.error.is_none() {
-                self.page = Page::Done;
-            } else {
-                self.nav(ui, Some(Page::Target), None);
             }
         }
 
-        fn done_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-            ui.heading(RichText::new("Listo").color(ACCENT));
-            ui.label(format!("{APP} está instalado en {}.", self.target));
-            ui.add_space(4.0);
-            ui.label("Mando de Xbox o compatible. Back + Start abre las opciones del port; Alt+F4 cierra.");
-            ui.add_space(10.0);
+        fn work_footer(&mut self, ui: &mut egui::Ui) {
+            let failed = self.progress.as_ref().is_some_and(|p| { let g = p.lock().unwrap(); g.done && g.error.is_some() });
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(RichText::new("Jugar ahora").strong()).min_size(egui::vec2(130.0, 32.0))).clicked() {
+                ui.label(RichText::new(if failed { "" } else { "Puedes dejarlo en segundo plano." }).size(13.0).color(DIM));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if failed && secondary(ui, "Volver", 100.0) {
+                        self.page = Page::Setup;
+                    }
+                });
+            });
+        }
+
+        fn done_page(&mut self, ui: &mut egui::Ui) {
+            ui.add_space(40.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("✔").size(40.0).color(OK));
+                ui.add_space(8.0);
+                ui.label(strong("Listo para jugar", 26.0));
+                ui.add_space(6.0);
+                ui.label(RichText::new("Con un mando de Xbox o compatible. Back + Start abre las opciones: pantalla, resolución y 30 o 60 fps.").size(14.0).color(DIM));
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(RichText::new(&self.target).size(12.5).color(DIM)).truncate());
+            });
+        }
+
+        fn done_footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primary(ui, true, "Jugar", 140.0) {
                     let exe = Path::new(&self.target).join("bbnative.exe");
                     let _ = std::process::Command::new(exe).current_dir(&self.target).spawn();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-                if ui.add(egui::Button::new("Cerrar").min_size(egui::vec2(90.0, 32.0))).clicked() {
+                if secondary(ui, "Cerrar", 100.0) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
         }
 
-        fn uninstall_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        fn uninstall_page(&mut self, ui: &mut egui::Ui) {
             let u = self.uninstall.as_mut().unwrap();
-            ui.heading(format!("Desinstalar {APP}"));
+            ui.label(strong(format!("Desinstalar {APP}"), 24.0));
             match &u.result {
                 None => {
-                    ui.label(format!("Se borra lo instalado en {}. Tu juego y tus DLC no se tocan.", u.dir.display()));
-                    ui.checkbox(&mut u.keep_saves, "Conservar mis partidas (carpeta user)");
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if ui.add(egui::Button::new(RichText::new("Desinstalar").strong()).min_size(egui::vec2(120.0, 32.0))).clicked() {
-                            let mut failed = install::remove(&u.dir, !u.keep_saves);
-                            failed.extend(unregister());
-                            u.result = Some(failed);
-                        }
-                        if ui.add(egui::Button::new("Cancelar").min_size(egui::vec2(90.0, 32.0))).clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                    });
+                    ui.add(egui::Label::new(RichText::new(format!("Se borra {}. Tu juego y tus DLC no se tocan.", u.dir.display())).size(14.0).color(DIM)).wrap());
+                    ui.add_space(16.0);
+                    ui.checkbox(&mut u.keep_saves, "Conservar mis partidas");
+                }
+                Some(failed) if failed.is_empty() => {
+                    ui.add_space(30.0);
+                    ui.label(RichText::new("✔  Desinstalado").size(16.0).color(OK));
                 }
                 Some(failed) => {
-                    if failed.is_empty() {
-                        line(ui, true, "Desinstalado");
-                    }
+                    ui.add_space(12.0);
                     for f in failed {
-                        line(ui, false, f);
+                        ui.add(egui::Label::new(RichText::new(format!("✖  {f}")).size(13.5).color(BAD)).wrap());
                     }
-                    if ui.button("Cerrar").clicked() {
-                        // Setup.exe se borra a sí mismo al salir, con una orden que espera a que se cierre
-                        let me = u.dir.join("Setup.exe");
-                        let _ = std::process::Command::new("cmd")
-                            .args(["/C", "timeout", "/T", "2", "/NOBREAK", ">NUL", "&", "del", "/Q"])
-                            .arg(&me)
-                            .creation_flags_hidden()
-                            .spawn();
+                }
+            }
+        }
+
+        fn uninstall_footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+            let u = self.uninstall.as_mut().unwrap();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if u.result.is_none() {
+                    if primary(ui, true, "Desinstalar", 140.0) {
+                        let mut failed = install::remove(&u.dir, !u.keep_saves);
+                        failed.extend(unregister());
+                        u.result = Some(failed);
+                    }
+                    if secondary(ui, "Cancelar", 100.0) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
+                } else if primary(ui, true, "Cerrar", 140.0) {
+                    // Setup.exe se borra a sí mismo al salir, con una orden que espera a que se cierre
+                    let me = u.dir.join("Setup.exe");
+                    let _ = std::process::Command::new("cmd")
+                        .args(["/C", "timeout", "/T", "2", "/NOBREAK", ">NUL", "&", "del", "/Q"])
+                        .arg(&me)
+                        .creation_flags_hidden()
+                        .spawn();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+        }
+
+        /// Carpetas o archivos soltados en la ventana: cada uno va a su sitio.
+        fn dropped(&mut self, ctx: &egui::Context) {
+            let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+            if self.page != Page::Setup || self.uninstall.is_some() {
+                return;
+            }
+            for f in files {
+                match classify(&f, !self.game.is_empty()) {
+                    Some((slot, dir)) => self.set(slot, dir.display().to_string()),
+                    None => self.notice = Some(format!("{}: no es el juego, la actualización ni una carpeta de DLC", f.display())),
                 }
             }
         }
@@ -393,21 +566,55 @@ mod win {
 
     impl eframe::App for App {
         fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-            egui::CentralPanel::default().frame(egui::Frame::central_panel(&ctx.style()).inner_margin(24.0)).show(ctx, |ui| {
+            self.dropped(ctx);
+            let footer = egui::Frame::none().fill(SURFACE).inner_margin(egui::Margin::symmetric(28.0, 14.0)).stroke(egui::Stroke::new(1.0_f32, LINE));
+            egui::TopBottomPanel::bottom("footer").frame(footer).show(ctx, |ui| {
                 if self.uninstall.is_some() {
-                    return self.uninstall_page(ui, ctx);
+                    return self.uninstall_footer(ui, ctx);
                 }
                 match self.page {
-                    Page::Welcome => self.welcome(ui),
-                    Page::Game => self.game_page(ui),
-                    Page::Patch => self.patch_page(ui),
-                    Page::Dlc => self.dlc_page(ui),
-                    Page::Target => self.target_page(ui),
-                    Page::Work => self.work_page(ui, ctx),
-                    Page::Done => self.done_page(ui, ctx),
+                    Page::Setup => self.setup_footer(ui),
+                    Page::Work => self.work_footer(ui),
+                    Page::Done => self.done_footer(ui, ctx),
                 }
             });
+            let body = egui::Frame::none().fill(BG).inner_margin(egui::Margin { left: 28.0, right: 28.0, top: 24.0, bottom: 16.0 });
+            egui::CentralPanel::default().frame(body).show(ctx, |ui| {
+                if self.uninstall.is_some() {
+                    return self.uninstall_page(ui);
+                }
+                match self.page {
+                    Page::Setup => self.setup_page(ui),
+                    Page::Work => self.work_page(ui, ctx),
+                    Page::Done => self.done_page(ui),
+                }
+            });
+            // Al arrastrar algo encima: un velo con lo que va a pasar
+            if self.page == Page::Setup && self.uninstall.is_none() && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+                let screen = ctx.screen_rect();
+                let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop")));
+                painter.rect_filled(screen, egui::Rounding::same(0.0), Color32::from_black_alpha(200));
+                painter.rect_stroke(screen.shrink(12.0), egui::Rounding::same(10.0), egui::Stroke::new(2.0_f32, ACCENT));
+                painter.text(screen.center(), egui::Align2::CENTER_CENTER, "Suelta la carpeta del juego, updates o DLC's", egui::FontId::new(17.0, semi()), INK);
+            }
         }
+    }
+
+    /// El icono de la ventana: una luna creciente dorada, dibujada aquí (no hay arte del juego en el programa).
+    fn window_icon() -> egui::IconData {
+        let n = 64usize;
+        let mut rgba = vec![0u8; n * n * 4];
+        for y in 0..n {
+            for x in 0..n {
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let d1 = ((fx - 32.0).powi(2) + (fy - 32.0).powi(2)).sqrt();
+                let d2 = ((fx - 42.0).powi(2) + (fy - 25.0).powi(2)).sqrt();
+                let a = ((27.0 - d1).clamp(0.0, 1.0) * (d2 - 22.0).clamp(0.0, 1.0) * 255.0) as u8;
+                let i = (y * n + x) * 4;
+                rgba[i..i + 4].copy_from_slice(&[204, 168, 98, a]);
+            }
+        }
+        egui::IconData { rgba, width: n as u32, height: n as u32 }
     }
 
     fn copy_program(plan: &Plan, _: &Shared) -> Result<(), String> {
@@ -441,7 +648,7 @@ mod win {
     fn shortcut_dirs(plan: &Plan) -> Vec<PathBuf> {
         let mut v = Vec::new();
         if plan.desktop {
-            v.extend(known_folder("USERPROFILE", "Desktop"));
+            v.push(shell_folder("Desktop", "Desktop"));
         }
         if plan.start_menu {
             v.extend(known_folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs"));
@@ -535,8 +742,11 @@ mod win {
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_title(format!("{APP} {VERSION}"))
-                .with_inner_size([720.0, 500.0])
-                .with_resizable(false),
+                .with_inner_size([760.0, 600.0])
+                .with_resizable(false)
+                .with_maximize_button(false)
+                .with_drag_and_drop(true)
+                .with_icon(Arc::new(window_icon())),
             ..Default::default()
         };
         eframe::run_native(APP, options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
