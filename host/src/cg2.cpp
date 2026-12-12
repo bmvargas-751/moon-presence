@@ -2473,6 +2473,24 @@ static void place(HWND w) {  // desde el menú, en el hilo de la ventana
     logf("ventana: %s, %ld,%ld a %ld,%ld (pantalla %d)", style == WS_POPUP ? "sin bordes" : "con bordes", r.left, r.top, r.right, r.bottom, g_opt.monitor);
 }
 void window_place() { if (g_window) PostMessageW(g_window, WM_APP, 0, 0); }
+// Al frente y con el mando (#106). Windows solo deja a un proceso ponerse delante si el que está delante se lo cede: abierto desde
+// el acceso directo, el permiso se lo queda la consola que cierra FreeConsole; al reiniciar, el proceso anterior ya salió. Se une
+// la entrada con el hilo de la ventana de delante, y si aun así no, una pulsación de Alt, que es lo que Windows pide para cederlo.
+static bool bring_to_front(HWND w) {
+    if (SetForegroundWindow(w) && GetForegroundWindow() == w) return true;
+    HWND fg = GetForegroundWindow();
+    DWORD fg_thread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0, me = GetCurrentThreadId();
+    bool attached = fg_thread && fg_thread != me && AttachThreadInput(me, fg_thread, TRUE);
+    BringWindowToTop(w), SetForegroundWindow(w), SetFocus(w);
+    if (attached) AttachThreadInput(me, fg_thread, FALSE);
+    if (GetForegroundWindow() == w) return true;
+    INPUT alt[2]{};
+    alt[0].type = alt[1].type = INPUT_KEYBOARD;
+    alt[0].ki.wVk = alt[1].ki.wVk = VK_MENU, alt[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(2, alt, sizeof(INPUT));
+    SetForegroundWindow(w);
+    return GetForegroundWindow() == w;
+}
 static DWORD WINAPI window_thread(void* done) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASSW wc{};
@@ -2482,7 +2500,8 @@ static DWORD WINAPI window_thread(void* done) {
     RECT r = window_rect(style);
     g_window = CreateWindowW(L"bbnative", L"Bloodborne", style, r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
     if (g_opt.play) {
-        ShowWindow(g_window, SW_SHOW), SetForegroundWindow(g_window), ShowCursor(FALSE);
+        ShowWindow(g_window, SW_SHOW), ShowCursor(FALSE);
+        logf("ventana: %s", bring_to_front(g_window) ? "al frente" : "Windows no la deja al frente; hace falta un clic");
         SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED);  // con mando, Windows cree que no hay nadie
     } else {
         ShowWindow(g_window, SW_SHOWNOACTIVATE);
@@ -2556,7 +2575,20 @@ void cg2_movie_frame(const u8* nv12, u32 pitch, u32 height) {
     c->d3d->UpdateSubresource(uv, 0, nullptr, nv12 + size_t(pitch) * height, pitch, 0);
 }
 
+// #105: el desenfoque por giro de cámara de YEBIS (GetMotionBlur_CameraRotationPerspectiveParameters, 0x800c32740) cuenta los
+// niveles de desenfoque con datos y se los pasa a GPUTexUtil_GetRecursiveSampleParameters (0x800bbc3e0, BB 1.09, 941f887a…5ae7),
+// que aborta si son menos de 3 (cmp r12d,2 / jg en +0x2b; _Assert en +0x44). Al salir de la clínica a 1440p llegan 2 y el juego se
+// cierra. Rodeo: el salto pasa a ser siempre; con 2 la cuenta (logaritmo en base 2) sigue siendo válida.
+static void blur_samples_install() {
+    const u8 old_jump[2] = {0x7F, 0x1D}, new_jump[2] = {0xEB, 0x1D};
+    const u8 cmp[4] = {0x41, 0x83, 0xFC, 0x02};
+    if (!code_patch(0xBBC40B, cmp, cmp, 4) || !code_patch(0xBBC40F, old_jump, new_jump, 2))
+        return logf("desenfoque: el código no es el esperado; sigue el del juego (#105)");
+    logf("desenfoque: con menos de 3 niveles ya no aborta (#105)");
+}
+
 void cg2_install() {
+    blur_samples_install();
     load_pak(L"shaders.pak");
     if (g_opt.yebis_bb) load_pak(L"yebis-only.pak");  // #93: posproceso, todos traducidos de BB (yebis.py --only-bb)
     else {

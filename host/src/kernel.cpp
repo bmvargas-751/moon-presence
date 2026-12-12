@@ -122,6 +122,15 @@ HLE(int, sigfillset, (void* set)) { memset(set, 0xFF, 16); return 0; }
 HLE(void*, signal, (int, void*)) { return nullptr; }
 HLE(int, _is_signal_return, (u64)) { return 0; }
 HLE(int, sceKernelDebugRaiseException, (u32 code, u64 arg)) {
+    // La pila, como en on_exception: quién llamó a la libc que aborta
+    volatile u64 here = 0;
+    const u64* sp = const_cast<const u64*>(&here);
+    MEMORY_BASIC_INFORMATION mbi;
+    if (VirtualQuery(sp, &mbi, sizeof mbi) && mbi.State == MEM_COMMIT) {
+        const u64* end = reinterpret_cast<const u64*>(static_cast<u8*>(mbi.BaseAddress) + mbi.RegionSize);
+        for (int shown = 0; sp < end && shown < 32; sp++)
+            if (module_at(*sp)) logf("   pila %s", describe(*sp).c_str()), shown++;
+    }
     fatal("== El juego lanza la excepción de depuración %#x (%#llx) desde %s", code, arg,
           describe(u64(__builtin_return_address(0))).c_str());
 }
