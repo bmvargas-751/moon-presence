@@ -269,9 +269,9 @@ void savedata_exit(const char* why, bool again) {
                 si.hStdInput = GetStdHandle(STD_INPUT_HANDLE), si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE), si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
                 for (HANDLE h : {si.hStdInput, si.hStdOutput, si.hStdError})
                     if (h && h != INVALID_HANDLE_VALUE) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
-                PROCESS_INFORMATION pi{};
+                PROCESS_INFORMATION pi{};  // AllowSetForegroundWindow: el foco, al nuevo (#106)
                 if (CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi))
-                    CloseHandle(pi.hThread), CloseHandle(pi.hProcess), logf("reiniciar (%s): abierto de nuevo", why);
+                    AllowSetForegroundWindow(pi.dwProcessId), CloseHandle(pi.hThread), CloseHandle(pi.hProcess), logf("reiniciar (%s): abierto de nuevo", why);
                 else logf("reiniciar (%s): no se puede abrir de nuevo (%lu)", why, GetLastError());
             }
             TerminateProcess(GetCurrentProcess(), 0);
