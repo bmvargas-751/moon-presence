@@ -22,6 +22,9 @@ std::string narrow(std::wstring_view s) {
 }
 
 void log_open(const std::wstring& path) {
+    // El de la vez anterior se guarda (#110): un fallo que se va al reabrir el juego solo queda en ese registro
+    std::wstring prev = path.substr(0, path.rfind(L'.')) + L".prev.log";
+    MoveFileExW(path.c_str(), prev.c_str(), MOVEFILE_REPLACE_EXISTING);
     g_log = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, 0, nullptr);
 }
 
