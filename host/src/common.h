@@ -82,6 +82,7 @@ struct Options {
     bool twins = false;        // depuración: al cerrar, los gemelos vivos a out/twins.tsv
     bool census = false;       // depuración: cada 60 s, la memoria del host por tamaños a out/census-N.tsv
     bool hitches = false;      // depuración: en cada fotograma de más de 60 ms, dónde estaba el hilo que presenta
+    bool record_route = false; // #112: el camino del jugador a OUT\route-rec.tsv desde el arranque (también en el menú de depuración)
     std::string cheats;        // pruebas: interruptores del menú de depuración desde el arranque, «nodead,noattack» (debug.cpp)
     int burst_shrink = 4;      // pad.sh … burst: cada fotograma, reducido a 1/N (4: 480x270)
     bool chr_watch = false;    // depuración: la memoria de los enemigos cercanos en cada fotograma, a out/chrwatch.bin (#74)
@@ -130,6 +131,7 @@ enum class PadKind : u8 { None, Xbox, Sony };
 void pad_start();
 std::string audio_report();  // audio.cpp: línea de estado
 PadState pad_now();
+u32 pad_seen_buttons();                // system.cpp: los botones que vio el juego en la última lectura del mando
 PadKind pad_kind();
 void pad_rumble(u8 large, u8 small);
 void telemetry_start();                 // telemetry.cpp: out\\telemetry.csv y telemetry.txt
