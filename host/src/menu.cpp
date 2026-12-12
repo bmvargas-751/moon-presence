@@ -120,7 +120,7 @@ void release_rt_unlocked() {
     g_rt_tex = nullptr;
 }
 
-enum { kPreset = kSaved, kExit };
+enum { kPreset = kSaved, kExit, kApply };
 struct Preset { int setting, value; };
 const std::vector<Preset> kOriginal = {{kFps, 30}, {kAniso, 0}, {kBlur, 1}, {kAberration, 1}, {kRes, 1080}, {kScale, 0}};
 const std::vector<Preset> kHigh = {{kAniso, 16}, {kScale, 1}};
@@ -136,11 +136,12 @@ void build() {
     }
     g_all_rows = {
         // Pestaña 0: Pantalla (resolución justo al lado del modo de pantalla)
-        {0, L"Modo de pantalla", kWindow, {0, 1}, {L"Pantalla completa", L"Ventana"}},
+        {0, L"Modo de pantalla", kWindow, {0, 1}, {L"Ventana sin bordes", L"Ventana"}},
         {0, L"Resolución", kRes, {1080, 1440, 2160}, {L"1920×1080 (Full HD)", L"2560×1440 (2K)", L"3840×2160 (4K)"}},
         {0, L"Monitor", kMonitor, screens, screen_names},
         {0, L"Fluidez", kFps, {30, 60}, {L"30 FPS (original)", L"60 FPS"}},
         {0, L"Ajuste al estirar", kScale, {0, 1}, {L"Estándar", L"Nítido"}},
+        {0, L"Aplicar y reiniciar", kApply, {}, {}},  // solo con una resolución nueva sin aplicar
         // Pestaña 1: Imagen (nombres claros sin jerga de motor)
         {1, L"Calidad visual", kPreset, {0, 1}, {L"Original (PS4)", L"Mejorada"}},
         {1, L"Nitidez de superficies lejanas", kAniso, {0, 8, 16}, {L"Original (4x)", L"Alta (8x)", L"Máxima (16x)"}},
@@ -156,8 +157,9 @@ void build() {
 
 std::vector<int> tab_indices(int tab) {
     std::vector<int> idx;
+    const bool pending = g_val[kRes] != g_opt.height && !in_game();
     for (size_t i = 0; i < g_all_rows.size(); i++)
-        if (g_all_rows[i].tab == tab) idx.push_back(int(i));
+        if (g_all_rows[i].tab == tab && (g_all_rows[i].setting != kApply || pending)) idx.push_back(int(i));
     return idx;
 }
 
@@ -183,7 +185,7 @@ Look look(const Row& r, int at) {
     const std::wstring now = L" Se aplica al momento.", game = size_text(u32(g_opt.width), u32(g_opt.height));
     switch (r.setting) {
     case kWindow:
-        o.help = L"Pantalla completa ocupa todo el monitor sin marcos. En modo Ventana puedes moverla o cambiar su tamaño libremente." + now;
+        o.help = L"Ventana sin bordes ocupa todo el monitor, sin marcos, y deja cambiar a otras ventanas al momento. En modo Ventana puedes moverla o cambiar su tamaño libremente." + now;
         break;
     case kRes:
         if (in_game())
@@ -191,10 +193,14 @@ Look look(const Row& r, int at) {
             o.help = L"Cambiar la resolución reinicia el juego, así que solo puede modificarse desde el menú principal. Ahora dibuja a " + game + L".";
         else if (g_val[kRes] != g_opt.height)
             o.tag = L"reinicia el juego", o.tone = kPending,
-            o.help = std::wstring(L"Pulsa ") + (icons_use_xbox() ? L"A" : L"✕") + L" para reiniciar ahora a " +
-                     size_text(u32(g_val[kRes] * 16 / 9), u32(g_val[kRes])) + L". Si sales de esta fila, se mantiene " + game + L".";
+            o.help = L"Puedes seguir cambiando otras opciones y reiniciar al final con «Aplicar y reiniciar», o pulsar " +
+                     std::wstring(icons_use_xbox() ? L"A" : L"✕") + L" aquí. Si cierras el menú sin aplicar, se queda en " + game + L".";
         else
             o.help = L"Definición interna a la que se dibuja el juego. Al cambiarla y confirmarla desde el menú principal, el juego se reinicia solo.";
+        break;
+    case kApply:
+        o.tone = kPending, o.value = icons_use_xbox() ? L"Pulsa A" : L"Pulsa ✕";
+        o.help = L"Reinicia el juego a " + size_text(u32(g_val[kRes] * 16 / 9), u32(g_val[kRes])) + L". Lo demás ya está guardado.";
         break;
     case kMonitor:
         o.help = L"Elige en qué pantalla se muestra el juego si tienes más de un monitor conectado." + now;
@@ -265,7 +271,8 @@ void change(int step) {
         CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { return savedata_exit("salir desde el menú"), 0; }, nullptr, 0, nullptr));
         return;
     }
-    if (r.setting == kRes) {
+    if (r.setting == kApply && step) return;
+    if (r.setting == kRes || r.setting == kApply) {
         if (in_game()) return;
         if (!step && g_val[kRes] != g_opt.height) {
             g_restarting = true, save();
@@ -285,7 +292,6 @@ void change(int step) {
     logf("menú: %s = %s", narrow(r.label).c_str(), narrow(r.names[size_t(at)]).c_str());
 }
 void switch_tab(int delta) {
-    drop_pending();
     g_tab = (g_tab + delta + kTabCount) % kTabCount;
     g_row = 0, g_confirm = false;
 }
@@ -295,8 +301,9 @@ void navigate(u32 down) {
     auto idx = tab_indices(g_tab);
     int n = int(idx.size());
     if (!n) return;
-    if (down & kUp) drop_pending(), g_row = (g_row + n - 1) % n, g_confirm = false;
-    else if (down & kDown) drop_pending(), g_row = (g_row + 1) % n, g_confirm = false;
+    // La resolución elegida se queda pendiente al moverse: se aplica con «Aplicar y reiniciar» o se descarta al cerrar
+    if (down & kUp) g_row = (g_row + n - 1) % n, g_confirm = false;
+    else if (down & kDown) g_row = (g_row + 1) % n, g_confirm = false;
     else if (down & kLeft) change(-1);
     else if (down & kRight) change(1);
     else if (down & kCross) change(0);
@@ -482,7 +489,7 @@ void menu_draw(ID3D11Texture2D* back) {
             const Row& r = g_all_rows[size_t(k)];
             Look o = look(r, current(r));
             if (r.setting == kExit && g_confirm && int(lines.size()) == g_row) o.value = xbox ? L"Pulsa A otra vez" : L"Pulsa ✕ otra vez", o.tone = kPending;
-            lines.push_back({r.label, o, r.setting != kExit && (r.setting != kRes || !playing)});
+            lines.push_back({r.label, o, r.setting != kExit && r.setting != kApply && (r.setting != kRes || !playing)});
         }
         tab = g_tab, row = g_row;
 
@@ -525,8 +532,8 @@ void menu_draw(ID3D11Texture2D* back) {
             return m.widthIncludingTrailingWhitespace;
         };
 
-        // Tarjeta de alto fijo (5 filas máximas) para que al cambiar de sección con LB/RB no salte la ventana.
-        const float w = 1020, line_h = 56, max_rows = 5, help_h = 84;
+        // Tarjeta de alto fijo (6 filas máximas, con «Aplicar y reiniciar») para que al cambiar de sección con LB/RB no salte la ventana.
+        const float w = 1020, line_h = 56, max_rows = 6, help_h = 84;
         const float h = 166 + line_h * max_rows + 24 + help_h + 64;
         const float l = (1920 - w) / 2, t = (1080 - h) / 2;
         const D2D1::ColorF gold(0.60f, 0.53f, 0.39f), dim(0.64f, 0.61f, 0.56f), white(0.95f, 0.94f, 0.90f);
