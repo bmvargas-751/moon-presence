@@ -267,9 +267,17 @@ int wmain(int argc, wchar_t** argv) {
     SetConsoleOutputCP(CP_UTF8);
     std::vector<std::wstring> installed;
     std::vector<wchar_t*> installed_argv;
-    if (argc == 1) {
+    // Instalado con Setup.exe: sin --game, lo que falta sale de thd.ini. También al reiniciar desde el menú, que vuelve a
+    // abrirse con --resolution (antes, con una opción ya no se leía thd.ini y el juego no volvía).
+    bool has_game = false;
+    for (int i = 1; i < argc; i++) has_game |= std::wstring(argv[i]) == L"--game";
+    wchar_t self[MAX_PATH];
+    std::wstring ini(self, GetModuleFileNameW(nullptr, self, MAX_PATH));
+    ini = ini.substr(0, ini.rfind(L'\\') + 1) + L"thd.ini";
+    if (argc == 1 || (!has_game && GetFileAttributesW(ini.c_str()) != INVALID_FILE_ATTRIBUTES)) {
         FreeConsole();  // abierto desde el acceso directo: sin la ventana de la consola; el registro va a out\\run.log
         installed = installed_args();
+        for (int i = 1; i < argc; i++) installed.push_back(argv[i]);
         for (auto& a : installed) installed_argv.push_back(a.data());
         argc = int(installed_argv.size()), argv = installed_argv.data();
     }
