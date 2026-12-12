@@ -24,8 +24,14 @@ std::string narrow(std::wstring_view s) {
 void log_open(const std::wstring& path) {
     // El de la vez anterior se guarda (#110): un fallo que se va al reabrir el juego solo queda en ese registro
     std::wstring prev = path.substr(0, path.rfind(L'.')) + L".prev.log";
-    MoveFileExW(path.c_str(), prev.c_str(), MOVEFILE_REPLACE_EXISTING);
-    g_log = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, 0, nullptr);
+    // Al reiniciar desde el menú, el proceso anterior aún lo tiene abierto: con FILE_SHARE_DELETE se puede renombrar en uso
+    // (el anterior acaba de escribir en run.prev.log) y crear uno nuevo; antes, el nuevo proceso se quedaba sin registro (#105).
+    for (int i = 0; i < 40; i++) {
+        MoveFileExW(path.c_str(), prev.c_str(), MOVEFILE_REPLACE_EXISTING);
+        g_log = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, 0, nullptr);
+        if (g_log != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION) break;
+        Sleep(50);
+    }
 }
 
 static void log_write(const char* fmt, va_list ap) {
