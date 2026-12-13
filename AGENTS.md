@@ -21,6 +21,14 @@ Al empezar: `docs/STATUS.md` y los issues con la etiqueta `siguiente`. No rehace
 - Los candados de `tools/hooks` no se saltan: protegen la partida del usuario, los commits y `main`.
 - Las pruebas van con `host/test`, nunca con la partida del usuario (`~/bb-work/host/user`). Avisar antes de una prueba que pueda colgar la gráfica.
 
+## Dónde juega el usuario
+
+- Juega desde **su instalación de Windows**, la de `Setup.exe`: `C:\Steam\steamapps\common\The Hunter's Dream`. No abre `~/bb-work/host`. El registro de sus partidas está en `out\run.log` de esa carpeta.
+- Los arreglos le llegan con una release: el juego le avisa, le da a descargar y ya (actualizador, #93). Nunca se le pide desinstalar, reinstalar ni copiar archivos a mano.
+- Un arreglo fusionado o probado **no** está en su juego. No se dice «instalado» ni «ya lo tienes» sin comprobar el `bbnative.exe` de esa carpeta.
+- Mientras no haya actualizador, ahí no se cambia nada sin preguntarle.
+- Antes de publicar, el `bbnative.exe` y el `Setup.exe` se pasan por Microsoft Defender. El 2026-12-13 le borró el juego en plena partida por una falsa alarma. Su antivirus no se toca.
+
 ## Paso a paso de un issue
 
 1. Coger uno con `siguiente`. Rama `N-nombre-corto`, donde `N` es el número del issue.
@@ -29,7 +37,7 @@ Al empezar: `docs/STATUS.md` y los issues con la etiqueta `siguiente`. No rehace
 4. Anotar en `docs/log/N.md`, el archivo del issue, qué se probó y con qué cifras. Un archivo por issue, para que dos ramas no choquen. Si cambia una fase, `docs/STATUS.md`.
 5. Commit, push y pull request con `Closes #N`, sin pedir permiso. Si el anterior sigue abierto, se sigue en esa misma rama.
 6. El usuario fusiona; el agente nunca fusiona. Todo cambio en `main` entra así.
-7. Lo probado se pasa a lo que se juega con `host/test/install.sh`.
+7. Lo probado se pasa a la copia de desarrollo (`~/bb-work/host`) con `host/test/install.sh`. Al usuario le llega con la siguiente release.
 
 Lo nuevo que aparezca por el camino va a un issue aparte, en el milestone de su fase.
 

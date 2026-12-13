@@ -174,7 +174,7 @@ HOURS=4 host/test/endurance.sh      # resistencia en movimiento (#16): vueltas d
 host/run.sh --rewrite-diff NOMBRE   # fase 9 (#92): la función reescrita y la original con la misma entrada; diferencias y ciclos al registro
 python3 -I tools/shaders/yebis.py --bb SPRJ.flat.elf --only-bb --out DIR   # posproceso solo de BB, sin DS3 PC (#93); el host lo usa con --yebis-bb
 host/test/close.sh                  # cierra la prueba como quien cierra la ventana; si no responde, a la fuerza
-host/test/install.sh                # pasa lo probado a lo que se juega, con copia de lo anterior
+host/test/install.sh                # pasa lo probado a ~/bb-work/host (desarrollo), con copia de lo anterior; no toca la instalación de Windows
 ```
 
 | Archivo de `host/src` | Qué hace |

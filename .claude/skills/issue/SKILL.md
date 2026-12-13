@@ -28,6 +28,6 @@ Abrir un issue con la plantilla `bug.md`, en el milestone de su fase, y decirle 
 
 6. Comprobar el «Listo cuando» tal como está escrito. Si no se cumple, decirlo: no se cierra.
 7. `docs/log/N.md` (se crea si no está): qué se probó y las cifras, con fecha. Nunca en `docs/LOG.md`, que choca entre ramas. `docs/STATUS.md`, solo si cambia una fase.
-8. `host/test/install.sh`, si el usuario tiene que notarlo al jugar.
+8. `host/test/install.sh`, para la copia de desarrollo. Al juego del usuario no llega hasta la siguiente release (`AGENTS.md`, «Dónde juega el usuario»): decírselo así.
 9. Commit, push y pull request con `Closes #N`. Quitar la etiqueta `siguiente` y ponérsela al que toque. El usuario fusiona.
 10. Contarle el resultado: qué cambia al jugar, la prueba con su cifra y el enlace al pull request.
