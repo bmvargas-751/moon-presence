@@ -38,6 +38,10 @@ struct Twin {
     u64 sent = 0, lost = 0;         // Query: dibujos del contexto, mandados y no, en el Begin
     u32 ended = 0;                  // Query: fotograma del último End, más uno; 0, ninguno
     bool doubt = false;             // Query: algún dibujo de dentro no llegó a D3D11
+    // Rodeo del #54 (fog_depth): lo que crea el host vive en el gemelo y se suelta con obj. En DS3 PC la copia de la profundidad
+    // también tiene un solo dueño, el contexto de escena (+0xFD0, ef5e07c5…498c). En mapas aparte no se soltaba nunca (#16).
+    IUnknown* fog = nullptr;        // Texture: copia del host de la profundidad; View: vista sobre esa copia
+    std::atomic<u64> fog_of{0};     // Texture: serial de la profundidad de la que la copia el juego; View: serial de la textura que ve fog
 };
 extern ID3D11Device* g_dev;
 extern ID3D11DeviceContext* g_imm;
@@ -78,7 +82,7 @@ u8 icon_identify(const D3D11_TEXTURE2D_DESC& d, u32 mode, u32 total, const u8* s
 bool icons_use_xbox();
 ID3D11ShaderResourceView* icon_xbox_srv(u8 id, bool srgb);
 // Telemetría (telemetry.cpp): lo que cuenta cg2 y el paso de cada fotograma.
-struct Cg2Counts { u32 kinds[9], made[9]; u64 gpu, gpu_shared, entries; };  // gemelos vivos y creados por tipo (Kind); memoria de la gráfica; entradas de g_twins, también sin gemelo
+struct Cg2Counts { u32 kinds[9], made[9], fog; u64 gpu, gpu_shared, entries; };  // gemelos vivos y creados por tipo (Kind); copias de la profundidad del host; memoria de la gráfica; entradas de g_twins, también sin gemelo
 void cg2_counts(Cg2Counts& c);
 void cg2_dump_twins();  // --twins: los gemelos vivos a out/twins.tsv
 void telemetry_frame();
