@@ -134,12 +134,18 @@ void write_census(u64 second) {
         r.first += v.first, r.second += v.second;
     }
     MEMORY_BASIC_INFORMATION m;
+    std::string regions = "base\tsize\tprotect\treservation\n";  // cada zona privada comprometida, para ver de quién es la que crece (#16)
     for (u64 a = 0x10000; VirtualQuery(reinterpret_cast<void*>(a), &m, sizeof m); a = u64(m.BaseAddress) + m.RegionSize) {
         u64 base = u64(m.BaseAddress);
         if (base >= 0x1000000000 && base < 0x2000000000) continue;  // la del juego (memory.cpp)
         if (m.State == MEM_COMMIT) {
             auto& r = rows[{m.Type == MEM_PRIVATE ? "private" : m.Type == MEM_MAPPED ? "mapped" : "image", int(m.Protect), bucket(m.RegionSize)}];
             r.first++, r.second += m.RegionSize;
+            if (m.Type == MEM_PRIVATE && m.RegionSize >= 0x10000) {
+                char line[96];
+                snprintf(line, sizeof line, "%llx\t%llu\t%lx\t%llx\n", (unsigned long long)base, (unsigned long long)m.RegionSize, m.Protect, (unsigned long long)u64(m.AllocationBase));
+                regions += line;
+            }
         }
         if (base + m.RegionSize < base) break;
     }
@@ -148,6 +154,7 @@ void write_census(u64 second) {
     fputs("class\tof\tlog2\tcount\tbytes\n", f);
     for (auto& [k, v] : rows) fprintf(f, "%s\t%d\t%u\t%llu\t%llu\n", std::get<0>(k).c_str(), std::get<1>(k), std::get<2>(k), v.first, v.second);
     fclose(f);
+    if (FILE* z = _wfopen((g_opt.out + L"\\census-" + std::to_wstring(second) + L"-regions.tsv").c_str(), L"wb")) fputs(regions.c_str(), z), fclose(z);
 }
 
 DWORD WINAPI telemetry_thread(void*) {

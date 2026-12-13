@@ -2,15 +2,17 @@
 # Se viaja con los indicadores del propio juego (tools/flow/flow.py lamps: los que encienden la lápida y la lámpara al
 # elegir), sin menús. Dentro de un mapa, de lámpara en lámpara andando por la malla de navegación (150 s como mucho);
 # si no llega, vuelta al Sueño y viaje. En cada lámpara: captura, vuelta de cámara, golpes y volteretas (con
-# exterminate, el golpe mata). Si el juego cae, se apunta, se reabre y sigue con la siguiente.
+# exterminate, el golpe mata). Si el juego cae, se apunta, se reabre y sigue con la siguiente. En el resumen, por
+# lámpara: cómo llegó, fps, recursos que el juego no pudo crear (#115) y líneas nuevas de YEBIS (#105).
 # Uso: SECS=9000 host/test/route.sh advance [opciones]; ORDER="18 19" para otras lámparas. Resumen: advance.tsv.
 order=${ORDER:-18 19 20 21 16 17 13 14 15 11 12 32 33 38 40 34 35 36 37 42 43 39 41 22 23 24 10 25 26 27 28 29 30 31 44 45 46 47 49 50 51 52 53 54}
 cheats=nodead,exterminate,nostamina
 lamps > /dev/null
 table=$dir/advance.tsv
-printf 'lámpara\tmapa\tzona\tcómo\tresultado\tsegundos\tfps\trecursos no creados\tdónde\n' > "$table"
+printf 'lámpara\tmapa\tzona\tcómo\tresultado\tsegundos\tfps\trecursos no creados\tlíneas YEBIS\tdónde\n' > "$table"
 crashed() { grep -aq "$gone\|$down" "$log"; }
 refusals() { grep -ac 'CG2: el juego no crea' "$log"; }
+yebis() { grep -ac 'YEBIS:' "$log"; }  # las del desenfoque (#105) y los fallos de YEBIS
 open_dream() {  # la partida del Sueño, con todas las lámparas encendidas
     play dream --cheats "$cheats" "$@"
     wait_map m21_00_00_00
@@ -26,7 +28,7 @@ for n in $order; do
     line=$(lamp "$n"); [ -n "$line" ] || continue
     map=$(cut -f2 <<< "$line") zone=$(cut -f3 <<< "$line")
     read -r lx ly lz <<< "$(cut -f8 <<< "$line")"
-    start=$SECONDS before=$(refusals) how=viaje
+    start=$SECONDS before=$(refusals) before_y=$(yebis) how=viaje
     echo "== lámpara $n: $zone ($map)" >&2
     (
         KEEP=1
@@ -63,7 +65,7 @@ for n in $order; do
         result="en otro mapa: $(cut -d' ' -f1 "$BB_OUT/player.txt")"
     fi
     place=$(tail -1 "$dir/where.txt" 2>/dev/null | cut -d: -f2- | python3 -I -c 'import sys; print(sys.stdin.read().strip()[:100])')  # por caracteres, no bytes
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$map" "$zone" "$how" "$result" $((SECONDS - start)) "${fps:--}" $(($(refusals) - before)) "$place" >> "$table"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$map" "$zone" "$how" "$result" $((SECONDS - start)) "${fps:--}" $(($(refusals) - before)) $(($(yebis) - before_y)) "$place" >> "$table"
     echo "   $how: $result" >&2
     if crashed || [ $ok != 0 ]; then  # de nuevo desde el Sueño
         [ $crashes -ge 5 ] && { echo "5 caídas: se para" >&2; break; }
