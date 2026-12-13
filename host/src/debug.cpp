@@ -657,8 +657,9 @@ void debug_tick(float dt) {
     u64 ev_mgr = ev_guard ? *PTR(u64, base + kRvaEventMan) : 0;
     bool ev_ok = o_get_flag && o_set_flag && valid_ptr(ev_mgr) && *PTR(u32, ev_mgr + 0x1C) != 0;
 
-    // 0. Pruebas (#112), solo con --live: órdenes en OUT\debug-cmd.txt, una por línea («warp X Y Z [grados]», «heal»),
-    // que se leen y se borran; y la posición del jugador en OUT\player.txt («mapa X Y Z grados»), cada 10 fotogramas.
+    // 0. Pruebas (#112), solo con --live: órdenes en OUT\debug-cmd.txt, una por línea («warp X Y Z [grados]», «heal»,
+    // «flag N 0|1»: con los de viaje, el juego lleva a una lámpara o al Sueño), que se leen y se borran; y la posición
+    // del jugador en OUT\player.txt («mapa X Y Z grados»), cada 10 fotogramas.
     static u32 frame;
     if (g_opt.live && ++frame % 10 == 0) {
         std::wstring path = g_opt.out + L"\\debug-cmd.txt";
@@ -666,8 +667,11 @@ void debug_tick(float dt) {
             char line[256];
             while (fgets(line, sizeof line, f)) {
                 float x, y, z, deg = NAN;
+                unsigned id;
+                int on;
                 if (sscanf(line, "warp %f %f %f %f", &x, &y, &z, &deg) >= 3)
                     cmds.push_back({CmdKind::WarpAbs, 0, 0, {x, y, z}, std::isfinite(deg) ? deg * (3.14159265f / 180.0f) : NAN});
+                else if (sscanf(line, "flag %u %d", &id, &on) == 2) cmds.push_back({CmdKind::SetFlag, id, on != 0});
                 else if (!strncmp(line, "heal", 4)) cmds.push_back({CmdKind::Heal});
                 else logf("debug: orden desconocida en debug-cmd.txt: %s", line);
             }
@@ -759,6 +763,8 @@ void debug_tick(float dt) {
                 int next = c.kind == CmdKind::SetFlag ? c.val : int((o_get_flag(ev_mgr, c.id, 1) & 1) ^ 1);
                 h_set_flag(ev_mgr, c.id, next);  // pasa por h_set_flag para que quede anotado en el registro en vivo
                 logf("debug: indicador %u = %d", c.id, next);
+            } else {
+                logf("debug: indicador %u sin cambiar: los eventos no están listos", c.id);
             }
             break;
         }

@@ -184,6 +184,8 @@ DWORD WINAPI telemetry_thread(void*) {
         Cg2Counts c;
         cg2_counts(c);
         double guest = double(memory_guest_bytes()) / 1048576;  // la que mapea el juego
+        u64 heap_free[2]{}, heap_size[2]{};  // lo libre en los montones de la GPU del juego (#16): si se acaba, el juego no crea recursos
+        gpu_heaps(heap_free, heap_size);
         std::string heaps;  // la de los montones de Windows (CRT, D3D11, controlador). Solo con --census: HeapSummary recorre cada
         if (g_opt.census) {  // montón con él bloqueado, unos 150 ms en que nadie puede pedir memoria: un tirón por segundo (#34)
             std::vector<HANDLE> heap(GetProcessHeaps(0, nullptr) + 16);
@@ -202,9 +204,9 @@ DWORD WINAPI telemetry_thread(void*) {
                   count ? sum / 1000.0 / double(count) : 0.0, max / 1000.0, count ? double(draws) / double(count) : 0.0,
                   cpu_pct, nthreads, ws, priv, guest, gpu, gpu_shared,
                   c.kinds[2], c.kinds[1], c.kinds[5], c.kinds[3], c.kinds[7]};
-        fprintf(g_csv, "%llu,%llu,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%llu,%.0f,%s,%llu\n", second, count, count ? sum / 1000.0 / double(count) : 0.0,
+        fprintf(g_csv, "%llu,%llu,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%llu,%.0f,%s,%llu,%llu,%llu\n", second, count, count ? sum / 1000.0 / double(count) : 0.0,
                 max / 1000.0, ws, priv, gpu, gpu_shared, c.kinds[1], c.kinds[2], c.kinds[3], c.kinds[4], c.kinds[5], c.kinds[6],
-                c.kinds[7], c.kinds[8], c.made[5], handles, late, guest, heaps.c_str(), c.entries);
+                c.kinds[7], c.kinds[8], c.made[5], handles, late, guest, heaps.c_str(), c.entries, heap_free[0] >> 20, heap_free[1] >> 20);
         fflush(g_csv);
         if (second % 10 == 0) write_summary(nullptr);
         if (g_opt.census && second % 60 == 0) write_census(second);
@@ -383,7 +385,7 @@ void telemetry_start() {
     g_csv = _wfopen((g_opt.out + L"\\telemetry.csv").c_str(), L"wb");
     if (!g_csv) return logf("telemetría: no se puede escribir telemetry.csv");
     fputs("t_s,frames,frame_ms_avg,frame_ms_max,ws_mb,private_mb,gpu_mb,gpu_shared_mb,buffers,textures,views,states,shaders,layouts,lists,queries,"
-          "shaders_created,handles,frames_over_40ms,guest_mb,heaps_mb,twin_entries\n", g_csv);
+          "shaders_created,handles,frames_over_40ms,guest_mb,heaps_mb,twin_entries,gfx_free_mb,gfx_b_free_mb\n", g_csv);
     g_started = true;
     CloseHandle(CreateThread(nullptr, 0, telemetry_thread, nullptr, 0, nullptr));
     if (g_opt.hitches) {

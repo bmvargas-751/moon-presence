@@ -44,6 +44,7 @@ extern ID3D11DeviceContext* g_imm;
 Twin* twin(u64 p);
 Twin* texture_at(u64 base, u32 width, u32 height);  // la textura del motor cuyos datos están en esa dirección
 Twin* put(u64 p, Kind kind, IUnknown* obj, bool visible = true);
+bool gpu_heaps(u64 free[2], u64 size[2]);  // lo libre y el tamaño de los montones de la GPU del juego (#16)
 void complain(const char* fmt, ...);  // una vez por texto
 ID3D11Buffer* buffer(Twin* t);
 ID3D11InputLayout* layout_for(Twin* layout, Twin* vs);

@@ -11,6 +11,8 @@ Uso: python3 -I tools/flow/flow.py build              lee el juego y deja el ín
      python3 -I tools/flow/flow.py seen ARCHIVO [NOMBRE]   junta un flags-seen.tsv de una prueba con --trace-flags:
                                                       los indicadores que el código escribe en marcha, también los calculados
      python3 -I tools/flow/flow.py flags              exporta ~/bb-work/flow/flags.tsv para el menú de debug (#76)
+     python3 -I tools/flow/flow.py lamps              las lámparas del menú de viaje, con sus indicadores (#112): una
+                                                      línea por lámpara, separada por tabuladores (ver cmd_lamps)
 
 Lee el juego instalado (BB_GAME, la misma carpeta que host/run.sh) y el binario plano de
 ~/bb-work/bb. El índice y todo lo que sale va a ~/bb-work/flow: nada del juego en el repo.
@@ -596,6 +598,45 @@ def cmd_flags(idx):
     print(f"{len(labels)} indicadores exportados a {out_path}")
 
 
+def cmd_lamps(idx):
+    """Las lámparas a las que se viaja (ReturnPointParam con warpChairNo), para host/test/routes/advance.sh (#112).
+
+    Columnas: número en el menú de viaje, mapa, zona, punto de regreso, indicador de encendida (común 7000), el que viaja
+    desde el Sueño (m21_00 evento 12107000: con él encendido, el juego lleva al punto de regreso), el que vuelve al Sueño
+    (común 7200) y la posición de la lámpara en el .msb. Lo que falta, «-».
+    """
+    fields, rows = idx["params"]["ReturnPointParam"]
+    chair = {rid: F.field(row, next(f for f in fields if f[0] == "warpChairNo")) for rid, row in rows.items()}
+    lit, back, travel = {}, {}, {}
+    for fname, _eid, _slot, _who, ins in idx["instances"]:
+        for b, i, a in ins:
+            if (b, i) != (2000, 0) or len(a) < 12:
+                continue
+            target = struct.unpack_from("<I", a, 4)[0]
+            args = struct.unpack_from(f"<{(len(a) - 8) // 4}i", a, 8)
+            if target == 7000 and len(args) >= 4:
+                lit[args[1]] = args[3]  # charla, lámpara, condición, encendida
+            elif target == 7200 and len(args) >= 3:
+                back[args[1]] = args[0]  # indicador, lámpara, destino en el Sueño
+            elif target == 12107000 and fname == "m21_00_00_00" and len(args) >= 3:
+                travel[args[2]] = args[0]  # indicador, lápida, punto de regreso
+    pos = {}
+    for m, ents in idx["msb"].items():
+        for _k, _n, e, p in ents:
+            if e > 0:
+                pos.setdefault(e, (m, p))
+    names = idx["texts"].get(19, {})
+    for rp in sorted(rows, key=lambda r: chair[r]):
+        if chair[rp] < 0 or rp not in travel:
+            continue
+        lamp = rp - 1000  # la lámpara (objeto del .msb) y su punto de regreso van a la par: 2411951 y 2412951
+        area, block = rp // 100000, rp // 10000 % 10
+        m, p = pos.get(lamp, (f"m{area}_{block:02d}_00_00", None))
+        where = " ".join(f"{v:.2f}" for v in p) if p else "- - -"
+        name = names.get(area * 100 + block * 10, "-").strip().replace("\t", " ")
+        print("\t".join(map(str, (chair[rp], m, name, rp, lit.get(lamp, "-"), travel[rp], back.get(lamp, "-"), where))))
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)
@@ -624,6 +665,8 @@ def main(argv):
         cmd_talk(idx, rest[0])
     elif cmd == "flags":
         cmd_flags(idx)
+    elif cmd == "lamps":
+        cmd_lamps(idx)
     else:
         sys.exit(__doc__)
 
