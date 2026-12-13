@@ -4,6 +4,7 @@
 # mata, reaparece en la lámpara (una carga) y apunta ahí la telemetría: siempre en el mismo sitio, para comparar los
 # recursos al volver a la misma zona. La lámpara no se usa: llegar a ella y elegir «Sí» no sale fiable (#16).
 # Uso: HOURS=4 host/test/endurance.sh [opciones de bbnative]; MINUTES=10 para una prueba corta      tabla: out-test/endurance.csv
+# Falla si la memoria del host crece más de LEAK_MB (40) por carga (leak.py).
 here=$(dirname "$0"); . "$here/env.sh"
 mins=${MINUTES:-$((${HOURS:-4} * 60))}
 table=$BB_OUT/endurance.csv
@@ -70,3 +71,4 @@ if len(rows) > 6:
     n = int(b["lap"]) - int(a["lap"])
     print(f"de la vuelta {a['lap']} a la {b['lap']}: " + ", ".join(f"{c} {(float(b[c]) - float(a[c])) / n:+.2f}" for c in cols if a.get(c) and b.get(c)) + " por vuelta")
 P
+python3 -I "$here/leak.py" "$BB_OUT" "${LEAK_MB:-40}"  # sale con 1 si la memoria crece con cada carga

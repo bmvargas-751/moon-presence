@@ -205,13 +205,25 @@ static u64 hash_of(const u8* p, size_t n) {
     for (size_t i = 0; i + 8 <= n; i += 8) { u64 v; memcpy(&v, p + i, 8); h = (h ^ v) * 0x9E3779B97F4A7C15; h ^= h >> 29; }
     return h;
 }
+static std::map<std::array<u32, 8>, Image> g_images;
+// La vista de una textura del motor la mantiene viva aunque el juego ya la haya destruido: la que lleva 600 fotogramas sin
+// dibujarse se suelta, y si vuelve se crea otra (#16). Lo propio (tex, las letras) se queda: rehacerlo es subirlo entero.
+static void release_unused_views() {
+    static u32 swept;
+    if (g_frame - swept < 300) return;
+    swept = g_frame;
+    for (auto it = g_images.begin(); it != g_images.end();)
+        if (Image& i = it->second; !i.tex && g_frame - i.frame > 600) {
+            if (i.srv) i.srv->Release();
+            it = g_images.erase(it);
+        } else ++it;
+}
 static ID3D11ShaderResourceView* image(const Sharp8& t) {
-    static std::map<std::array<u32, 8>, Image> all;
     u64 base = base_of(t.w);
     if (!base) return nullptr;
     std::array<u32, 8> key;
     memcpy(key.data(), t.w, 32);
-    Image& i = all[key];
+    Image& i = g_images[key];
     bool want_xbox = icons_use_xbox();
     if (i.frame == g_frame && i.xbox == want_xbox) {
         if (i.icon && want_xbox) {
@@ -444,7 +456,7 @@ bool scaleform_flush() {
     l->Release();
     return true;
 }
-void scaleform_frame() { scaleform_flush(), g_frame++; }
+void scaleform_frame() { scaleform_flush(), g_frame++, release_unused_views(); }
 void scaleform_report(double frames) {
     logf("Scaleform: %.1f dibujos por fotograma, %.1f perdidos", std::exchange(g_drawn, 0) / std::max(frames, 1.0), std::exchange(g_lost, 0) / std::max(frames, 1.0));
 }

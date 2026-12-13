@@ -80,6 +80,7 @@ static std::deque<std::pair<u32, u64>> g_empty;  // direcciones que se han queda
 static std::unordered_set<Twin*> g_layouts;  // los formatos que hay en g_twins; con g_twins_lock
 static std::deque<Twin*> g_layout_turn;  // los mismos, en el orden en que se repasan; con g_twins_lock
 static std::atomic<u32> g_live;
+static std::atomic<u32> g_fog_live;  // copias de la profundidad del host vivas (fog_depth): una o dos por escena, no una por carga (#16)
 static std::atomic<u32> g_kinds[9], g_made[9];  // gemelos en g_twins por tipo, y los creados desde el arranque; se cambian con g_twins_lock
 static ID3D11InfoQueue* g_info;
 static void report_layer() {  // cada clase de aviso, las tres primeras veces
@@ -135,7 +136,8 @@ static void release_retired() {
         for (; !g_retired.empty() && now - g_retired.front().first > 8 && n++ < 1000; g_retired.pop_front()) {
             Twin* t = g_retired.front().second;
             if (t->obj) gone.push_back(t->obj);
-            t->obj = nullptr, t->kind = Kind::None, g_dead.emplace_back(now, t);
+            if (t->fog) gone.push_back(t->fog), g_fog_live -= t->kind == Kind::Texture;
+            t->obj = t->fog = nullptr, t->kind = Kind::None, g_dead.emplace_back(now, t);
         }
         for (; !g_dead.empty() && now - g_dead.front().first > 600 && freed.size() < 1000; g_dead.pop_front()) freed.push_back(g_dead.front().second);
     }
@@ -895,7 +897,7 @@ struct Ctx {
     std::unordered_map<const Twin*, std::array<float, 3>> planes;  // --no-reflect-sky: el plano de recorte de cada cbSceneParam
     std::unordered_map<const Twin*, const u8*> ring_base;  // --snap-ps: dónde escribe el juego cada anillo en este contexto
     std::unordered_set<const Twin*> ring_open;  // anillos ya escritos en la lista que se graba (#54)
-    std::vector<const void*> fog_fresh;  // --fog-depth: copias del host ya puestas al día en esta lista, desde que se escribió profundidad (#54)
+    std::vector<u64> fog_fresh;  // --fog-depth: texturas (serial) cuya copia del host ya está al día en esta lista, desde que se escribió profundidad (#54)
     u8 kept = 0xFF;            // destinos que dejó puestos el último dibujo (written_targets)
     bool dropped = false;      // y si quitó alguno del juego
     u32 draws = 0, skipped = 0;
@@ -1153,57 +1155,51 @@ static bool water_nudge(const GuestState& w) {
 // La niebla se recorta contra la superficie del agua sin desvanecerse y queda una línea recta que se mueve con la cámara. En el
 // vídeo de PS4 no sale. A los dibujos que leen esa copia sin escribir profundidad se les da otra del host, copiada de la
 // profundidad puesta la primera vez en cada lista y tras cada dibujo que la escribe. La del juego no se toca: el agua la lee.
-struct FogCopy { ID3D11Resource* of = nullptr; ID3D11Texture2D* tex = nullptr; ID3D11ShaderResourceView* srv = nullptr; };
-static std::mutex g_fog_lock;
-static std::unordered_map<ID3D11Resource*, ID3D11Resource*> g_depth_copies;  // copia del juego -> profundidad de la que sale
-static std::unordered_map<ID3D11ShaderResourceView*, FogCopy> g_fog_copies;  // vista del juego sobre esa copia -> la del host
+static std::mutex g_fog_lock;  // para crear las copias y sus vistas
 static std::atomic<bool> g_have_depth_copies;
 static std::atomic<u32> g_fog_refreshed, g_fog_draws;  // copias del host y dibujos que la leen, desde el último informe
-static void note_depth_copy(ID3D11Resource* copy, ID3D11Resource* depth) {  // se guardan con referencia: la dirección no se repite
+// La copia del host sobre la que mira esta vista del juego; si no está, se crea. vt: la vista; t: su textura.
+static std::pair<ID3D11Texture2D*, ID3D11ShaderResourceView*> fog_copy(Twin* vt, Twin* t) {
     std::lock_guard lock(g_fog_lock);
-    auto [it, fresh] = g_depth_copies.try_emplace(copy, depth);
-    if (fresh) copy->AddRef(), depth->AddRef();
-    else if (it->second != depth) depth->AddRef(), it->second->Release(), it->second = depth;
-    g_have_depth_copies = true;
+    if (!t->fog) {
+        D3D11_TEXTURE2D_DESC d;
+        ID3D11Texture2D* tex = nullptr;
+        static_cast<ID3D11Texture2D*>(t->obj)->GetDesc(&d);
+        if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &tex))) return complain("--fog-depth: no se crea la copia de %ux%u f%u", d.Width, d.Height, d.Format), std::pair(nullptr, nullptr);
+        t->fog = tex, g_fog_live++;
+        logf("D3D: copia de la profundidad para la niebla (#54), %ux%u f%u; vivas: %u", d.Width, d.Height, d.Format, g_fog_live.load());
+    }
+    if (vt->fog_of != t->serial) {  // nueva, o la vista del juego ya mira otra textura
+        D3D11_SHADER_RESOURCE_VIEW_DESC d;
+        ID3D11ShaderResourceView* srv = nullptr;
+        static_cast<ID3D11ShaderResourceView*>(vt->obj)->GetDesc(&d);
+        if (FAILED(g_dev->CreateShaderResourceView(static_cast<ID3D11Texture2D*>(t->fog), &d, &srv))) return complain("--fog-depth: no se crea la vista en formato %u", d.Format), std::pair(nullptr, nullptr);
+        if (vt->fog) {  // otro hilo puede estar poniéndola: se suelta más tarde, como los demás
+            Twin* old = new Twin;
+            old->obj = vt->fog;
+            std::unique_lock twins(g_twins_lock);
+            g_retired.emplace_back(g_presents, old);
+        }
+        vt->fog = srv, vt->fog_of = t->serial;
+    }
+    return {static_cast<ID3D11Texture2D*>(t->fog), static_cast<ID3D11ShaderResourceView*>(vt->fog)};
 }
 static void fog_depth(Ctx* c, const GuestState& w) {
     D3D11_DEPTH_STENCIL_DESC d{};
     if (auto* o = depth_state(w.depth)) o->GetDesc(&d);
     if (d.DepthEnable && d.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ALL) return c->fog_fresh.clear();
     Twin* dv = twin(w.dsv);
-    ID3D11Resource* depth = dv && dv->kind == Kind::View ? resource(dv->of) : nullptr;
-    if (!depth) return;
+    Twin* depth = dv && dv->kind == Kind::View ? twin(dv->of) : nullptr;
+    if (!depth || depth->kind != Kind::Texture || !depth->obj) return;
     for (u32 i = 0; i < 16; i++) {
         Twin* vt = w.ps.srvs[i] ? twin(w.ps.srvs[i]) : nullptr;
-        ID3D11Resource* r = vt && vt->kind == Kind::View && vt->of ? resource(vt->of) : nullptr;
-        if (!r) continue;
-        auto* gv = static_cast<ID3D11ShaderResourceView*>(vt->obj);
-        FogCopy* fc;
-        {
-            std::lock_guard lock(g_fog_lock);
-            auto it = g_depth_copies.find(r);
-            if (it == g_depth_copies.end() || it->second != depth) continue;
-            auto [ft, added] = g_fog_copies.try_emplace(gv);
-            if (added) gv->AddRef();  // la vista del juego, con referencia: su dirección no se repite
-            fc = &ft->second;
-            if (fc->of != r) {  // nueva, o la vista del juego ya mira otra textura
-                if (fc->srv) fc->srv->Release(), fc->tex->Release(), *fc = {};
-                D3D11_TEXTURE2D_DESC td;
-                D3D11_SHADER_RESOURCE_VIEW_DESC sd;
-                static_cast<ID3D11Texture2D*>(r)->GetDesc(&td), gv->GetDesc(&sd);
-                if (FAILED(g_dev->CreateTexture2D(&td, nullptr, &fc->tex)) || FAILED(g_dev->CreateShaderResourceView(fc->tex, &sd, &fc->srv))) {
-                    complain("--fog-depth: no se crea la copia de %ux%u f%u", td.Width, td.Height, td.Format);
-                    if (fc->tex) fc->tex->Release();
-                    *fc = {};
-                    continue;
-                }
-                fc->of = r;
-                logf("D3D: copia de la profundidad para la niebla (#54), %ux%u f%u", td.Width, td.Height, td.Format);
-            }
-        }
-        if (std::find(c->fog_fresh.begin(), c->fog_fresh.end(), fc) == c->fog_fresh.end())
-            c->d3d->CopyResource(fc->tex, depth), c->fog_fresh.push_back(fc), g_fog_refreshed++;
-        c->d3d->PSSetShaderResources(i, 1, &fc->srv);
+        Twin* t = vt && vt->kind == Kind::View && vt->obj && vt->of ? twin(vt->of) : nullptr;
+        if (!t || t->kind != Kind::Texture || !t->obj || t->fog_of != depth->serial) continue;
+        auto [tex, srv] = fog_copy(vt, t);
+        if (!srv) continue;
+        if (std::find(c->fog_fresh.begin(), c->fog_fresh.end(), t->serial) == c->fog_fresh.end())
+            c->d3d->CopyResource(tex, static_cast<ID3D11Resource*>(depth->obj)), c->fog_fresh.push_back(t->serial), g_fog_refreshed++;
+        c->d3d->PSSetShaderResources(i, 1, &srv);
         c->now.ps.srvs[i] = ~0ull;  // el siguiente dibujo vuelve a poner la del juego
         g_fog_draws++;
     }
@@ -1652,7 +1648,7 @@ HOOK(Ctx_CopyResource) {
     if (d && s && g_opt.check) check_copy(d, s);
     if (d && s) c->d3d->CopyResource(d, s), mark(c, ("=CopyResource " + shown(a2)).c_str(), c->now, 0, 0);
     if (Twin* st = d && s && g_opt.fog_depth ? twin(a3) : nullptr; st && st->kind == Kind::Texture && st->tex.BindFlags & D3D11_BIND_DEPTH_STENCIL)
-        note_depth_copy(d, s);  // rodeo del #54: la profundidad que lee la niebla
+        if (Twin* dt = twin(a2); dt && dt->kind == Kind::Texture) dt->fog_of = st->serial, g_have_depth_copies = true;  // rodeo del #54: la profundidad que lee la niebla
     return r;
 }
 HOOK(Ctx_CopySubresourceRegion) {  // destino, sub, x, y | z, origen, sub, caja
@@ -2729,7 +2725,7 @@ void cg2_counts(Cg2Counts& c) {
     }
     DXGI_QUERY_VIDEO_MEMORY_INFO local, shared;
     gpu_memory(local, shared);
-    c.gpu = local.CurrentUsage, c.gpu_shared = shared.CurrentUsage;
+    c.gpu = local.CurrentUsage, c.gpu_shared = shared.CurrentUsage, c.fog = g_fog_live;
 }
 void cg2_dump_twins() {  // una línea por gemelo vivo: cuándo nació, tipo, clase del juego (vtable) y descripción
     FILE* f = _wfopen((g_opt.out + L"\\twins.tsv").c_str(), L"wb");
