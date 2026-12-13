@@ -2,6 +2,7 @@
 #include "hook.h"
 #include "video.h"
 
+#include <algorithm>
 #include <cstdarg>
 #include <mmsystem.h>
 #include <psapi.h>
@@ -207,7 +208,7 @@ static const Option kOptions[] = {
     {L"--all-visible", Arg::Flag, nullptr, "las consultas de visibilidad dicen siempre «visible» (prueba)", [](auto&) { g_opt.all_visible = true; }},
     {L"--all-targets", Arg::Flag, nullptr, "pone también los destinos a los que el PS no escribe (sin la opción se quitan, como en GCN: #54, #62)", [](auto&) { g_opt.idle_targets = false; }},
     {L"--ring-discard", Arg::Flag, nullptr, "descarta cada anillo de vértices la primera vez que lo escribe una lista diferida (prueba del #54)", [](auto&) { g_opt.ring_discard = true; }},
-    {L"--water-bias", Arg::Int, "N", "unidades de profundidad que se adelanta el agua pegada al suelo (rodeo del #54; 0 lo quita)", [](auto& v) { g_opt.water_bias = whole(v); }},
+    {L"--water-bias", Arg::Int, "N", "unidades de profundidad que se adelanta el agua pegada al suelo (rodeo del #54; 0 lo quita)", [](auto& v) { g_opt.water_bias = std::clamp(whole(v), 0, 127); }},
     {L"--reflect-sky", Arg::Flag, nullptr, "el cielo vuelve al reflejo plano del agua (sin la opción, no se dibuja: rodeo del #54)", [](auto&) { g_opt.no_reflect_sky = false; }},
     {L"--no-fog-depth", Arg::Flag, nullptr, "la niebla se desvanece contra la copia de la profundidad del juego, sin el agua, y se corta en recto sobre ella (sin la opción, rodeo del #54)", [](auto&) { g_opt.fog_depth = false; }},
     {L"--yebis-bb", Arg::Flag, nullptr, "posproceso solo con los shaders de BB traducidos (yebis-only.pak), sin los de DS3 PC (#93)", [](auto&) { g_opt.yebis_bb = true; }},

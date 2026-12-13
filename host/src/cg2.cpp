@@ -668,7 +668,7 @@ static ID3D11RasterizerState* raster_state(u64 p, bool nudge = false) {  // la d
         HRESULT hr = g_dev->CreateRasterizerState(&d, &o);
         if (FAILED(hr)) complain("CreateRasterizerState %u %u: %08lx", w[6], w[7], hr);
         return o;
-    }, nudge ? 'w' : 0);
+    }, nudge ? char(g_opt.water_bias) : 0);  // con el adelanto en la clave: el menú de depuración lo cambia en marcha
 }
 static ID3D11SamplerState* sampler_state(u64 p) {  // S# de GCN, y desde +0x10 los números de la descripción
     return state<ID3D11SamplerState, 0x30>(p, [](const u8*, const u32* w) {
@@ -1122,7 +1122,9 @@ static bool in_mirror(Ctx* c, const GuestState& w) {  // el dibujo va al reflejo
 // despacio, en fotogramas sueltos falla la prueba a franjas y se apagan los destellos del sol (el parpadeo). Su VS y
 // el del suelo calculan la posición igual que en GCN (mul y add con precise, como v_mac_f32) y con la misma cadena: la
 // diferencia viene del rasterizador o de que las dos mallas no coinciden (sin medir). Se adelanta --water-bias unidades
-// de D3D11; los pases con EQUAL no se tocan.
+// de D3D11; los pases con EQUAL no se tocan. Depende del sitio: en uno basta 1; en -234 -60 -31 de m24_01, girando, con 2 se
+// apaga igual que con 0, con 4 casi nada y con 16 nunca, a 1080p y a 4K. El motor, en lo que sí va pegado (bit 8 de su tabla de
+// estados, 0x8022ba920; DS3 PC 0x1401012e0, ef5e07c5…498c), usa pendiente -3, mucho más; el agua no lleva ese bit.
 static std::atomic<u32> g_water_nudged;  // dibujos de agua adelantados, desde el último informe
 static bool water_nudge(const GuestState& w) {
     static const std::vector<const std::vector<u8>*> water = [] {
@@ -1266,8 +1268,8 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
         c->d3d->IASetVertexBuffers(0, 32, b, w.strides, w.offsets);
         memcpy(n.vbs, w.vbs, sizeof n.vbs + sizeof n.strides + sizeof n.offsets);
     }
-    const bool nudge = g_opt.water_bias && water_nudge(w);  // rodeo del #54; el bit bajo distingue el estado adelantado
-    if (const u64 raster = w.raster | nudge; all || n.raster != raster) c->d3d->RSSetState(raster_state(w.raster, nudge)), n.raster = raster;
+    const bool nudge = g_opt.water_bias && water_nudge(w);  // rodeo del #54; los bits altos distinguen el estado adelantado
+    if (const u64 raster = w.raster | (nudge ? u64(g_opt.water_bias) << 48 : 0); all || n.raster != raster) c->d3d->RSSetState(raster_state(w.raster, nudge)), n.raster = raster;
     if (all || memcmp(n.viewports, w.viewports, sizeof n.viewports)) {
         u32 k = 16;
         while (k > 1 && w.viewports[k - 1].Width <= 0) k--;
