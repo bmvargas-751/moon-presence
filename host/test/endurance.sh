@@ -11,13 +11,15 @@ bad() { grep -aq "$gone\|== FALLO" "$log"; }
 fail() { echo "MAL: $1 (vuelta $lap)"; "$here/close.sh"; exit 1; }
 go() { bad || COLS=3 timeout 100 "$here/step.sh" "$@" >/dev/null 2>&1; }
 loads() { grep -ac '«CSChrThread0» creado' "$log"; }  # cada carga del mundo: viaje, muerte o partida
-wait_load() {  # hasta que haya más cargas que $1
-    for _ in $(seq 120); do [ "$(loads)" -gt "$1" ] && return 0; bad && fail "el juego se ha caído"; nap 1; done
+wait_load() {  # hasta que haya más cargas que $1, en $2 segundos (120 por defecto)
+    for _ in $(seq "${2:-120}"); do [ "$(loads)" -gt "$1" ] && return 0; bad && fail "el juego se ha caído"; nap 1; done
     return 1
 }
-to_clinic() {  # desde la llegada al Sueño, como trip.sh: a la lápida y a la clínica
+to_clinic() {  # desde el Sueño a la lámpara de la clínica: con su indicador de viaje (flow.py lamps, el de la lápida) o, si no, andando a la lápida como trip.sh
     local before
     before=$(loads)
+    echo "flag 72102410 1" > "$BB_OUT/debug-cmd.txt"
+    wait_load "$before" 40 && { go "- - 12000"; return; }
     go "w - 800" "d - 450" "- - 400" "w - 500" "w - 400" "- - 500"
     for _ in 1 2 3; do
         go "- cross 150" "- - 2500" "- cross 150" "- - 8000"
@@ -44,11 +46,12 @@ while [ $SECONDS -lt $end ]; do
     echo "$lap,$(tail -1 "$BB_OUT/telemetry.csv")" >> "$table"
     # Hacia la bestia, con golpes y volteretas, hasta que lo mata
     before=$(loads)
-    python3 -I "$here/walk.py" -198,164.5 -194,165 >/dev/null
+    python3 -I "$here/walk.py" -198,164.5 -194,165 >/dev/null 2>&1
     for _ in $(seq 40); do
         [ "$(loads)" -gt "$before" ] && break
+        bad && fail "el juego se ha caído"
         go "- r1 150" "- - 600" "w circle,tap 700" "- r1 150" "- - 600"
-        python3 -I "$here/walk.py" -191,158 -190,148 >/dev/null
+        python3 -I "$here/walk.py" -191,158 -190,148 >/dev/null 2>&1
     done
     wait_load "$before" || fail "la bestia no lo mata"
     go "- - 8000"
@@ -58,12 +61,12 @@ bad && fail "el juego se ha caído"
 python3 -I - "$table" <<'P'
 import csv, sys
 rows = list(csv.DictReader(open(sys.argv[1])))
-cols = ["private_mb", "guest_mb", "heaps_mb", "gpu_mb", "buffers", "textures", "views", "shaders_created", "handles"]
+cols = ["private_mb", "guest_mb", "heaps_mb", "gpu_mb", "buffers", "textures", "views", "shaders_created", "handles", "gfx_free_mb", "gfx_b_free_mb"]
 print(f"{len(rows)} vueltas")
 for r in rows[:3] + rows[-3:]:
-    print(f"{r['lap']:>5} " + " ".join(f"{c} {r[c] or '-'}" for c in cols))
+    print(f"{r['lap']:>5} " + " ".join(f"{c} {r.get(c) or '-'}" for c in cols))
 if len(rows) > 6:
     a, b = rows[2], rows[-1]
     n = int(b["lap"]) - int(a["lap"])
-    print(f"de la vuelta {a['lap']} a la {b['lap']}: " + ", ".join(f"{c} {(float(b[c]) - float(a[c])) / n:+.2f}" for c in cols if a[c] and b[c]) + " por vuelta")
+    print(f"de la vuelta {a['lap']} a la {b['lap']}: " + ", ".join(f"{c} {(float(b[c]) - float(a[c])) / n:+.2f}" for c in cols if a.get(c) and b.get(c)) + " por vuelta")
 P

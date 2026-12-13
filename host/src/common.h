@@ -93,6 +93,7 @@ struct Options {
     std::string rewrite, rewrite_diff;  // fase 9 (#92): reescrituras que sustituyen o se comparan con la original
     bool route_ring_fix = true;  // #74: la dirección de las rutas no se queda a cero cada 30 fotogramas a 60; --route-ring-off la deja
     int flip_mode = -1;        // el modo de volcado del juego (Game.FlipMode): 2 = 60 fps (#18)
+    int video_heap = 0;        // MB de más en cada montón de la GPU del juego, sobre lo que pide la resolución (pruebas, #16)
     bool profile = false;      // depuración: cada 10 ms, dónde están los hilos del juego que no esperan, a out/profile.tsv; y en los tirones, todos (profile-slow.tsv)
     bool gpu_marks = false;    // depuración: una señal de la GPU tras cada dibujo; si se cae, dice por dónde iba
     bool debug_layer = false;  // capa de depuración de D3D11, si está instalada

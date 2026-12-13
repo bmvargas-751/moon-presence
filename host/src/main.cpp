@@ -153,6 +153,7 @@ static const Option kOptions[] = {
          if (swscanf(v.c_str(), L"%dx%d", &g_opt.width, &g_opt.height) != 2 || g_opt.width < 640 || g_opt.height < 360 || g_opt.width > 7680 || g_opt.height > 4320)
              fatal("--resolution: ANCHOxALTO, por ejemplo 2560x1440");
      }},
+    {L"--video-heap", Arg::Int, "MB", "memoria de más en cada montón de la GPU del juego, sobre la que pide la resolución (pruebas, #16)", [](auto& v) { g_opt.video_heap = whole(v); }},
     {L"--flip-mode", Arg::Int, "N", "modo de volcado del juego (Game.FlipMode): 2 = 60 fps; sin la opción, 4 (30 fps)", [](auto& v) { g_opt.flip_mode = whole(v); }},
     {L"--overlay", Arg::Int, "N", "panel de depuración (#73, #88): 0, no; 1, fps; 2, completo (izq.); 3, completo (der.)", [](auto& v) {
          g_opt.overlay = whole(v) >= 0 && whole(v) <= 3 ? whole(v) : (fatal("--overlay: 0, 1, 2 o 3"), 0);
@@ -344,13 +345,21 @@ int wmain(int argc, wchar_t** argv) {
             code_patch(at, base + at, now, 7);
         }
         logf(fits ? "interfaz: %zu lecturas del tamaño de la pantalla, a 1920x1080 (#63)" : "interfaz: el código no es el esperado; sigue con el tamaño de la pantalla (#63, %zu lecturas)", std::size(ui));
-        // #48: los destinos que dependen de la pantalla salen del montón de vídeo del juego, de 2287 MB según su tabla (0x804736dd8 en 1.09).
-        // A 1080p ocupan 402 MB y crecen con los píxeles: se agranda el montón en lo que crecen, y la memoria directa con él.
-        if (u64 px = u64(g_opt.width) * u64(g_opt.height); px > 1920 * 1080) {
-            u64 extra = ((px - 1920 * 1080) * 194 + 0x1FFFFF) & ~0x1FFFFFull, heap = 0x8EF00000, grown = heap + extra;
-            if (!code_patch(0x4736DD8, &heap, &grown, 8)) fatal("--resolution: en 0x804736dd8 no está el montón de vídeo de 2287 MB");
+    }
+    // #48, #16: lo que depende de la pantalla sale de los dos montones de la GPU del juego, GFX_GraphicsPrivate (2287 MB) y
+    // GFX_GraphicsPrivateB (886 MB), de su tabla (0x804736dd8 y 0x804736de0 en 1.09). Medido con lo libre de cada uno
+    // (cg2.cpp, gpu_heaps) en el Sueño y la clínica, a 1080p y a 4K: el primero gasta unos 285 bytes más por píxel y el
+    // segundo unos 16; a 1080p, peleando con la bestia de la clínica, al segundo le quedan 108 MB. Se agrandan en 360 y 48
+    // por píxel por encima de 1080p (con margen), y la memoria directa con ellos. Con 194 y sin el segundo (#48), a 4K se
+    // acababan al llegar a la clínica y la pintura de sangre caía (0x802260670).
+    if (u64 px = u64(g_opt.width) * u64(g_opt.height); px > 1920 * 1080 || g_opt.video_heap > 0) {
+        const u64 more = px > 1920 * 1080 ? px - 1920 * 1080 : 0, mb = u64(std::max(g_opt.video_heap, 0)) << 20, round = 0x1FFFFF;
+        const struct { u64 rva, table; u64 per_px; const char* name; } heaps[] = {{0x4736DD8, 0x8EF00000, 360, "GFX_GraphicsPrivate"}, {0x4736DE0, 0x37600000, 48, "GFX_GraphicsPrivateB"}};
+        for (const auto& h : heaps) {
+            u64 extra = (more * h.per_px + mb + round) & ~round, grown = h.table + extra;
+            if (!code_patch(h.rva, &h.table, &grown, 8)) fatal("--resolution: en 0x80%llx no está el montón %s de %llu MB", (unsigned long long)h.rva, h.name, (unsigned long long)(h.table >> 20));
             memory_direct_grow(extra);
-            logf("montón de vídeo: %llu MB más", extra >> 20);
+            logf("montón %s: %llu MB más", h.name, (unsigned long long)(extra >> 20));
         }
     }
     if (!g_opt.selftest) cg2_install(), telemetry_start();

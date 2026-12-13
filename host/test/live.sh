@@ -9,7 +9,7 @@
 # La ventana se abre en el segundo monitor, si lo hay (MONITOR=1, en el principal)
 . "$(dirname "$0")/env.sh"
 save=$1 secs=$2; shift 2 || exit 1
-running bbtest && { echo "ya hay una prueba abierta" >&2; exit 1; }
+running && { echo "ya hay una prueba abierta" >&2; exit 1; }
 note_crash
 case " $* " in
     *" --warp "*) ;;

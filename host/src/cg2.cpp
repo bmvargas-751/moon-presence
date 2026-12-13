@@ -252,6 +252,41 @@ void complain(const char* fmt, ...) {
     std::lock_guard lock(g_once_lock);
     if (!g_once[buf]++) logf("D3D: %s", buf);
 }
+// #16: los dos montones de la GPU del juego, GFX_GraphicsPrivate (2287 MB a 1080p) y GFX_GraphicsPrivateB (886 MB), de la
+// tabla 0x804736d40. Los reparte el asignador del dispositivo de CG2 (+0xDC20), que junta dos (+0x8 y +0x10); se leen sus
+// cuentas como sus métodos +0x28 (tamaño) y +0x30 (libre): 0x801fc51f0/0x801fc5210 y 0x801fc4760/0x801fc4770 (BB 1.09,
+// 941f887a…5ae7). Sin candado: es para el registro.
+bool gpu_heaps(u64 free[2], u64 size[2]) {
+    u64 g = *PTR(u64, 0x8055406C8), dev = g ? *PTR(u64, g) : 0, both = dev ? *PTR(u64, dev + 0xDC20) : 0;
+    if (!both) return false;
+    int n = 0;
+    for (u64 sub : {*PTR(u64, both + 8), *PTR(u64, both + 0x10)}) {
+        u64 vt = sub ? *PTR(u64, sub) : 0, impl = sub ? *PTR(u64, sub + 8) : 0;
+        if (vt == 0x8053AEEB0 && impl) size[0] = *PTR(u64, impl + 0xD0) - *PTR(u64, impl + 0xC8), free[0] = *PTR(u64, impl + 0xE0), n++;
+        else if (vt == 0x8053AEDC0 && impl) size[1] = *PTR(u64, impl + 0x30), free[1] = *PTR(u64, impl + 0x28), n++;
+    }
+    return n == 2;
+}
+static std::string gpu_heaps() {
+    u64 free[2], size[2];
+    if (!gpu_heaps(free, size)) return " -";
+    char buf[96];
+    snprintf(buf, sizeof buf, " %llu de %llu MB; B, %llu de %llu MB", (unsigned long long)(free[0] >> 20), (unsigned long long)(size[0] >> 20),
+             (unsigned long long)(free[1] >> 20), (unsigned long long)(size[1] >> 20));
+    return buf;
+}
+// #16: el juego no pudo crear un recurso (con su montón de vídeo lleno, por ejemplo). No siempre lo comprueba: la pintura
+// de sangre (0x802260670) usa el destino que le falta y cae leyendo de 0. Cada fallo, al registro (los 200 primeros).
+static std::atomic<u32> g_refused;
+static u64 refused(const char* what, u64 r, const char* detail = "") {
+    if (u32 n = ++g_refused; n <= 200) logf("CG2: el juego no crea %s%s: %llx (%u); montones de la GPU, libres:%s", what, detail, (unsigned long long)r, n, gpu_heaps().c_str());
+    return r;
+}
+static u64 refused_size(const char* what, u64 r, u32 w, u32 h, u32 format) {
+    char detail[64];
+    snprintf(detail, sizeof detail, " de %ux%u, formato %u", w, h, format);
+    return refused(what, r, detail);
+}
 
 // ---- Shaders traducidos (shaders.pak, de tools/shaders).
 static std::map<std::string, std::vector<u8>> g_pak;
@@ -394,7 +429,7 @@ ID3D11Buffer* buffer(Twin* t) {
 }
 HOOK(Dev_CreateBuffer) {
     u64 r = o_Dev_CreateBuffer(PASS);
-    if (r) return r;
+    if (r) return refused_size("un búfer", r, *PTR(u32, a2), 1, 0);
     const u32* d = PTR(u32, a2);
     Twin* t = put(*PTR(u64, a1), Kind::Buffer, nullptr);
     t->buf = buffer_desc(d);
@@ -464,7 +499,7 @@ static void zero_new() {
 }
 HOOK(Dev_CreateTexture2D) {
     u64 r = (SectionTime(g_original_stat), o_Dev_CreateTexture2D(PASS));
-    if (r) return r;
+    if (r) return refused_size("una textura", r, PTR(D3D11_TEXTURE2D_DESC, a2)->Width, PTR(D3D11_TEXTURE2D_DESC, a2)->Height, PTR(D3D11_TEXTURE2D_DESC, a2)->Format);
     u64 guest = *PTR(u64, a1);
     D3D11_TEXTURE2D_DESC d = *PTR(D3D11_TEXTURE2D_DESC, a2);
     u32 mips = d.MipLevels ? d.MipLevels : 32 - u32(__builtin_clz(std::max(d.Width, d.Height)));
@@ -514,7 +549,7 @@ HOOK(Dev_CreateTexture2D) {
 }
 HOOK(Dev_CreateTexture3D) {
     u64 r = o_Dev_CreateTexture3D(PASS);
-    if (r) return r;
+    if (r) return refused_size("una textura 3D", r, PTR(D3D11_TEXTURE3D_DESC, a2)->Width, PTR(D3D11_TEXTURE3D_DESC, a2)->Height, PTR(D3D11_TEXTURE3D_DESC, a2)->Format);
     D3D11_TEXTURE3D_DESC d = *PTR(D3D11_TEXTURE3D_DESC, a2);
     d.Usage = D3D11_USAGE_DEFAULT, d.CPUAccessFlags = 0, d.MiscFlags = 0;
     ID3D11Texture3D* tex = nullptr;
@@ -538,7 +573,7 @@ static bool counted(const D3D11_UNORDERED_ACCESS_VIEW_DESC& d) { return d.ViewDi
 #define VIEW(name, Desc, Iface, srv)                                                                                              \
     HOOK(Dev_Create##name) {                                                                                                      \
         u64 r = o_Dev_Create##name(PASS);                                                                                         \
-        if (r) return r;                                                                                                          \
+        if (r) return refused(#name, r);                                                                                          \
         Desc d = *PTR(Desc, a3);                                                                                                  \
         fix_##name(d);                                                                                                            \
         d.Format = view_format(twin(a2), d.Format, srv); flags_##name(d);                                                                       \
@@ -729,7 +764,7 @@ static u8 written_targets(const std::vector<u8>* code) {
 #define SHADER(name, Iface)                                                                            \
     HOOK(Dev_Create##name) {                                                                           \
         u64 r = o_Dev_Create##name(PASS);                                                              \
-        if (r) return r;                                                                               \
+        if (r) return refused(#name, r);                                                               \
         Iface* s = nullptr;                                                                            \
         const std::vector<u8>* code = translated(a2, a3);                                              \
         if (!code) g_missing++, note_missing(#name, a2, a3);                                           \
@@ -751,7 +786,7 @@ SHADER(GeometryShader, ID3D11GeometryShader)
 // no sirve aquí (stream_out.h); sí los pasos y el flujo.
 HOOK(Dev_CreateGeometryShaderWithStreamOutput) {
     u64 r = o_Dev_CreateGeometryShaderWithStreamOutput(PASS);
-    if (r) return r;
+    if (r) return refused("GeometryShaderWithStreamOutput", r);
     ID3D11GeometryShader* s = nullptr;
     const std::vector<u8>* code = translated(a2, a3);
     if (!code) g_missing++, note_missing("GeometryShader con salida a búfer", a2, a3);
@@ -790,12 +825,13 @@ static void keep_layout(u64 p, u64 elems, u32 n) {
 }
 HOOK(Dev_CreateInputLayout) {
     u64 r = o_Dev_CreateInputLayout(PASS);
-    if (!r) keep_layout(*PTR(u64, a1), a2, u32(a3));
+    if (r) return refused("InputLayout", r);
+    keep_layout(*PTR(u64, a1), a2, u32(a3));
     return r;
 }
 HOOK(Dev_CreateInputLayout2) {
     u64 r = o_Dev_CreateInputLayout2(PASS);
-    if (r) return r;
+    if (r) return refused("InputLayout2", r);
     // Elementos de 28 bytes con un código de semántica en vez del nombre (como D3DDECLUSAGE, pero 9 es COLOR).
     static const char* const usage[] = {"POSITION", "BLENDWEIGHT", "BLENDINDICES", "NORMAL", "PSIZE", "TEXCOORD", "TANGENT", "BINORMAL", "TESSFACTOR", "COLOR"};
     std::vector<D3D11_INPUT_ELEMENT_DESC> e;
@@ -1758,7 +1794,8 @@ static Twin* occlusion(u64 p) {
 }
 HOOK(Dev_CreateQuery) {  // salida, descripción (clase, opciones)
     u64 r = o_Dev_CreateQuery(PASS);
-    if (u32(r) || !a1 || !a2 || *PTR(u32, a2) != kOcclusion) return r;
+    if (u32(r)) return refused("Query", r);
+    if (!a1 || !a2 || *PTR(u32, a2) != kOcclusion) return r;
     D3D11_QUERY_DESC d{D3D11_QUERY_OCCLUSION, 0};
     ID3D11Query* q = nullptr;
     if (HRESULT hr = g_dev->CreateQuery(&d, &q); FAILED(hr)) return complain("CreateQuery de visibilidad: %08lx", hr), r;
@@ -2712,6 +2749,7 @@ void cg2_dump_twins() {  // una línea por gemelo vivo: cuándo nació, tipo, cl
 // Lo que tarda cada parte, en el registro: un fotograma de 40 a 60 ms caía a la par de este informe (#53).
 void cg2_report(double frames) {
     u64 t0 = process_time_us();
+    logf("montones de la GPU del juego, libres:%s", gpu_heaps().c_str());
     if (g_bad_args) {
         std::lock_guard imm(g_imm_lock);  // antes que g_twins_lock, como al presentar
         count_report();
