@@ -117,6 +117,9 @@ struct Options {
     int scaling = 0;                // la imagen, si la ventana no es del tamaño del juego: 0, la escala Windows; 1, el host, nítida (#44)
     int buttons = 0;                // iconos de botones (#64): 0, según el mando (auto); 1, Xbox; 2, PS4
     int overlay = 0;                // capa de depuración (#73): 0, no; 1, fps; 2, fps, tiempos de fotograma, dibujos y memoria
+    bool installed = false;         // abierto desde lo instalado con Setup.exe (thd.ini): sin --game
+    bool updates = true;            // avisar de versiones nuevas (#93)
+    std::string version = THD_VERSION;  // de setup/Cargo.toml; --version-as la cambia para probar el aviso
     int next_height = 0;            // la resolución elegida en el menú, sin confirmar: al confirmarla, el juego se reinicia con ella (#77)
 };
 extern Options g_opt;
@@ -142,7 +145,10 @@ void window_output(u32& w, u32& h, int& scaler);  // cg2.cpp: a qué tamaño se 
 void window_type(const wchar_t* text);  // cg2.cpp: lo manda a la ventana como teclas (WM_CHAR)
 bool ime_input(UINT msg, WPARAM wp);    // ime.cpp: teclas de la ventana; true si las usa el cuadro de texto
 bool ime_pad(u32& buttons);             // ime.cpp: true si el cuadro de texto está abierto; quita lo que el juego no debe ver
-void savedata_exit(const char* why, bool again = false);  // savedata.cpp: sale cuando no hay ninguna partida montada (como mucho, 5 s); again, y vuelve a abrir
+void savedata_exit(const char* why, const std::wstring& run = L"");  // savedata.cpp: sale cuando no hay ninguna partida montada (como mucho, 5 s) y abre esa línea de órdenes
+void update_start();                   // update.cpp (#93): pregunta una vez, en un hilo, por la última versión
+std::string update_version();          // la nueva que hay; vacía, ninguna
+void update_run();                     // cierra el juego y abre Setup.exe --update
 bool savedata_frozen();                // savedata.cpp: true si las escrituras van a una copia temporal en OUT (#76)
 void savedata_set_frozen(bool freeze);
 void savedata_auto_freeze();           // congela al tocar estado en --play, salvo que el usuario lo haya apagado

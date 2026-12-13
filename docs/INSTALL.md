@@ -34,4 +34,12 @@ Bloodborne en PC con **tu propia copia** del juego. El instalador no trae nada d
 6. **Instalar:** el instalador empaqueta el código del juego, traduce sus 7.000 shaders y los compila para tu tarjeta gráfica. Tarda unos minutos, con barra de progreso. Si se corta, se vuelve a abrir y sigue.
 7. **Accesos directos:** en el escritorio y en el menú Inicio. Las opciones (pantalla, resolución, 30 o 60 fps) están dentro del juego: Back + Start en el mando, o `F1`.
 
+## Actualizar
+
+Cuando sale una versión nueva, el juego avisa en el menú principal. Abre Opciones (Back + Start, o `F1`) y elige «Actualizar el juego»: se cierra, descarga unos 7 MB, cambia el programa y se vuelve a abrir. No toca las partidas ni los ajustes, y solo compila shaders si esa versión los cambia. El aviso se quita en Opciones → «Avisar de versiones nuevas».
+
+**Desde la 0.1.0**, que aún no avisa: baja el `Setup.exe` nuevo, ábrelo y pulsa «Actualizar». Es solo esa vez.
+
+**Si el juego no se abre:** abre el `Setup.exe` de su carpeta y pulsa «Reparar». Si fue Microsoft Defender, que a veces toma por un virus los programas sin firmar, lo verás en Seguridad de Windows → Historial de protección.
+
 Tus partidas se guardan en la carpeta del port, aparte de las de cualquier otro programa. Para quitarlo: «Agregar o quitar programas» de Windows.

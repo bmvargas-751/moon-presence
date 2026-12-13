@@ -18,6 +18,7 @@ mod win {
     use std::sync::{Arc, Mutex};
     use thd::check::{self, Eboot};
     use thd::install::{self, Plan, Progress, Shared};
+    use thd::update;
 
     const BBNATIVE: &[u8] = include_bytes!("../payload/bbnative.exe");
     const BBFXC: &[u8] = include_bytes!("../payload/bbfxc.exe");
@@ -39,7 +40,18 @@ mod win {
     const BAD: Color32 = Color32::from_rgb(236, 124, 112);
 
     #[derive(PartialEq, Clone, Copy)]
-    enum Page { Setup, Work, Done }
+    enum Page { Setup, Installed, Work, Done }
+
+    /// Qué se está haciendo en la página de trabajo. Las dos partes de actualizar son dos programas: el Setup.exe instalado
+    /// baja el nuevo (Fetch), y el nuevo cambia el programa (Apply); `reopen`, si al acabar abre el juego solo.
+    #[derive(PartialEq, Clone)]
+    enum Job { Install, Fetch(PathBuf), Apply { dir: PathBuf, reopen: bool } }
+
+    impl Job {
+        fn updating(&self) -> Option<&Path> {
+            match self { Job::Install => None, Job::Fetch(dir) | Job::Apply { dir, .. } => Some(dir) }
+        }
+    }
 
     #[derive(PartialEq, Clone, Copy)]
     enum Slot { Game, Patch, Dlc }
@@ -59,6 +71,8 @@ mod win {
         uninstall: Option<Uninstall>,
         notice: Option<String>,
         details: bool,
+        job: Job,
+        installed: Option<(PathBuf, String)>,
     }
 
     struct Uninstall { dir: PathBuf, keep_saves: bool, result: Option<Vec<String>> }
@@ -197,7 +211,28 @@ mod win {
                 uninstall,
                 notice: None,
                 details: false,
+                job: Job::Install,
+                installed: None,
             };
+            match args.get(1).map(String::as_str) {
+                Some("--update") => {
+                    let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default();
+                    app.start_update(Job::Fetch(dir), &cc.egui_ctx);
+                }
+                Some("--apply") if args.len() > 4 && args[3] == "--shaders-from" => {  // pruebas, como en --auto
+                    *SHADERS_FROM.lock().unwrap() = Some(PathBuf::from(&args[4]));
+                    app.start_update(Job::Apply { dir: PathBuf::from(&args[2]), reopen: false }, &cc.egui_ctx);
+                }
+                Some("--apply") if args.len() > 2 => app.start_update(Job::Apply { dir: PathBuf::from(&args[2]), reopen: true }, &cc.egui_ctx),
+                None => {
+                    app.installed = installed();
+                    if let Some((dir, _)) = &app.installed {
+                        app.target = dir.display().to_string();
+                        app.page = Page::Installed;
+                    }
+                }
+                _ => {}
+            }
             // --preview JUEGO [DLC] [work|done]: rellena la ventana, solo para hacerle capturas en las pruebas
             if args.get(1).map(String::as_str) == Some("--preview") {
                 if let Some(g) = args.get(2) { app.set(Slot::Game, g.clone()); }
@@ -272,6 +307,75 @@ mod win {
                 }
             });
             self.page = Page::Work;
+        }
+
+        /// Las dos partes de actualizar. Todo queda en out\update.log, por si algo va mal en el PC de otro.
+        fn start_update(&mut self, job: Job, ctx: &egui::Context) {
+            let shared: Shared = Arc::new(Mutex::new(Progress { step: "Preparando".into(), ..Default::default() }));
+            self.progress = Some(shared.clone());
+            self.job = job.clone();
+            self.page = Page::Work;
+            self.details = false;
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let r = match &job {
+                    Job::Fetch(dir) => fetch(dir, &shared),
+                    Job::Apply { dir, reopen } => apply(dir, &shared).and_then(|_| if *reopen { play(dir).map(|_| true) } else { Ok(false) }),
+                    Job::Install => return,
+                };
+                let mut g = shared.lock().unwrap();
+                if let Err(e) = &r {
+                    g.log.push(format!("Error: {e}"));
+                }
+                if let Some(dir) = job.updating() {
+                    use std::io::Write;
+                    let _ = std::fs::create_dir_all(dir.join("out"));
+                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("out").join("update.log")) {
+                        let _ = writeln!(f, "== Setup.exe {VERSION}\n{}", g.log.join("\n"));
+                    }
+                }
+                let close = matches!(r, Ok(true));
+                g.error = r.err();
+                g.done = !close;
+                drop(g);
+                if close {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                ctx.request_repaint();
+            });
+        }
+
+        fn installed_page(&mut self, ui: &mut egui::Ui) {
+            let Some((dir, version)) = &self.installed else { return };
+            ui.label(strong(format!("Ya tienes {APP}"), 24.0));
+            ui.add(egui::Label::new(RichText::new(dir.display().to_string()).size(14.0).color(DIM)).truncate());
+            ui.add_space(26.0);
+            let (what, why) = if update::newer(VERSION, version) {
+                (format!("Versión {version} → {VERSION}"), "Solo cambia el programa. Tus partidas y tus ajustes no se tocan.")
+            } else if update::newer(version, VERSION) {
+                (format!("Tienes la {version}, más nueva que esta ({VERSION})"), "Puedes volver a esta versión. Tus partidas y tus ajustes no se tocan.")
+            } else {
+                (format!("Versión {version}"), "Si el juego no se abre o falta algún archivo, «Reparar» lo repone. Tus partidas y tus ajustes no se tocan.")
+            };
+            ui.label(strong(what, 17.0));
+            ui.add(egui::Label::new(RichText::new(why).size(14.0).color(DIM)).wrap());
+            if !update::shaders_current(dir) {
+                ui.add_space(8.0);
+                ui.add(egui::Label::new(RichText::new("Esta vez también hay que compilar los shaders para tu tarjeta gráfica: unos 15 minutos.").size(14.0).color(WARN)).wrap());
+            }
+        }
+
+        fn installed_footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+            let Some((dir, version)) = self.installed.clone() else { return };
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if update::newer(VERSION, &version) { "Actualizar" } else if update::newer(&version, VERSION) { "Volver a esta" } else { "Reparar" };
+                if primary(ui, true, label, 140.0) {
+                    self.start_update(Job::Apply { dir, reopen: false }, ctx);
+                }
+                if secondary(ui, "Instalar de cero…", 140.0) {
+                    self.page = Page::Setup;
+                }
+            });
         }
 
         fn game_status(&self) -> Option<Status> {
@@ -414,8 +518,14 @@ mod win {
                 self.page = Page::Done;
             }
             let failed = p.done && p.error.is_some();
-            ui.label(strong(if failed { "No se pudo instalar" } else { "Instalando" }, 24.0));
-            ui.label(RichText::new(if failed { "Nada de tu juego se ha tocado. Puedes volver y probar otra vez." } else { "Prepara el código del juego y compila sus shaders para tu tarjeta gráfica." }).size(14.0).color(DIM));
+            let (title, text) = match (self.job.updating().is_some(), failed) {
+                (false, false) => ("Instalando", "Prepara el código del juego y compila sus shaders para tu tarjeta gráfica."),
+                (false, true) => ("No se pudo instalar", "Nada de tu juego se ha tocado. Puedes volver y probar otra vez."),
+                (true, false) => ("Actualizando", "Tus partidas y tus ajustes no se tocan."),
+                (true, true) => ("No se pudo actualizar", "Tus partidas y tus ajustes están como estaban."),
+            };
+            ui.label(strong(title, 24.0));
+            ui.label(RichText::new(text).size(14.0).color(DIM));
             ui.add_space(26.0);
             ui.horizontal(|ui| {
                 ui.label(strong(&p.step, 14.0));
@@ -456,12 +566,23 @@ mod win {
             }
         }
 
-        fn work_footer(&mut self, ui: &mut egui::Ui) {
+        fn work_footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
             let failed = self.progress.as_ref().is_some_and(|p| { let g = p.lock().unwrap(); g.done && g.error.is_some() });
             ui.horizontal(|ui| {
-                ui.label(RichText::new(if failed { "" } else { "Puedes dejarlo en segundo plano." }).size(13.0).color(DIM));
+                let hint = match &self.job { _ if failed => "", Job::Install | Job::Apply { reopen: false, .. } => "Puedes dejarlo en segundo plano.", _ => "El juego se abre solo al terminar." };
+                ui.label(RichText::new(hint).size(13.0).color(DIM));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if failed && secondary(ui, "Volver", 100.0) {
+                    if !failed {
+                        return;
+                    }
+                    if let Some(dir) = self.job.updating().map(Path::to_path_buf) {
+                        if primary(ui, true, "Reintentar", 140.0) {
+                            self.start_update(self.job.clone(), ctx);
+                        }
+                        if dir.join("bbnative.exe").exists() && secondary(ui, "Jugar sin actualizar", 160.0) && play(&dir).is_ok() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    } else if secondary(ui, "Volver", 100.0) {
                         self.page = Page::Setup;
                     }
                 });
@@ -484,8 +605,7 @@ mod win {
         fn done_footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if primary(ui, true, "Jugar", 140.0) {
-                    let exe = Path::new(&self.target).join("bbnative.exe");
-                    let _ = std::process::Command::new(exe).current_dir(&self.target).spawn();
+                    let _ = play(Path::new(&self.target));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 if secondary(ui, "Cerrar", 100.0) {
@@ -574,7 +694,8 @@ mod win {
                 }
                 match self.page {
                     Page::Setup => self.setup_footer(ui),
-                    Page::Work => self.work_footer(ui),
+                    Page::Installed => self.installed_footer(ui, ctx),
+                    Page::Work => self.work_footer(ui, ctx),
                     Page::Done => self.done_footer(ui, ctx),
                 }
             });
@@ -585,6 +706,7 @@ mod win {
                 }
                 match self.page {
                     Page::Setup => self.setup_page(ui),
+                    Page::Installed => self.installed_page(ui),
                     Page::Work => self.work_page(ui, ctx),
                     Page::Done => self.done_page(ui),
                 }
@@ -630,6 +752,110 @@ mod win {
         Ok(())
     }
 
+    /// Lo instalado según «Agregar o quitar programas», si sigue ahí: carpeta y versión.
+    fn installed() -> Option<(PathBuf, String)> {
+        let k = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey(REG_KEY).ok()?;
+        let dir = PathBuf::from(k.get_value::<String, _>("InstallLocation").ok()?);
+        let version = k.get_value::<String, _>("DisplayVersion").ok()?;
+        dir.join("thd.ini").exists().then_some((dir, version))
+    }
+
+    fn play(dir: &Path) -> Result<(), String> {
+        std::process::Command::new(dir.join("bbnative.exe")).current_dir(dir).spawn().map(|_| ()).map_err(|e| format!("no se puede abrir el juego: {e}"))
+    }
+
+    /// Primera parte, en el Setup.exe instalado: baja el de la última versión, lo comprueba y lo abre. Ok(true): cerrar esta ventana.
+    fn fetch(dir: &Path, p: &Shared) -> Result<bool, String> {
+        let say = |step: String, x: f32| { let mut g = p.lock().unwrap(); g.fraction = x; g.log.push(step.clone()); g.step = step; };
+        if !dir.join("thd.ini").exists() {
+            return Err(format!("en {} no hay nada instalado", dir.display()));
+        }
+        let data = if let Ok(local) = std::env::var("THD_UPDATE_FROM") {  // pruebas: un Setup.exe del disco en vez del publicado
+            say(format!("Copiando {local}"), 0.5);
+            std::fs::read(&local).map_err(|e| format!("{local}: {e}"))?
+        } else {
+            say("Buscando la última versión".into(), 0.0);
+            let r = update::latest()?;
+            if !update::newer(&r.version, VERSION) {
+                say(format!("Ya tienes la última versión ({VERSION})"), 1.0);
+                update::wait_free(&[dir.join("bbnative.exe")], std::time::Duration::from_secs(60))?;
+                return play(dir).map(|_| true);
+            }
+            say(format!("Descargando la versión {}", r.version), 0.05);
+            let data = update::get(&r.url, r.size, &mut |n| p.lock().unwrap().fraction = 0.05 + 0.9 * n as f32 / r.size.max(1) as f32)?;
+            update::verify(&data, &r)?;
+            data
+        };
+        let new = dir.join("update");
+        let _ = std::fs::remove_dir_all(&new);
+        std::fs::create_dir_all(&new).map_err(|e| e.to_string())?;
+        std::fs::write(new.join("Setup.exe"), &data).map_err(|e| format!("Setup.exe: {e}"))?;
+        say("Abriendo el instalador nuevo".into(), 1.0);
+        std::process::Command::new(new.join("Setup.exe")).arg("--apply").arg(dir).spawn().map_err(|e| format!("Windows no deja abrir el instalador nuevo: {e}"))?;
+        Ok(true)
+    }
+
+    /// Segunda parte, en el Setup.exe nuevo: la misma instalación, con lo que ya eligió el jugador (thd.ini), sin partidas ni ajustes.
+    fn apply(dir: &Path, p: &Shared) -> Result<(), String> {
+        p.lock().unwrap().step = "Esperando a que se cierre el juego".into();
+        update::wait_free(&[dir.join("bbnative.exe"), dir.join("Setup.exe")], std::time::Duration::from_secs(60))?;
+        let plan = update::plan_of(dir)?;
+        let shaders = if update::shaders_current(dir) { 0.1 } else { 50.0 };
+        install::run(&plan, p, &[
+            ("Revisando los shaders", shaders, &update_shaders),
+            ("Cambiando el programa", 1.0, &swap_program),
+            ("Revisando los accesos directos", 0.1, &repair),
+        ])
+    }
+
+    /// Solo si cambiaron: se compilan aparte (update\) y se ponen al final, para que la versión anterior siga sirviendo si se corta.
+    fn update_shaders(plan: &Plan, p: &Shared) -> Result<(), String> {
+        if update::shaders_current(&plan.target) {
+            p.lock().unwrap().log.push("  no cambian: no hay que compilar nada".into());
+            return update::mark_shaders(&plan.target);
+        }
+        let apart = Plan { target: plan.target.join("update"), ..plan.clone() };
+        let from = apart.target.join("modules");
+        std::fs::create_dir_all(&from).map_err(|e| e.to_string())?;
+        std::fs::write(apart.target.join("bbfxc.exe"), BBFXC).map_err(|e| format!("bbfxc.exe: {e}"))?;
+        crate::shaders_step(&apart, p)?;
+        for pak in ["shaders.pak", "eboot.pak", "yebis-only.pak"] {
+            std::fs::rename(from.join(pak), plan.target.join("modules").join(pak)).map_err(|e| format!("{pak}: {e}"))?;
+        }
+        update::mark_shaders(&plan.target)
+    }
+
+    fn swap_program(plan: &Plan, _: &Shared) -> Result<(), String> {
+        let at = |n: &str| plan.target.join(n);
+        update::swap(&at("bbnative.exe"), &at("bbnative.prev.exe"), BBNATIVE, std::time::Duration::from_secs(2))?;
+        std::fs::write(at("bbfxc.exe"), BBFXC).map_err(|e| format!("bbfxc.exe: {e}"))?;
+        let me = std::env::current_exe().map_err(|e| e.to_string())?;
+        if me != at("Setup.exe") {
+            std::fs::copy(&me, at("Setup.exe")).map_err(|e| format!("Setup.exe: {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// Repone los accesos directos que falten de los que se crearon y pone la versión nueva en «Agregar o quitar programas»,
+    /// si lo registrado es esta carpeta y no otra.
+    fn repair(plan: &Plan, p: &Shared) -> Result<(), String> {
+        for l in std::fs::read_to_string(plan.target.join("shortcuts.txt")).unwrap_or_default().lines().map(Path::new).filter(|l| !l.as_os_str().is_empty()) {
+            if l.exists() {
+                continue;
+            }
+            match shortcut(plan, l) {
+                Ok(()) => p.lock().unwrap().log.push(format!("  repuesto: {}", l.display())),
+                Err(e) => p.lock().unwrap().log.push(format!("  {e}")),
+            }
+        }
+        let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+        if installed().is_some_and(|(dir, _)| dir.to_string_lossy().eq_ignore_ascii_case(&plan.target.to_string_lossy())) {
+            let k = hkcu.open_subkey_with_flags(REG_KEY, winreg::enums::KEY_SET_VALUE).map_err(|e| e.to_string())?;
+            k.set_value("DisplayVersion", &VERSION.to_string()).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     /// El icono de los accesos directos: el del juego del jugador (sce_sys/icon0.png), metido tal cual en un .ico.
     fn icon(plan: &Plan) {
         let Ok(png) = std::fs::read(install::game_file(plan, "sce_sys/icon0.png")) else { return };
@@ -656,17 +882,20 @@ mod win {
         v
     }
 
+    fn shortcut(plan: &Plan, at: &Path) -> Result<(), String> {
+        let mut l = mslnk::ShellLink::new(plan.target.join("bbnative.exe")).map_err(|e| e.to_string())?;
+        l.set_working_dir(Some(plan.target.display().to_string()));
+        l.set_name(Some(APP.to_string()));
+        if plan.target.join("thd.ico").exists() {
+            l.set_icon_location(Some(plan.target.join("thd.ico").display().to_string()));
+        }
+        l.create_lnk(at).map_err(|e| format!("{}: {e}", at.display()))
+    }
+
     fn shortcuts(plan: &Plan, p: &Shared) -> Result<(), String> {
-        let exe = plan.target.join("bbnative.exe");
         for dir in shortcut_dirs(plan) {
-            let mut l = mslnk::ShellLink::new(&exe).map_err(|e| e.to_string())?;
-            l.set_working_dir(Some(plan.target.display().to_string()));
-            l.set_name(Some(APP.to_string()));
-            if plan.target.join("thd.ico").exists() {
-                l.set_icon_location(Some(plan.target.join("thd.ico").display().to_string()));
-            }
             let at = dir.join(format!("{APP}.lnk"));
-            l.create_lnk(&at).map_err(|e| format!("{}: {e}", at.display()))?;
+            shortcut(plan, &at)?;
             p.lock().unwrap().log.push(format!("Acceso directo: {}", at.display()));
         }
         // la lista, para borrarlos al desinstalar
@@ -763,7 +992,7 @@ fn shaders_step(plan: &thd::install::Plan, p: &thd::install::Shared) -> Result<(
                 std::fs::copy(dir.join(pak), plan.target.join("modules").join(pak)).map_err(|e| format!("{pak}: {e}"))?;
             }
         }
-        return Ok(());
+        return thd::update::mark_shaders(&plan.target);
     }
     let bbfxc = plan.target.join("bbfxc.exe");
     thd::install::shaders(plan, p, &|dir, pak, progress| bbfxc_run(&bbfxc, dir, pak, progress))

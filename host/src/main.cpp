@@ -212,6 +212,7 @@ static const Option kOptions[] = {
     {L"--reflect-sky", Arg::Flag, nullptr, "el cielo vuelve al reflejo plano del agua (sin la opción, no se dibuja: rodeo del #54)", [](auto&) { g_opt.no_reflect_sky = false; }},
     {L"--no-fog-depth", Arg::Flag, nullptr, "la niebla se desvanece contra la copia de la profundidad del juego, sin el agua, y se corta en recto sobre ella (sin la opción, rodeo del #54)", [](auto&) { g_opt.fog_depth = false; }},
     {L"--yebis-bb", Arg::Flag, nullptr, "posproceso solo con los shaders de BB traducidos (yebis-only.pak), sin los de DS3 PC (#93)", [](auto&) { g_opt.yebis_bb = true; }},
+    {L"--version-as", Arg::Text, "X.Y.Z", "pruebas: como si esta fuera esa versión, para ver el aviso de versión nueva (#93)", [](auto& v) { g_opt.version = narrow(v); }},
     {L"--yebis-off", Arg::Text, "RVA:N,…", "pruebas: pone a 0 el argumento N de esas funciones de YEBIS", [](auto& v) { g_opt.yebis_off = v; }},
     {L"--help", Arg::Flag, nullptr, "esta lista", [](auto&) { usage(); }, true},
 };
@@ -289,6 +290,7 @@ int wmain(int argc, wchar_t** argv) {
     if (argc == 1 || (!has_game && GetFileAttributesW(ini.c_str()) != INVALID_FILE_ATTRIBUTES)) {
         FreeConsole();  // abierto desde el acceso directo: sin la ventana de la consola; el registro va a out\\run.log
         installed = installed_args();
+        g_opt.installed = true;
         for (int i = 1; i < argc; i++) installed.push_back(argv[i]);
         for (auto& a : installed) installed_argv.push_back(a.data());
         argc = int(installed_argv.size()), argv = installed_argv.data();
@@ -364,6 +366,7 @@ int wmain(int argc, wchar_t** argv) {
         }
     }
     if (!g_opt.selftest) cg2_install(), telemetry_start();
+    if (g_opt.updates) update_start();
     if (g_opt.live) live_start();
     pad_start();
     if (g_opt.seconds) CloseHandle(CreateThread(nullptr, 0, watchdog, nullptr, 0, nullptr));

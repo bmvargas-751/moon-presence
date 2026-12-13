@@ -6,9 +6,7 @@ Port nativo de Bloodborne 1.09 (PS4) a PC, hecho como From portó Dark Souls III
 
 Hoy se juega del título al Sueño del Cazador, a 30 fps, con sonido, mando y guardado.
 
-```sh
-host/play.sh   # jugar
-```
+**Jugar:** baja `Setup.exe` de la [última versión](https://github.com/bmvargas-751/the-hunters-dream/releases/latest) y sigue la [guía](docs/INSTALL.md). Después, el juego avisa de cada versión nueva y se actualiza solo.
 
 | Documento | Para qué |
 |---|---|
