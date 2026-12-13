@@ -426,10 +426,14 @@ void activate_row(int rid, int step) {  // step: -1 izquierda, +1 derecha, 0 ace
     case rOverlay:
         g_opt.overlay = (g_opt.overlay + (step ? step : 1) + 4) % 4;
         break;
-    case rWaterBias:
-        g_opt.water_bias = (g_opt.water_bias + (step ? step : 1) + 5) % 5;
+    case rWaterBias: {
+        static const int kBias[] = {0, 2, 4, 8, 16, 32, 64};
+        int at = 0;
+        while (at < 6 && kBias[at] < g_opt.water_bias) at++;
+        g_opt.water_bias = kBias[(at + (step ? step : 1) + 7) % 7];
         logf("debug: water_bias = %d", g_opt.water_bias);
         break;
+    }
     case rReflectSky:
         g_opt.no_reflect_sky = !g_opt.no_reflect_sky;
         logf("debug: no_reflect_sky = %d", int(g_opt.no_reflect_sky));
