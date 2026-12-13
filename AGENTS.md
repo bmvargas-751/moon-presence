@@ -16,6 +16,7 @@ Al empezar: `docs/STATUS.md` y los issues con la etiqueta `siguiente`. No rehace
 ## Límites
 
 - Nada del juego en el repo ni en los issues: ni binarios, ni assets, ni pseudocódigo decompilado, ni capturas. Todo eso vive en `~/bb-work`.
+- El repo es público desde el 2026-12-13: todo lo que se sube, también issues y comentarios, lo lee cualquiera. Sin datos personales del usuario ni rutas de su PC con su nombre.
 - Solo copias propias. Nada del SDK filtrado de Sony.
 - Cada dirección se anota con el hash del binario del que sale.
 - Los candados de `tools/hooks` no se saltan: protegen la partida del usuario, los commits y `main`.
@@ -24,10 +25,11 @@ Al empezar: `docs/STATUS.md` y los issues con la etiqueta `siguiente`. No rehace
 ## Dónde juega el usuario
 
 - Juega desde **su instalación de Windows**, la de `Setup.exe`: `C:\Steam\steamapps\common\The Hunter's Dream`. No abre `~/bb-work/host`. El registro de sus partidas está en `out\run.log` de esa carpeta.
-- Los arreglos le llegan con una release: el juego le avisa, le da a descargar y ya (actualizador, #93). Nunca se le pide desinstalar, reinstalar ni copiar archivos a mano.
+- Los arreglos le llegan con una release: el juego le avisa, le da a descargar y ya (actualizador, #120). Nunca se le pide desinstalar, reinstalar ni copiar archivos a mano.
 - Un arreglo fusionado o probado **no** está en su juego. No se dice «instalado» ni «ya lo tienes» sin comprobar el `bbnative.exe` de esa carpeta.
-- Mientras no haya actualizador, ahí no se cambia nada sin preguntarle.
-- Antes de publicar, el `bbnative.exe` y el `Setup.exe` se pasan por Microsoft Defender. El 2026-12-13 le borró el juego en plena partida por una falsa alarma. Su antivirus no se toca.
+- Esa carpeta no se toca sin preguntarle.
+- Publicar: subir la versión en `setup/Cargo.toml`, notas en `docs/releases/VERSIÓN.md` y, ya en `main`, `setup/release.sh`, que deja un borrador. **La publica el usuario**, nunca el agente.
+- Antes de publicar, el `bbnative.exe` y el `Setup.exe` se pasan por Microsoft Defender (`setup/scan.sh`; ya lo hace `release.sh`). El 2026-12-13 le borró el juego en plena partida por una falsa alarma. Su antivirus no se toca.
 
 ## Paso a paso de un issue
 

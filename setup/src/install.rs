@@ -97,7 +97,7 @@ pub fn run(plan: &Plan, p: &Shared, extra: &[(&str, f32, &dyn Fn(&Plan, &Shared)
 /// Borra lo instalado. Las partidas (user/) solo si `saves` es true.
 pub fn remove(target: &Path, saves: bool) -> Vec<String> {
     let mut failed = Vec::new();
-    for name in ["modules", "out", "bbnative.exe", "bbfxc.exe", "thd.ini", "settings.ini", "thd.ico", "shaders-work"] {
+    for name in ["modules", "out", "bbnative.exe", "bbnative.prev.exe", "bbfxc.exe", "thd.ini", "settings.ini", "thd.ico", "shaders-work", "update"] {
         let p = target.join(name);
         let r = if p.is_dir() { fs::remove_dir_all(&p) } else if p.exists() { fs::remove_file(&p) } else { Ok(()) };
         if let Err(e) = r {
@@ -156,5 +156,5 @@ pub fn shaders(plan: &Plan, p: &Shared, compile: Compile) -> Result<(), String> 
         at += w;
     }
     let _ = fs::remove_dir_all(&work);
-    Ok(())
+    crate::update::mark_shaders(&plan.target)
 }

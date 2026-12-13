@@ -250,7 +250,7 @@ HLE(int, sceSaveDataSetSaveDataMemory, (i32, const void* buf, u64 n, i64 off)) {
 
 // Salir sin cortar una escritura de la partida (#44): el juego monta, escribe y desmonta en unos 30 ms, cada pocos segundos.
 // Se espera a que no quede ninguna montada y se sale con el candado tomado, para que no empiece otra. Como mucho, 5 s.
-void savedata_exit(const char* why, bool again) {
+void savedata_exit(const char* why, const std::wstring& run) {
     for (int i = 0;; i++) {
         g_lock.lock();
         int busy = -1;
@@ -259,10 +259,8 @@ void savedata_exit(const char* why, bool again) {
             if (busy < 0) logf("salir (%s): ninguna partida montada", why);
             else logf("salir (%s): «%s» sigue montada tras 5 s; se sale igual", why, g_mounted[busy].c_str());
             telemetry_close(why);
-            if (again) {  // reiniciar (#77): el mismo ejecutable, con la misma línea de órdenes y la misma carpeta
-                std::wstring line = GetCommandLineW();  // sin el --resolution de un reinicio anterior (#94): solo el nuevo
-                if (size_t at = line.rfind(L" --resolution "); at != line.npos && line.find(L' ', at + 14) == line.npos) line.resize(at);
-                line += L" --resolution " + std::to_wstring(g_opt.next_height * 16 / 9) + L"x" + std::to_wstring(g_opt.next_height);
+            if (!run.empty()) {  // reiniciar (#77) o el instalador (#93), en la misma carpeta
+                std::wstring line = run;
                 STARTUPINFOW si{};
                 si.cb = sizeof si;
                 si.dwFlags = STARTF_USESTDHANDLES;
@@ -271,8 +269,8 @@ void savedata_exit(const char* why, bool again) {
                     if (h && h != INVALID_HANDLE_VALUE) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
                 PROCESS_INFORMATION pi{};  // AllowSetForegroundWindow: el foco, al nuevo (#106)
                 if (CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi))
-                    AllowSetForegroundWindow(pi.dwProcessId), CloseHandle(pi.hThread), CloseHandle(pi.hProcess), logf("reiniciar (%s): abierto de nuevo", why);
-                else logf("reiniciar (%s): no se puede abrir de nuevo (%lu)", why, GetLastError());
+                    AllowSetForegroundWindow(pi.dwProcessId), CloseHandle(pi.hThread), CloseHandle(pi.hProcess), logf("al salir (%s): abierto %s", why, narrow(run).c_str());
+                else logf("al salir (%s): no se puede abrir %s (%lu)", why, narrow(run).c_str(), GetLastError());
             }
             TerminateProcess(GetCurrentProcess(), 0);
         }

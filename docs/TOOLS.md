@@ -201,6 +201,7 @@ host/test/install.sh                # pasa lo probado a ~/bb-work/host (desarrol
 | `steps.cpp` | Visor: en qué paso (`Clase::STEP_X`) está cada proceso del motor |
 | `chrtrace.cpp` | Enemigos por dentro (#74): `--chr-trace` (posiciones a `chr.csv`), `--chr-watch` (la memoria de los enemigos a menos de 40 m en cada fotograma: IA, personaje, módulos, palanca, ruta y las variables de su grafo de Havok, a `chrwatch.bin`) y `--chr-spy` (vigía por hardware con la pila de quien escribe). `--cheats` pone desde el arranque los interruptores del menú de depuración (`noattack`, `aifreeze`…) |
 | `tests.cpp` | `--selftest` |
+| `update.cpp` | Pregunta por la última versión publicada y abre `Setup.exe --update` (#120) |
 | `low.cpp` | Memoria por debajo de 1 TB para lo que recibe el juego |
 
 El juego (`/app0`) se abre solo para lectura; lo que escribe va a `~/bb-work/host/user`.
@@ -212,11 +213,23 @@ El juego (`/app0`) se abre solo para lectura; lo que escribe va a `~/bb-work/hos
 ```sh
 curl https://sh.rustup.rs | sh -s -- -y --profile minimal && rustup target add x86_64-pc-windows-gnu   # una vez
 host/build.sh ~/bb-work/next-rw && setup/build.sh            # setup/out/Setup.exe, con bbnative.exe y bbfxc.exe dentro
-cd setup && cargo test --release --lib                        # pruebas de Rust
+setup/test.sh                                                 # pruebas de Rust, en Linux y en Windows, con la descarga real de GitHub
+setup/scan.sh ARCHIVO…                                        # Microsoft Defender, sin que borre nada
+setup/release.sh                                              # la versión de setup/Cargo.toml, a un borrador de GitHub; la publica el usuario
 cargo run --release --bin check -- JUEGO [ACTUALIZACIÓN] [DLC]  # lo que comprueba Setup.exe
 cargo run --release --bin pack -- SALIDA eboot.bin ...        # mismos .bbm que pack.py, sin nombres (el host empareja por NID)
 cargo run --release --bin shaders -- JUEGO SALIDA && python3 -I compare.py SALIDA   # mismo HLSL que Python: «igual»
 Setup.exe --auto JUEGO DESTINO [--patch C] [--dlc C] [--shaders-from C]   # instalación sin ventanas, para pruebas (install.log)
 ```
+
+Actualizar (#120): el juego (`host/src/update.cpp`) solo pregunta y avisa; `Setup.exe --update` baja el nuevo a `update\`, y ese, con `--apply CARPETA`, cambia el programa (`setup/src/update.rs`). Queda en `out\update.log`. Para probarlo:
+
+```sh
+bbnative.exe --version-as 0.0.9        # en una carpeta instalada: como si fuera esa versión, para ver el aviso
+THD_UPDATE_FROM=RUTA Setup.exe --update   # ese Setup.exe del disco en vez del publicado
+Setup.exe --apply CARPETA --shaders-from C   # la segunda parte sola, con los .pak ya hechos
+```
+
+Si cambia un traductor, `setup/build.sh` se para: se sube `SHADERS` en `setup/src/update.rs` si cambia el resultado, y se repite con `--lock`.
 
 Cada cambio en `tools/shaders/hlsl.py` se repite en `setup/src/shader/hlsl.rs`, y `compare.py` tiene que dar «igual».
