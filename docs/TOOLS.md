@@ -222,13 +222,16 @@ cargo run --release --bin shaders -- JUEGO SALIDA && python3 -I compare.py SALID
 Setup.exe --auto JUEGO DESTINO [--patch C] [--dlc C] [--shaders-from C]   # instalación sin ventanas, para pruebas (install.log)
 ```
 
-Actualizar (#120): el juego (`host/src/update.cpp`) solo pregunta y avisa; `Setup.exe --update` baja el nuevo a `update\`, y ese, con `--apply CARPETA`, cambia el programa (`setup/src/update.rs`). Queda en `out\update.log`. Para probarlo:
+Actualizar (#120, #124): el juego (`host/src/update.cpp`) solo pregunta: antes de cargarse abre `Setup.exe --offer X.Y.Z` si hay una versión nueva (salvo con la variable de entorno `THD_NO_OFFER`, que pone `Setup.exe` al abrirlo), y luego avisa en el menú. `Setup.exe --update` baja el nuevo a `update\`, y ese, con `--apply CARPETA`, cambia el programa (`setup/src/update.rs`). Queda en `out\update.log`. Para probarlo:
 
 ```sh
-bbnative.exe --version-as 0.0.9        # en una carpeta instalada: como si fuera esa versión, para ver el aviso
+bbnative.exe --version-as 0.0.9        # en una carpeta instalada: como si fuera esa versión, para ver la ventana; con THD_NO_OFFER=1, el aviso del menú
 THD_UPDATE_FROM=RUTA Setup.exe --update   # ese Setup.exe del disco en vez del publicado
 Setup.exe --apply CARPETA --shaders-from C   # la segunda parte sola, con los .pak ya hechos
+Setup.exe --uninstall --quiet          # desinstala su propia carpeta sin ventana, conservando partidas y ajustes; sale con 0 si todo fue bien
 ```
+
+La cadena entera, con GitHub de verdad: compilar host e instalador con una versión anterior a la publicada en `setup/Cargo.toml` (sin subirlo), instalar con `--auto` en otra carpeta y abrir su `bbnative.exe`. Desinstalar está en `setup/src/uninstall.rs`.
 
 Si cambia un traductor, `setup/build.sh` se para: se sube `SHADERS` en `setup/src/update.rs` si cambia el resultado, y se repite con `--lock`.
 

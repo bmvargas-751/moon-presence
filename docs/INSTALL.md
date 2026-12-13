@@ -36,10 +36,14 @@ Bloodborne en PC con **tu propia copia** del juego. El instalador no trae nada d
 
 ## Actualizar
 
-Cuando sale una versión nueva, el juego avisa en el menú principal. Abre Opciones (Back + Start, o `F1`) y elige «Actualizar el juego»: se cierra, descarga unos 7 MB, cambia el programa y se vuelve a abrir. No toca las partidas ni los ajustes, y solo compila shaders si esa versión los cambia. El aviso se quita en Opciones → «Avisar de versiones nuevas».
+Cuando sale una versión nueva, al abrir el juego aparece una ventana: «Actualizar y jugar» descarga unos 7 MB, cambia el programa y abre el juego; «Jugar sin actualizar» lo abre como está. No toca las partidas ni los ajustes, y solo compila shaders si esa versión los cambia. Si dices que no, queda un aviso en el menú principal y «Actualizar el juego» en Opciones (Back + Start, o `F1`). Para que no pregunte: Opciones → «Avisar de versiones nuevas».
+
+**Desde la 0.2.0**, que aún no tiene esa ventana: el aviso sale en el menú principal, y se actualiza desde Opciones.
 
 **Desde la 0.1.0**, que aún no avisa: baja el `Setup.exe` nuevo, ábrelo y pulsa «Actualizar». Es solo esa vez.
 
 **Si el juego no se abre:** abre el `Setup.exe` de su carpeta y pulsa «Reparar». Si fue Microsoft Defender, que a veces toma por un virus los programas sin firmar, lo verás en Seguridad de Windows → Historial de protección.
 
-Tus partidas se guardan en la carpeta del port, aparte de las de cualquier otro programa. Para quitarlo: «Agregar o quitar programas» de Windows.
+## Desinstalar
+
+Abre el `Setup.exe` de la carpeta del port y pulsa «Desinstalar…», o hazlo desde Windows: Configuración → Aplicaciones → Aplicaciones instaladas. Tu copia del juego y tus DLC no se tocan. Las partidas y los ajustes, que están en la carpeta del port, se conservan si no quitas la marca: al volver a instalar en esa carpeta siguen ahí.

@@ -18,7 +18,7 @@ mod win {
     use std::sync::{Arc, Mutex};
     use thd::check::{self, Eboot};
     use thd::install::{self, Plan, Progress, Shared};
-    use thd::update;
+    use thd::{uninstall, update};
 
     const BBNATIVE: &[u8] = include_bytes!("../payload/bbnative.exe");
     const BBFXC: &[u8] = include_bytes!("../payload/bbfxc.exe");
@@ -40,7 +40,7 @@ mod win {
     const BAD: Color32 = Color32::from_rgb(236, 124, 112);
 
     #[derive(PartialEq, Clone, Copy)]
-    enum Page { Setup, Installed, Work, Done }
+    enum Page { Setup, Installed, Offer, Work, Done }
 
     /// Qué se está haciendo en la página de trabajo. Las dos partes de actualizar son dos programas: el Setup.exe instalado
     /// baja el nuevo (Fetch), y el nuevo cambia el programa (Apply); `reopen`, si al acabar abre el juego solo.
@@ -73,9 +73,24 @@ mod win {
         details: bool,
         job: Job,
         installed: Option<(PathBuf, String)>,
+        offer: String,
     }
 
-    struct Uninstall { dir: PathBuf, keep_saves: bool, result: Option<Vec<String>> }
+    struct Uninstall { dir: PathBuf, keep: bool, result: Option<Result<uninstall::Removed, Vec<String>>> }
+
+    impl Uninstall {
+        fn new(dir: PathBuf) -> Self { Uninstall { dir, keep: true, result: None } }
+
+        /// Borra, y si este programa es el instalado, lo deja apuntado para cuando se cierre la ventana (main).
+        fn run(&mut self) {
+            let me = std::env::current_exe().unwrap_or_default();
+            let r = uninstall::remove(&self.dir, &me, self.keep, &|dir| uninstall::unregister(REG_KEY, dir));
+            if r.as_ref().is_ok_and(|r| r.me_left) { *ERASE.lock().unwrap() = Some(me); }
+            self.result = Some(r);
+        }
+    }
+
+    static ERASE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
     /// Lo que dice una fila: el texto y su color.
     struct Status { text: String, color: Color32 }
@@ -149,15 +164,25 @@ mod win {
         RichText::new(text).family(semi()).size(size).color(INK)
     }
 
+    /// Con el teclado, un borde claro dice qué botón está elegido.
+    fn pressed(ui: &egui::Ui, r: egui::Response) -> bool {
+        if r.has_focus() {
+            ui.painter().rect_stroke(r.rect.expand(2.0), egui::Rounding::same(8.0), egui::Stroke::new(2.0_f32, INK));
+        }
+        r.clicked()
+    }
+
     fn primary(ui: &mut egui::Ui, enabled: bool, label: &str, width: f32) -> bool {
         let text = RichText::new(label).family(semi()).size(15.0).color(if enabled { ACCENT_INK } else { DIM });
         let b = egui::Button::new(text).fill(if enabled { ACCENT } else { SURFACE_HI }).stroke(if enabled { egui::Stroke::NONE } else { egui::Stroke::new(1.0_f32, LINE) }).rounding(egui::Rounding::same(6.0)).min_size(egui::vec2(width, 38.0));
-        ui.add_enabled(enabled, b).clicked()
+        let r = ui.add_enabled(enabled, b);
+        pressed(ui, r)
     }
 
     fn secondary(ui: &mut egui::Ui, label: &str, width: f32) -> bool {
         let b = egui::Button::new(RichText::new(label).size(14.0).color(INK)).fill(SURFACE_HI).stroke(egui::Stroke::new(1.0_f32, LINE)).rounding(egui::Rounding::same(6.0)).min_size(egui::vec2(width, 32.0));
-        ui.add(b).clicked()
+        let r = ui.add(b);
+        pressed(ui, r)
     }
 
     impl App {
@@ -191,11 +216,7 @@ mod win {
             }
             cc.egui_ctx.set_style(style);
             let args: Vec<String> = std::env::args().collect();
-            let uninstall = (args.get(1).map(String::as_str) == Some("--uninstall")).then(|| Uninstall {
-                dir: std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default(),
-                keep_saves: true,
-                result: None,
-            });
+            let uninstall = (args.get(1).map(String::as_str) == Some("--uninstall")).then(|| Uninstall::new(own_dir()));
             let mut app = App {
                 page: Page::Setup,
                 game: String::new(),
@@ -213,11 +234,13 @@ mod win {
                 details: false,
                 job: Job::Install,
                 installed: None,
+                offer: String::new(),
             };
             match args.get(1).map(String::as_str) {
-                Some("--update") => {
-                    let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default();
-                    app.start_update(Job::Fetch(dir), &cc.egui_ctx);
+                Some("--update") => app.start_update(Job::Fetch(own_dir()), &cc.egui_ctx),
+                Some("--offer") if args.len() > 2 => {  // lo abre el juego antes de cargarse, si hay una versión nueva (#124)
+                    app.offer = args[2].clone();
+                    app.page = Page::Offer;
                 }
                 Some("--apply") if args.len() > 4 && args[3] == "--shaders-from" => {  // pruebas, como en --auto
                     *SHADERS_FROM.lock().unwrap() = Some(PathBuf::from(&args[4]));
@@ -370,10 +393,35 @@ mod win {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let label = if update::newer(VERSION, &version) { "Actualizar" } else if update::newer(&version, VERSION) { "Volver a esta" } else { "Reparar" };
                 if primary(ui, true, label, 140.0) {
-                    self.start_update(Job::Apply { dir, reopen: false }, ctx);
+                    self.start_update(Job::Apply { dir: dir.clone(), reopen: false }, ctx);
                 }
                 if secondary(ui, "Instalar de cero…", 140.0) {
                     self.page = Page::Setup;
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if secondary(ui, "Desinstalar…", 120.0) {
+                        self.uninstall = Some(Uninstall::new(dir));
+                    }
+                });
+            });
+        }
+
+        fn offer_page(&mut self, ui: &mut egui::Ui) {
+            ui.label(strong("Hay una versión nueva", 24.0));
+            ui.label(RichText::new(APP).size(14.0).color(DIM));
+            ui.add_space(26.0);
+            ui.label(strong(format!("Versión {VERSION} → {}", self.offer), 17.0));
+            ui.add(egui::Label::new(RichText::new("Se descarga, se pone y el juego se abre solo al terminar. Tus partidas y tus ajustes no se tocan.").size(14.0).color(DIM)).wrap());
+        }
+
+        fn offer_footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let enter = ctx.memory(|m| m.focused().is_none()) && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+                if primary(ui, true, "Actualizar y jugar", 160.0) || enter {
+                    self.start_update(Job::Fetch(own_dir()), ctx);
+                }
+                if secondary(ui, "Jugar sin actualizar", 160.0) && play(&own_dir()).is_ok() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
         }
@@ -616,21 +664,33 @@ mod win {
 
         fn uninstall_page(&mut self, ui: &mut egui::Ui) {
             let u = self.uninstall.as_mut().unwrap();
-            ui.label(strong(format!("Desinstalar {APP}"), 24.0));
+            let line = |ui: &mut egui::Ui, text: String, color: Color32| { ui.add(egui::Label::new(RichText::new(text).size(14.0).color(color)).wrap()); };
             match &u.result {
                 None => {
-                    ui.add(egui::Label::new(RichText::new(format!("Se borra {}. Tu juego y tus DLC no se tocan.", u.dir.display())).size(14.0).color(DIM)).wrap());
+                    ui.label(strong(format!("Desinstalar {APP}"), 24.0));
+                    line(ui, format!("Se quita de {}. Tu copia del juego y tus DLC no se tocan.", u.dir.display()), DIM);
                     ui.add_space(16.0);
-                    ui.checkbox(&mut u.keep_saves, "Conservar mis partidas");
+                    ui.checkbox(&mut u.keep, "Conservar mis partidas y mis ajustes");
+                    if !u.keep {
+                        line(ui, "Tus partidas se borrarán para siempre.".into(), WARN);
+                    }
                 }
-                Some(failed) if failed.is_empty() => {
-                    ui.add_space(30.0);
-                    ui.label(RichText::new("✔  Desinstalado").size(16.0).color(OK));
+                Some(Ok(r)) => {
+                    ui.label(strong("Desinstalado", 24.0));
+                    if u.keep {
+                        line(ui, format!("Tus partidas y tus ajustes siguen en {}. Si vuelves a instalar en esa carpeta, los tendrás otra vez.", u.dir.display()), DIM);
+                    }
+                    let other: Vec<&str> = r.left.iter().map(String::as_str).filter(|n| !(u.keep && ["user", "settings.ini"].contains(n))).collect();
+                    if !other.is_empty() {
+                        ui.add_space(12.0);
+                        line(ui, format!("En la carpeta queda lo que no puso el instalador: {}", other.join(", ")), DIM);
+                    }
                 }
-                Some(failed) => {
+                Some(Err(failed)) => {
+                    ui.label(strong("No se pudo desinstalar", 24.0));
                     ui.add_space(12.0);
                     for f in failed {
-                        ui.add(egui::Label::new(RichText::new(format!("✖  {f}")).size(13.5).color(BAD)).wrap());
+                        line(ui, format!("✖  {f}"), BAD);
                     }
                 }
             }
@@ -638,27 +698,25 @@ mod win {
 
         fn uninstall_footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
             let u = self.uninstall.as_mut().unwrap();
+            let mut back = false;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if u.result.is_none() {
-                    if primary(ui, true, "Desinstalar", 140.0) {
-                        let mut failed = install::remove(&u.dir, !u.keep_saves);
-                        failed.extend(unregister());
-                        u.result = Some(failed);
-                    }
-                    if secondary(ui, "Cancelar", 100.0) {
+                if matches!(u.result, Some(Ok(_))) {
+                    if primary(ui, true, "Cerrar", 140.0) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
-                } else if primary(ui, true, "Cerrar", 140.0) {
-                    // Setup.exe se borra a sí mismo al salir, con una orden que espera a que se cierre
-                    let me = u.dir.join("Setup.exe");
-                    let _ = std::process::Command::new("cmd")
-                        .args(["/C", "timeout", "/T", "2", "/NOBREAK", ">NUL", "&", "del", "/Q"])
-                        .arg(&me)
-                        .creation_flags_hidden()
-                        .spawn();
+                    return;
+                }
+                if primary(ui, true, if u.result.is_some() { "Reintentar" } else { "Desinstalar" }, 140.0) {
+                    u.run();
+                }
+                back = secondary(ui, "Cancelar", 100.0);
+            });
+            if back {
+                self.uninstall = None;
+                if self.installed.is_none() {  // abierto desde Windows, con --uninstall: no hay otra página a la que volver
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-            });
+            }
         }
 
         /// Carpetas o archivos soltados en la ventana: cada uno va a su sitio.
@@ -676,14 +734,6 @@ mod win {
         }
     }
 
-    trait Hidden { fn creation_flags_hidden(&mut self) -> &mut Self; }
-    impl Hidden for std::process::Command {
-        fn creation_flags_hidden(&mut self) -> &mut Self {
-            use std::os::windows::process::CommandExt;
-            self.creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        }
-    }
-
     impl eframe::App for App {
         fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
             self.dropped(ctx);
@@ -695,6 +745,7 @@ mod win {
                 match self.page {
                     Page::Setup => self.setup_footer(ui),
                     Page::Installed => self.installed_footer(ui, ctx),
+                    Page::Offer => self.offer_footer(ui, ctx),
                     Page::Work => self.work_footer(ui, ctx),
                     Page::Done => self.done_footer(ui, ctx),
                 }
@@ -707,6 +758,7 @@ mod win {
                 match self.page {
                     Page::Setup => self.setup_page(ui),
                     Page::Installed => self.installed_page(ui),
+                    Page::Offer => self.offer_page(ui),
                     Page::Work => self.work_page(ui, ctx),
                     Page::Done => self.done_page(ui),
                 }
@@ -760,8 +812,15 @@ mod win {
         dir.join("thd.ini").exists().then_some((dir, version))
     }
 
+    /// La carpeta de este programa: en el instalado, la del juego.
+    fn own_dir() -> PathBuf {
+        std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default()
+    }
+
+    /// Abre el juego. THD_NO_OFFER: desde aquí ya se ha decidido si actualizar, que no lo vuelva a preguntar (#124). Puede ser una
+    /// versión anterior, si la actualización ha fallado: por eso no es una opción, que no conocería y no se abriría.
     fn play(dir: &Path) -> Result<(), String> {
-        std::process::Command::new(dir.join("bbnative.exe")).current_dir(dir).spawn().map(|_| ()).map_err(|e| format!("no se puede abrir el juego: {e}"))
+        std::process::Command::new(dir.join("bbnative.exe")).env("THD_NO_OFFER", "1").current_dir(dir).spawn().map(|_| ()).map_err(|e| format!("no se puede abrir el juego: {e}"))
     }
 
     /// Primera parte, en el Setup.exe instalado: baja el de la última versión, lo comprueba y lo abre. Ok(true): cerrar esta ventana.
@@ -918,22 +977,6 @@ mod win {
         k.set_value("NoRepair", &1u32).map_err(|e| e.to_string())
     }
 
-    fn unregister() -> Vec<String> {
-        let mut failed = Vec::new();
-        let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default();
-        if let Ok(list) = std::fs::read_to_string(dir.join("shortcuts.txt")) {
-            for l in list.lines().filter(|l| !l.is_empty()) {
-                let _ = std::fs::remove_file(l);
-            }
-            let _ = std::fs::remove_file(dir.join("shortcuts.txt"));
-        }
-        let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
-        if let Err(e) = hkcu.delete_subkey_all(REG_KEY) {
-            failed.push(format!("registro: {e}"));
-        }
-        failed
-    }
-
     /// Setup.exe --auto JUEGO DESTINO [--patch CARPETA] [--dlc CARPETA] [--shaders-from CARPETA]: sin ventanas, para las
     /// pruebas. Sin accesos directos ni registro; escribe el avance en DESTINO\\install.log y sale con 0 si todo fue bien.
     fn auto(args: &[String]) -> ! {
@@ -968,6 +1011,12 @@ mod win {
         if args.first().map(String::as_str) == Some("--auto") && args.len() >= 3 {
             auto(&args[1..]);
         }
+        if args == ["--uninstall", "--quiet"] {  // sin ventana y conservando las partidas, para las pruebas
+            let mut u = Uninstall::new(own_dir());
+            u.run();
+            erase_me();
+            std::process::exit(!matches!(u.result, Some(Ok(_))) as i32)
+        }
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_title(format!("{APP} {VERSION}"))
@@ -978,7 +1027,14 @@ mod win {
                 .with_icon(Arc::new(window_icon())),
             ..Default::default()
         };
-        eframe::run_native(APP, options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+        let r = eframe::run_native(APP, options, Box::new(|cc| Ok(Box::new(App::new(cc)))));
+        erase_me();
+        r
+    }
+
+    /// Desinstalado desde el propio Setup.exe de la carpeta: se borra al cerrarse.
+    fn erase_me() {
+        if let Some(me) = ERASE.lock().unwrap().take() { let _ = uninstall::erase_later(&me); }
     }
 }
 
