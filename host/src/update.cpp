@@ -1,6 +1,6 @@
 // Versiones nuevas (#93), solo en lo instalado con Setup.exe. El juego pregunta una vez al abrirse cuál es la última
-// publicada y, si el jugador quiere, abre «Setup.exe --update» y se cierra: descargar, comprobar y cambiar archivos lo hace
-// ese programa (setup/src/update.rs), nunca el juego.
+// publicada. Si hay una, la ofrece antes de cargarse («Setup.exe --offer», #124) y, si se dice que no, queda el aviso del
+// menú («Setup.exe --update»). Descargar, comprobar y cambiar archivos lo hace ese programa (setup/src/update.rs), nunca el juego.
 #include "common.h"
 
 #include <mutex>
@@ -11,6 +11,7 @@ namespace {
 #define REPO L"/bmvargas-751/the-hunters-dream"
 std::mutex g_lock;
 std::string g_new;  // la versión más nueva que esta; vacía, no hay o no se sabe
+HANDLE g_asking;    // el hilo que pregunta
 
 struct Version {
     unsigned n[3] = {};
@@ -42,12 +43,20 @@ std::string latest() {
     for (HINTERNET h : {r, c, s}) if (h) WinHttpCloseHandle(h);
     return out;
 }
+
+// El Setup.exe instalado, entre comillas para una línea de órdenes; vacío, no está.
+std::wstring setup() {
+    wchar_t exe[MAX_PATH];
+    std::wstring at(exe, GetModuleFileNameW(nullptr, exe, MAX_PATH));
+    at = at.substr(0, at.rfind(L'\\') + 1) + L"Setup.exe";
+    return GetFileAttributesW(at.c_str()) == INVALID_FILE_ATTRIBUTES ? L"" : L"\"" + at + L"\"";
+}
 }  // namespace
 
 void update_start() {
     static std::atomic<bool> once;
     if (!g_opt.installed || once.exchange(true)) return;
-    CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD {
+    g_asking = CreateThread(nullptr, 0, [](void*) -> DWORD {
         std::string last = latest();
         if (last.empty()) return 0;
         const bool is_new = Version(last) > Version(g_opt.version);
@@ -55,7 +64,26 @@ void update_start() {
         std::lock_guard lock(g_lock);
         if (is_new) g_new = last;
         return 0;
-    }, nullptr, 0, nullptr));
+    }, nullptr, 0, nullptr);
+}
+
+bool update_offer() {
+    update_start();
+    // THD_NO_OFFER la pone Setup.exe al abrir el juego: ya se ha preguntado. No es una opción porque una versión anterior, que no la
+    // conociera, no se abriría si la actualización falla.
+    if (!g_asking || GetEnvironmentVariableW(L"THD_NO_OFFER", nullptr, 0)) return false;
+    WaitForSingleObject(g_asking, 2500);  // GitHub contesta en unas décimas; si tarda más, se juega y queda el aviso del menú
+    const std::string v = update_version();
+    std::wstring line = setup();
+    if (v.empty() || line.empty()) return false;
+    line += L" --offer " + widen(v);
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return logf("versión: no se puede abrir %s (%lu)", narrow(line).c_str(), GetLastError()), false;
+    AllowSetForegroundWindow(pi.dwProcessId), CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
+    logf("versión: la ofrece Setup.exe; el juego no se abre todavía");
+    return true;
 }
 
 std::string update_version() {
@@ -64,15 +92,13 @@ std::string update_version() {
 }
 
 void update_run() {
-    wchar_t exe[MAX_PATH];
-    std::wstring setup(exe, GetModuleFileNameW(nullptr, exe, MAX_PATH));
-    setup = setup.substr(0, setup.rfind(L'\\') + 1) + L"Setup.exe";
-    if (GetFileAttributesW(setup.c_str()) == INVALID_FILE_ATTRIBUTES) {  // sin él no se puede cambiar nada: que lo baje a mano
+    static std::wstring line;
+    line = setup();
+    if (line.empty()) {  // sin él no se puede cambiar nada: que lo baje a mano
         logf("versión: falta Setup.exe junto al juego; se abre la página de descargas");
         ShellExecuteW(nullptr, L"open", L"https://github.com" REPO L"/releases/latest", nullptr, nullptr, SW_SHOWNORMAL);
         return;
     }
-    static std::wstring line;
-    line = L"\"" + setup + L"\" --update";
+    line += L" --update";
     CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { return savedata_exit("actualizar desde el menú", line), 0; }, nullptr, 0, nullptr));
 }

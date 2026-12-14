@@ -216,7 +216,7 @@ Look look(const Row& r, int at) {
             o.help = L"El juego se cierra, se descarga la versión " + widen(update_version()) + L" y se vuelve a abrir solo. Tus partidas y tus ajustes no se tocan.";
         break;
     case kUpdates:
-        o.help = L"Al abrir el juego, pregunta en GitHub si hay una versión nueva y te avisa en el menú principal. Nunca se descarga nada sin que lo pidas.";
+        o.help = L"Al abrir el juego, pregunta en GitHub si hay una versión nueva y te la ofrece antes de empezar. Nunca se descarga nada sin que lo pidas.";
         break;
     case kMonitor:
         o.help = L"Elige en qué pantalla se muestra el juego si tienes más de un monitor conectado." + now;

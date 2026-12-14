@@ -94,22 +94,6 @@ pub fn run(plan: &Plan, p: &Shared, extra: &[(&str, f32, &dyn Fn(&Plan, &Shared)
     Ok(())
 }
 
-/// Borra lo instalado. Las partidas (user/) solo si `saves` es true.
-pub fn remove(target: &Path, saves: bool) -> Vec<String> {
-    let mut failed = Vec::new();
-    for name in ["modules", "out", "bbnative.exe", "bbnative.prev.exe", "bbfxc.exe", "thd.ini", "settings.ini", "thd.ico", "shaders-work", "update"] {
-        let p = target.join(name);
-        let r = if p.is_dir() { fs::remove_dir_all(&p) } else if p.exists() { fs::remove_file(&p) } else { Ok(()) };
-        if let Err(e) = r {
-            failed.push(format!("{}: {e}", p.display()));
-        }
-    }
-    if saves {
-        let _ = fs::remove_dir_all(target.join("user"));
-    }
-    failed
-}
-
 /// Compila una carpeta de HLSL (list.tsv) a un .pak: en Windows, bbfxc.exe. Recibe el avance de 0 a 1.
 pub type Compile<'a> = &'a dyn Fn(&Path, &Path, &mut dyn FnMut(f32)) -> Result<String, String>;
 

@@ -313,6 +313,7 @@ int wmain(int argc, wchar_t** argv) {
     process_time_us();
     AddVectoredExceptionHandler(1, on_exception);
     g_tls_slot = TlsAlloc();
+    if (g_opt.updates && update_offer()) return 0;
     load_modules();
     if (g_opt.width != 1920 || g_opt.height != 1080) {  // #45: el tamaño de la pantalla del juego, antes de que SprjWindow (0x801d969f0) cree el dispositivo
         i32* size = reinterpret_cast<i32*>(module_by_id(1)->base + 0x51289F8);  // 0x8051289f8 y 0x8051289fc en 1.09 (941f887a…5ae7)
@@ -366,7 +367,6 @@ int wmain(int argc, wchar_t** argv) {
         }
     }
     if (!g_opt.selftest) cg2_install(), telemetry_start();
-    if (g_opt.updates) update_start();
     if (g_opt.live) live_start();
     pad_start();
     if (g_opt.seconds) CloseHandle(CreateThread(nullptr, 0, watchdog, nullptr, 0, nullptr));
