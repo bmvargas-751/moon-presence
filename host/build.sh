@@ -6,7 +6,7 @@ tool=${LLVM_MINGW:-$HOME/tools/llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64}
 out=${1:-$HOME/bb-work/host}
 mkdir -p "$out/obj"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../setup/Cargo.toml" | head -1)  # la misma que Setup.exe: con ella se sabe si hay una más nueva (#93)
-"$here/resource.sh" "$out/obj/version.o" bbnative.exe "The Hunter's Dream"
+"$here/resource.sh" "$out/obj/version.o" bbnative.exe "Bloodborne (Moon Presence)"
 pids= objs="$out/obj/version.o"
 for src in "$here"/src/*.cpp; do
     o="$out/obj/$(basename "$src" .cpp).o"; objs="$objs $o"

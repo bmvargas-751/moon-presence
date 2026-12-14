@@ -15,7 +15,7 @@ if [ "$2" = --lock ]; then echo "$number $print" > "$here/shaders.lock"; fi
 [ "$number $print" = "$(cat "$here/shaders.lock")" ] || {
     echo "los traductores de shaders han cambiado: si cambia el resultado, sube SHADERS en setup/src/update.rs; luego, setup/build.sh CARPETA --lock" >&2; exit 1; }
 if [ ! "$host/bbfxc.exe" -nt "$here/../host/tools/bbfxc.cpp" ] || [ ! "$host/bbfxc.exe" -nt "$here/Cargo.toml" ]; then
-    "$here/../host/resource.sh" "$host/bbfxc.o" bbfxc.exe "The Hunter's Dream: compilador de shaders"
+    "$here/../host/resource.sh" "$host/bbfxc.o" bbfxc.exe "Moon Presence: compilador de shaders"
     "$tool/bin/x86_64-w64-mingw32-clang++" -std=c++20 -O2 -static "$here/../host/tools/bbfxc.cpp" "$host/bbfxc.o" -o "$host/bbfxc.exe"
 fi
 cp "$host/bbfxc.exe" "$here/payload/"

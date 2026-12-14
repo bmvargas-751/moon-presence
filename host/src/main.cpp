@@ -249,8 +249,14 @@ static void read_options(int argc, wchar_t** argv, bool early) {
     }
 }
 
-// #93: sin opciones, como lo abre el acceso directo del instalador. Las rutas salen de thd.ini, junto al ejecutable
-// (game=, patch=, dlc=, una por línea, en UTF-8); módulos, registro y partidas, en carpetas junto a él.
+// #93, #130: sin opciones, como lo abre el acceso directo. Las rutas salen de moon-presence.ini (o thd.ini en instalaciones
+// anteriores), junto al ejecutable (game=, patch=, dlc=, una por línea, en UTF-8); módulos, registro y partidas, junto a él.
+static std::wstring install_ini(const std::wstring& dir) {
+    std::wstring mp = dir + L"\\moon-presence.ini";
+    if (GetFileAttributesW(mp.c_str()) != INVALID_FILE_ATTRIBUTES) return mp;
+    return dir + L"\\thd.ini";
+}
+
 static std::vector<std::wstring> installed_args() {
     wchar_t exe[MAX_PATH];
     std::wstring dir(exe, GetModuleFileNameW(nullptr, exe, MAX_PATH));
@@ -258,8 +264,9 @@ static std::vector<std::wstring> installed_args() {
     // --yebis-bb: el posproceso con los shaders de BB que traduce Setup.exe (yebis-only.pak), sin nada de DS3
     std::vector<std::wstring> args = {L"bbnative", L"--play", L"--yebis-bb", L"--modules", dir + L"\\modules", L"--out", dir + L"\\out",
                                       L"--user", dir + L"\\user"};
-    FILE* f = _wfopen((dir + L"\\thd.ini").c_str(), L"rb");
-    if (!f) fatal("falta %ls\\thd.ini: vuelve a abrir Setup.exe para instalar", dir.c_str());
+    std::wstring ini = install_ini(dir);
+    FILE* f = _wfopen(ini.c_str(), L"rb");
+    if (!f) fatal("falta %ls\\moon-presence.ini: vuelve a abrir Moon Presence (Setup.exe) para instalar", dir.c_str());
     char line[2048];
     while (fgets(line, sizeof line, f)) {
         std::string l(line);
@@ -280,13 +287,14 @@ int wmain(int argc, wchar_t** argv) {
     SetConsoleOutputCP(CP_UTF8);
     std::vector<std::wstring> installed;
     std::vector<wchar_t*> installed_argv;
-    // Instalado con Setup.exe: sin --game, lo que falta sale de thd.ini. También al reiniciar desde el menú, que vuelve a
-    // abrirse con --resolution (antes, con una opción ya no se leía thd.ini y el juego no volvía).
+    // Instalado con Moon Presence (Setup.exe): sin --game, lo que falta sale de moon-presence.ini (o thd.ini). También al
+    // reiniciar desde el menú, que vuelve a abrirse con --resolution.
     bool has_game = false;
     for (int i = 1; i < argc; i++) has_game |= std::wstring(argv[i]) == L"--game";
     wchar_t self[MAX_PATH];
-    std::wstring ini(self, GetModuleFileNameW(nullptr, self, MAX_PATH));
-    ini = ini.substr(0, ini.rfind(L'\\') + 1) + L"thd.ini";
+    std::wstring self_dir(self, GetModuleFileNameW(nullptr, self, MAX_PATH));
+    self_dir.resize(self_dir.rfind(L'\\'));
+    std::wstring ini = install_ini(self_dir);
     if (argc == 1 || (!has_game && GetFileAttributesW(ini.c_str()) != INVALID_FILE_ATTRIBUTES)) {
         FreeConsole();  // abierto desde el acceso directo: sin la ventana de la consola; el registro va a out\\run.log
         installed = installed_args();

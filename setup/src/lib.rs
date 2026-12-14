@@ -1,6 +1,9 @@
+pub mod art;
+pub mod backup;
 pub mod check;
 pub mod install;
 pub mod pack;
+pub mod settings;
 pub mod shader;
 pub mod uninstall;
 pub mod update;

@@ -206,9 +206,9 @@ host/test/install.sh                # pasa lo probado a ~/bb-work/host (desarrol
 
 El juego (`/app0`) se abre solo para lectura; lo que escribe va a `~/bb-work/host/user`.
 
-## Instalador (`setup/`, Rust)
+## Instalador y lanzador Moon Presence (`setup/`, Rust)
 
-`Setup.exe` hace en el PC del jugador lo que en desarrollo hacen `tools/host/pack.py` y `tools/shaders/`. Guía para el jugador: `docs/INSTALL.md`.
+`Setup.exe` instala **Moon Presence** en el PC del jugador (lo que en desarrollo hacen `tools/host/pack.py` y `tools/shaders/`) y, una vez instalado, actúa como lanzador completo (`settings.ini`, gestión de rutas y DLC en `moon-presence.ini` con compatibilidad con `thd.ini`, copias de seguridad en `backups\` y actualizador). Crea dos accesos directos: **Bloodborne** (`bbnative.exe`) y **Moon Presence** (`Setup.exe`). Guía para el jugador: `docs/INSTALL.md`.
 
 ```sh
 curl https://sh.rustup.rs | sh -s -- -y --profile minimal && rustup target add x86_64-pc-windows-gnu   # una vez
@@ -222,13 +222,13 @@ cargo run --release --bin shaders -- JUEGO SALIDA && python3 -I compare.py SALID
 Setup.exe --auto JUEGO DESTINO [--patch C] [--dlc C] [--shaders-from C]   # instalación sin ventanas, para pruebas (install.log)
 ```
 
-Actualizar (#120, #124): el juego (`host/src/update.cpp`) solo pregunta: antes de cargarse abre `Setup.exe --offer X.Y.Z` si hay una versión nueva (salvo con la variable de entorno `THD_NO_OFFER`, que pone `Setup.exe` al abrirlo), y luego avisa en el menú. `Setup.exe --update` baja el nuevo a `update\`, y ese, con `--apply CARPETA`, cambia el programa (`setup/src/update.rs`). Queda en `out\update.log`. Para probarlo:
+Actualizar (#120, #124, #130): el juego (`host/src/update.cpp`) solo pregunta: antes de cargarse abre `Setup.exe --offer X.Y.Z` si hay una versión nueva (salvo con `MP_NO_OFFER=1` o `THD_NO_OFFER=1`, que pone el lanzador al abrirlo), y luego avisa en el menú. El lanzador también comprueba versiones nuevas en segundo plano. `Setup.exe --update` baja el nuevo a `update\`, y ese, con `--apply CARPETA`, cambia el programa (`setup/src/update.rs`) y migra accesos y registro si venían del nombre anterior. Queda en `out\update.log`. Para probarlo:
 
 ```sh
-bbnative.exe --version-as 0.0.9        # en una carpeta instalada: como si fuera esa versión, para ver la ventana; con THD_NO_OFFER=1, el aviso del menú
-THD_UPDATE_FROM=RUTA Setup.exe --update   # ese Setup.exe del disco en vez del publicado
+bbnative.exe --version-as 0.0.9        # en una carpeta instalada: como si fuera esa versión, para ver la ventana; con MP_NO_OFFER=1, el aviso del menú
+MP_UPDATE_FROM=RUTA Setup.exe --update    # ese Setup.exe del disco en vez del publicado (también acepta THD_UPDATE_FROM)
 Setup.exe --apply CARPETA --shaders-from C   # la segunda parte sola, con los .pak ya hechos
-Setup.exe --uninstall --quiet          # desinstala su propia carpeta sin ventana, conservando partidas y ajustes; sale con 0 si todo fue bien
+Setup.exe --uninstall --quiet          # desinstala su propia carpeta sin ventana, conservando partidas, respaldos y ajustes; sale con 0 si todo fue bien
 ```
 
 La cadena entera, con GitHub de verdad: compilar host e instalador con una versión anterior a la publicada en `setup/Cargo.toml` (sin subirlo), instalar con `--auto` en otra carpeta y abrir su `bbnative.exe`. Desinstalar está en `setup/src/uninstall.rs`.
