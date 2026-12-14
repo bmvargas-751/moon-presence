@@ -50,6 +50,7 @@ mod win {
     #[derive(PartialEq, Clone, Copy)]
     enum Page {
         Setup,
+        Done,
         Launcher,
         Offer,
         Work,
@@ -267,7 +268,6 @@ mod win {
         pad_state: Arc<Mutex<PadSnapshot>>,
         prev_pad_buttons: u16,
         pad_row: usize,
-        just_installed: bool,
     }
 
     fn shell_folder(name: &str, fallback: &str) -> PathBuf {
@@ -452,7 +452,7 @@ mod win {
                     .fill(fill)
                     .stroke(Stroke::NONE)
                     .rounding(Rounding::same(6.0))
-                    .min_size(Vec2::new(68.0, 31.0));
+                    .min_size(Vec2::new(68.0, 29.0));
                     let resp = ui.add(btn).on_hover_cursor(egui::CursorIcon::PointingHand);
                     if resp.clicked() && !active {
                         chosen = Some(val);
@@ -545,7 +545,6 @@ mod win {
                 pad_state,
                 prev_pad_buttons: 0,
                 pad_row: 0,
-                just_installed: false,
             };
 
             match args.get(1).map(String::as_str) {
@@ -592,9 +591,12 @@ mod win {
                         app.progress = Some(Arc::new(Mutex::new(p)));
                         app.page = Page::Work;
                     }
-                    Some("done") | Some("launcher") | Some("image") => {
+                    Some("done") => {
                         app.installed = Some((PathBuf::from(&app.target), VERSION.into()));
-                        app.just_installed = args.get(4).map(String::as_str) == Some("done");
+                        app.page = Page::Done;
+                    }
+                    Some("launcher") | Some("image") => {
+                        app.installed = Some((PathBuf::from(&app.target), VERSION.into()));
                         app.tab = Tab::Settings;
                         app.page = Page::Launcher;
                     }
@@ -879,8 +881,7 @@ mod win {
                         match self.page {
                             Page::Setup => "Instala Bloodborne en PC a partir de tu copia volcada de PS4",
                             Page::Offer => "Actualización automática",
-                            Page::Work => "",
-                            Page::Launcher => "",
+                            Page::Work | Page::Done | Page::Launcher => "",
                         }
                     };
                     ui.label(RichText::new(sub).size(13.0).color(MUTED));
@@ -1012,22 +1013,6 @@ mod win {
         }
 
         fn launcher_banners(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-            if self.just_installed {
-                egui::Frame::none()
-                    .fill(Color32::from_rgba_unmultiplied(32, 62, 38, 120))
-                    .stroke(stroke(1.0, Color32::from_rgba_unmultiplied(128, 202, 136, 100)))
-                    .rounding(Rounding::same(8.0))
-                    .inner_margin(egui::Margin::symmetric(14.0, 9.0))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new("✔ Instalación completada.").family(semi()).size(13.0).color(OK));
-                            ui.label(RichText::new("Accesos creados: «Bloodborne» (juego directo) y «Moon Presence» (lanzador).").size(12.5).color(INK));
-                        });
-                    });
-                ui.add_space(8.0);
-            }
-
             let local_diff = self.installed.as_ref().and_then(|(_, inst_ver)| {
                 if update::newer(VERSION, inst_ver) {
                     Some((format!("Este instalador trae la versión {VERSION} (tienes la {inst_ver})."), "Actualizar ahora"))
@@ -1135,6 +1120,7 @@ mod win {
 
             ui.add_space(2.0);
             ui.columns(2, |cols| {
+                // Espacios justos: en la ventana de 880×660 caben todos los ajustes sin barra, también con un aviso encima (#130).
                 // Columna izquierda
                 let left = &mut cols[0];
                 if let Some(v) = option_group(
@@ -1147,7 +1133,7 @@ mod win {
                     self.settings.resolution = v;
                     changed = true;
                 }
-                left.add_space(12.0);
+                left.add_space(6.0);
 
                 if let Some(v) = option_group(
                     left,
@@ -1159,7 +1145,7 @@ mod win {
                     self.settings.window = v;
                     changed = true;
                 }
-                left.add_space(12.0);
+                left.add_space(6.0);
 
                 if let Some(p) = option_group(left, "Calidad", preset, preset_opts, pad_on && self.pad_row == 4) {
                     if p != VisualPreset::Custom {
@@ -1167,7 +1153,7 @@ mod win {
                         changed = true;
                     }
                 }
-                left.add_space(12.0);
+                left.add_space(6.0);
 
                 if let Some(v) = option_group(
                     left,
@@ -1179,7 +1165,7 @@ mod win {
                     self.settings.motion_blur = v;
                     changed = true;
                 }
-                left.add_space(12.0);
+                left.add_space(6.0);
 
                 if let Some(v) = option_group(
                     left,
@@ -1204,7 +1190,7 @@ mod win {
                     self.settings.fps = v;
                     changed = true;
                 }
-                right.add_space(12.0);
+                right.add_space(6.0);
 
                 if let Some(v) = option_group(
                     right,
@@ -1216,7 +1202,7 @@ mod win {
                     self.settings.scaling = v;
                     changed = true;
                 }
-                right.add_space(12.0);
+                right.add_space(6.0);
 
                 if let Some(v) = option_group(
                     right,
@@ -1228,7 +1214,7 @@ mod win {
                     self.settings.anisotropy = v;
                     changed = true;
                 }
-                right.add_space(12.0);
+                right.add_space(6.0);
 
                 if let Some(v) = option_group(
                     right,
@@ -1242,7 +1228,7 @@ mod win {
                 }
 
                 if total_monitors > 1 {
-                    right.add_space(12.0);
+                    right.add_space(6.0);
                     let labels: Vec<(i32, String)> = (1..=total_monitors)
                         .map(|i| (i, if i == 1 { "Monitor 1".into() } else { format!("Monitor {i}") }))
                         .collect();
@@ -1254,11 +1240,11 @@ mod win {
                 }
             });
 
-            ui.add_space(14.0);
+            ui.add_space(6.0);
             let y = ui.cursor().top();
             let r = ui.max_rect();
             ui.painter().line_segment([Pos2::new(r.left(), y), Pos2::new(r.right(), y)], stroke(1.0, LINE));
-            ui.add_space(12.0);
+            ui.add_space(6.0);
 
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 22.0;
@@ -1554,6 +1540,58 @@ mod win {
             });
         }
 
+        /// Recién instalado (#130): jugar, configurar o cerrar. Los ajustes no salen hasta que se piden.
+        fn done_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pad_down: u16) {
+            let places = match (self.desktop, self.start_menu) {
+                (true, true) => "en el escritorio o en el menú Inicio",
+                (true, false) => "en el escritorio",
+                (false, true) => "en el menú Inicio",
+                (false, false) => "",
+            };
+            let text = if places.is_empty() {
+                format!("Para jugar cuando quieras, abre bbnative.exe en {}", self.target)
+            } else {
+                format!("Para jugar cuando quieras, abre «Bloodborne» {places}.")
+            };
+            ui.add_space(6.0);
+            ui.label(display_title("Bloodborne está listo", 23.0));
+            ui.add(egui::Label::new(RichText::new(text).size(13.5).color(MUTED)).wrap());
+            ui.add_space(22.0);
+
+            const WIDTH: f32 = 260.0;
+            let enter = ctx.memory(|m| m.focused().is_none()) && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.allocate_ui_with_layout(Vec2::new(WIDTH, 130.0), egui::Layout::top_down(egui::Align::Center), |ui| {
+                if primary(ui, true, "Jugar Bloodborne", WIDTH) || enter || pad_down & (XINPUT_A | XINPUT_START) != 0 {
+                    match play(Path::new(&self.target)) {
+                        Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                        Err(e) => self.toast = Some(Toast { text: e, color: BAD }),
+                    }
+                }
+                ui.add_space(4.0);
+                if secondary(ui, "Configuración", WIDTH) {
+                    self.tab = Tab::Settings;
+                    self.page = Page::Launcher;
+                }
+                ui.add_space(4.0);
+                if secondary(ui, "Cerrar", WIDTH) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            if let Some(t) = &self.toast {
+                ui.add_space(14.0);
+                ui.add(egui::Label::new(RichText::new(&t.text).size(13.0).color(t.color)).wrap());
+            }
+        }
+
+        fn done_footer(&mut self, ui: &mut egui::Ui) {
+            let text = if self.desktop || self.start_menu {
+                "Para cambiar los ajustes más adelante, abre «Moon Presence»."
+            } else {
+                "Para cambiar los ajustes más adelante, abre Setup.exe en la carpeta instalada."
+            };
+            ui.label(RichText::new(text).size(12.5).color(MUTED));
+        }
+
         fn offer_page(&mut self, ui: &mut egui::Ui) {
             ui.add_space(12.0);
             egui::Frame::none()
@@ -1799,11 +1837,12 @@ mod win {
             if p.done && p.error.is_none() {
                 let dir = self.job.updating().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(&self.target));
                 self.installed = Some((dir.clone(), VERSION.to_string()));
-                self.just_installed = matches!(self.job, Job::Install);
-                if !self.just_installed {
+                self.enter_launcher(&dir, ctx);
+                if matches!(self.job, Job::Install) {
+                    self.page = Page::Done;
+                } else {
                     self.toast = Some(Toast { text: format!("✔ {APP} está al día (v{VERSION})."), color: OK });
                 }
-                self.enter_launcher(&dir, ctx);
                 return;
             }
             let failed = p.done && p.error.is_some();
@@ -2037,6 +2076,7 @@ mod win {
                 }
                 match self.page {
                     Page::Setup => self.setup_footer(ui),
+                    Page::Done => self.done_footer(ui),
                     Page::Launcher => self.launcher_footer(ui, ctx, snap.connected),
                     Page::Offer => self.offer_footer(ui, ctx, pad_down),
                     Page::Work => self.work_footer(ui, ctx),
@@ -2045,13 +2085,14 @@ mod win {
 
             let body = egui::Frame::none()
                 .fill(BG)
-                .inner_margin(egui::Margin { left: 28.0, right: 28.0, top: 16.0, bottom: 14.0 });
+                .inner_margin(egui::Margin { left: 28.0, right: 28.0, top: 14.0, bottom: 10.0 });
             egui::CentralPanel::default().frame(body).show(ctx, |ui| {
                 if self.uninstall.is_some() {
                     return self.uninstall_page(ui);
                 }
                 match self.page {
                     Page::Setup => self.setup_page(ui),
+                    Page::Done => self.done_page(ui, ctx, pad_down),
                     Page::Launcher => self.launcher_page(ui, ctx, snap.connected),
                     Page::Offer => self.offer_page(ui),
                     Page::Work => self.work_page(ui, ctx),
@@ -2410,7 +2451,7 @@ mod win {
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_title(format!("{APP} {VERSION}"))
-                .with_inner_size([880.0, 620.0])
+                .with_inner_size([880.0, 660.0])
                 .with_min_inner_size([720.0, 500.0])
                 .with_resizable(true)
                 .with_maximize_button(true)
