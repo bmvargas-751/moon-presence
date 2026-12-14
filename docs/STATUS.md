@@ -17,6 +17,6 @@ Actualizado: 2026-12-14. Se juega del título al Sueño del Cazador, también co
 | 10 — DLC y actualizaciones | En marcha (#65): el juego ve los DLC y da el regalo de los mensajeros; falta jugar la zona de The Old Hunters |
 | 11 — Online | Inventario hecho (#66): 194 funciones de red y 37 llamadas al servidor de From, por HTTP; lo último |
 
-Lo pendiente está en los [issues](https://github.com/bmvargas-751/the-hunters-dream/issues), agrupado por fase en los [milestones](https://github.com/bmvargas-751/the-hunters-dream/milestones). Lo siguiente lleva la etiqueta `siguiente`. Aquí no se repite.
+Lo pendiente está en los [issues](https://github.com/bmvargas-751/moon-presence/issues), agrupado por fase en los [milestones](https://github.com/bmvargas-751/moon-presence/milestones). Lo siguiente lleva la etiqueta `siguiente`. Aquí no se repite.
 
 Las puertas de cada fase, en `docs/ROADMAP.md`. Lo hecho, con cifras, en `docs/log/` (un archivo por issue) y, hasta el 2026-12-11, en `docs/LOG.md`.
