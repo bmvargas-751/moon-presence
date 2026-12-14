@@ -30,11 +30,10 @@ mod win {
     const REG_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\MoonPresence";
     const LEGACY_REG_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\TheHuntersDream";
 
-    // Paleta nocturna de alto contraste: obsidiana profunda, marfil cálido, latón de lámpara y matiz luna de sangre.
     const BG: Color32 = Color32::from_rgb(13, 13, 17);
     const SURFACE: Color32 = Color32::from_rgb(21, 21, 27);
-    const SURFACE_HI: Color32 = Color32::from_rgb(29, 28, 37);
-    const SURFACE_HOVER: Color32 = Color32::from_rgb(40, 38, 50);
+    const SURFACE_HI: Color32 = Color32::from_rgb(31, 30, 39);
+    const SURFACE_HOVER: Color32 = Color32::from_rgb(43, 41, 54);
     const LINE: Color32 = Color32::from_rgb(52, 50, 62);
     const LINE_GOLD: Color32 = Color32::from_rgb(122, 98, 56);
     const INK: Color32 = Color32::from_rgb(238, 234, 226);
@@ -42,7 +41,7 @@ mod win {
     const SUBTLE: Color32 = Color32::from_rgb(142, 138, 148);
     const ACCENT: Color32 = Color32::from_rgb(212, 174, 100);
     const ACCENT_BG: Color32 = Color32::from_rgb(54, 44, 26);
-    const ACCENT_INK: Color32 = Color32::from_rgb(22, 17, 9);
+    const ACCENT_INK: Color32 = Color32::from_rgb(20, 16, 9);
     const CRIMSON: Color32 = Color32::from_rgb(164, 52, 60);
     const OK: Color32 = Color32::from_rgb(128, 202, 136);
     const WARN: Color32 = Color32::from_rgb(230, 182, 94);
@@ -58,29 +57,28 @@ mod win {
 
     #[derive(PartialEq, Clone, Copy)]
     enum Tab {
-        Display = 0,
-        Image = 1,
-        Files = 2,
+        Settings = 0,
+        Files = 1,
     }
 
     impl Tab {
-        const ALL: [Tab; 3] = [Tab::Display, Tab::Image, Tab::Files];
+        const ALL: [Tab; 2] = [Tab::Settings, Tab::Files];
 
         fn label(self) -> &'static str {
             match self {
-                Tab::Display => "Pantalla y rendimiento",
-                Tab::Image => "Imagen y mando",
+                Tab::Settings => "Ajustes",
                 Tab::Files => "Archivos y partidas",
             }
         }
 
-        fn shift(self, delta: i32) -> Self {
-            let idx = (self as i32 + delta).rem_euclid(3);
-            Self::ALL[idx as usize]
+        fn toggle(self) -> Self {
+            match self {
+                Tab::Settings => Tab::Files,
+                Tab::Files => Tab::Settings,
+            }
         }
     }
 
-    /// Qué se está haciendo en la página de trabajo.
     #[derive(PartialEq, Clone)]
     enum Job {
         Install,
@@ -104,7 +102,6 @@ mod win {
         Dlc,
     }
 
-    /// Estado del mando XInput leído en segundo plano para no frenar la ventana cuando no hay mando conectado.
     #[derive(Default, Clone, Copy)]
     struct PadSnapshot {
         connected: bool,
@@ -332,7 +329,6 @@ mod win {
         pkg.then_some((Slot::Dlc, dir))
     }
 
-    /// Tipografía: Segoe UI para controles y lectura, más una serif clásica de Windows (Constantia / Palatino / Georgia) para títulos.
     fn fonts(ctx: &egui::Context) {
         let dir = Path::new(&std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into())).join("Fonts");
         let mut f = egui::FontDefinitions::default();
@@ -381,22 +377,20 @@ mod win {
         Stroke::new(w, c)
     }
 
-    fn pressed(ui: &egui::Ui, r: egui::Response) -> bool {
-        if r.has_focus() {
-            ui.painter().rect_stroke(r.rect.expand(2.0), Rounding::same(8.0), stroke(1.5, ACCENT));
-        }
-        r.clicked()
-    }
-
     fn primary(ui: &mut egui::Ui, enabled: bool, label: &str, width: f32) -> bool {
         let text = RichText::new(label).family(semi()).size(15.0).color(if enabled { ACCENT_INK } else { SUBTLE });
         let b = egui::Button::new(text)
             .fill(if enabled { ACCENT } else { SURFACE_HI })
-            .stroke(if enabled { Stroke::NONE } else { stroke(1.0, LINE) })
+            .stroke(Stroke::NONE)
             .rounding(Rounding::same(6.0))
             .min_size(egui::vec2(width, 40.0));
-        let r = ui.add_enabled(enabled, b).on_hover_cursor(egui::CursorIcon::PointingHand);
-        pressed(ui, r)
+        ui.add_enabled(enabled, b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    }
+
+    /// Fila alineada a la derecha con alto fijo. `with_layout` a secas, dentro de una columna, ocupa todo el alto que queda (#130).
+    fn right_row<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        let size = Vec2::new(ui.available_width(), height);
+        ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), add).inner
     }
 
     fn secondary(ui: &mut egui::Ui, label: &str, width: f32) -> bool {
@@ -405,120 +399,81 @@ mod win {
             .stroke(stroke(1.0, LINE))
             .rounding(Rounding::same(6.0))
             .min_size(egui::vec2(width, 32.0));
-        let r = ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand);
-        pressed(ui, r)
+        ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
 
     fn ghost_button(ui: &mut egui::Ui, label: &str, color: Color32) -> bool {
         let b = egui::Button::new(RichText::new(label).size(13.0).color(color))
-            .fill(Color32::TRANSPARENT)
-            .stroke(stroke(1.0, LINE))
+            .fill(SURFACE_HI)
+            .stroke(Stroke::NONE)
             .rounding(Rounding::same(6.0))
-            .min_size(egui::vec2(0.0, 28.0));
-        let r = ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand);
-        pressed(ui, r)
+            .min_size(egui::vec2(0.0, 29.0));
+        ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
 
-    /// Píldora informativa pequeña (estado de versión, DLC o perfil activo).
-    fn badge_pill(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32, border: Color32) {
+    /// Píldora de estado verificada en la cabecera.
+    fn checked_badge(ui: &mut egui::Ui, text: &str) {
         egui::Frame::none()
-            .fill(bg)
-            .stroke(stroke(1.0, border))
+            .fill(Color32::from_rgba_unmultiplied(32, 62, 38, 145))
+            .stroke(stroke(1.0, Color32::from_rgba_unmultiplied(128, 202, 136, 95)))
             .rounding(Rounding::same(12.0))
-            .inner_margin(egui::Margin::symmetric(9.0, 3.0))
+            .inner_margin(egui::Margin::symmetric(10.0, 3.0))
             .show(ui, |ui| {
-                ui.label(RichText::new(text).family(semi()).size(11.5).color(fg));
+                ui.label(RichText::new(format!("✔  {text}")).family(semi()).size(11.5).color(OK));
             });
     }
 
-    /// Fila de opción con título, explicación breve y selector segmentado de un clic.
-    fn setting_pills<T: Copy + PartialEq>(
+    /// Grupo limpio: título arriba y opciones planas debajo, sin bordes de selección ni cajas anidadas.
+    fn option_group<T: Copy + PartialEq>(
         ui: &mut egui::Ui,
         title: &str,
-        help: &str,
         current: T,
         options: &[(T, &str)],
         pad_focused: bool,
     ) -> Option<T> {
         let mut chosen = None;
-        let border = if pad_focused { ACCENT } else { LINE };
-        egui::Frame::none()
-            .fill(SURFACE)
-            .stroke(stroke(if pad_focused { 1.5 } else { 1.0 }, border))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(egui::Margin::symmetric(14.0, 10.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_max_width((ui.available_width() - 380.0).max(175.0));
-                        ui.label(strong(title, 14.5));
-                        if !help.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(help).size(12.5).color(MUTED)).wrap());
-                        }
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        egui::Frame::none()
-                            .fill(BG)
-                            .stroke(stroke(1.0, LINE))
-                            .rounding(Rounding::same(6.0))
-                            .inner_margin(egui::Margin::same(3.0))
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.x = 3.0;
-                                for &(val, label) in options.iter().rev() {
-                                    let active = val == current;
-                                    let fill = if active { ACCENT_BG } else { Color32::TRANSPARENT };
-                                    let st = if active { stroke(1.0, ACCENT) } else { Stroke::NONE };
-                                    let fg = if active { ACCENT } else { MUTED };
-                                    let btn = egui::Button::new(RichText::new(label).family(if active { semi() } else { egui::FontFamily::Proportional }).size(12.5).color(fg))
-                                        .fill(fill)
-                                        .stroke(st)
-                                        .rounding(Rounding::same(4.0))
-                                        .min_size(egui::vec2(56.0, 26.0));
-                                    let resp = ui.add(btn).on_hover_cursor(egui::CursorIcon::PointingHand);
-                                    if resp.clicked() && !active {
-                                        chosen = Some(val);
-                                    }
-                                }
-                            });
-                    });
-                });
+        ui.vertical(|ui| {
+            let label_text = if pad_focused { format!("› {title}") } else { title.to_string() };
+            let label_col = if pad_focused { ACCENT } else { INK };
+            ui.label(RichText::new(label_text).family(semi()).size(13.5).color(label_col));
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                for &(val, label) in options {
+                    let active = val == current;
+                    let fill = if active { ACCENT } else { SURFACE_HI };
+                    let fg = if active { ACCENT_INK } else { MUTED };
+                    let btn = egui::Button::new(
+                        RichText::new(label)
+                            .family(if active { semi() } else { egui::FontFamily::Proportional })
+                            .size(13.0)
+                            .color(fg),
+                    )
+                    .fill(fill)
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(6.0))
+                    .min_size(Vec2::new(68.0, 31.0));
+                    let resp = ui.add(btn).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if resp.clicked() && !active {
+                        chosen = Some(val);
+                    }
+                }
             });
+        });
         chosen
     }
 
-    /// Dibuja la geometría de reloj astral y luna creciente en la esquina derecha de la cabecera.
-    fn paint_astral_dial(painter: &egui::Painter, rect: Rect) {
-        let painter = painter.with_clip_rect(rect);
-        let center = Pos2::new(rect.right() - 122.0, rect.top() + 56.0);
-
-        // Resplandor sutil luna de sangre + latón
-        painter.circle_filled(center, 92.0, Color32::from_rgba_unmultiplied(164, 52, 60, 14));
-        painter.circle_filled(center, 58.0, Color32::from_rgba_unmultiplied(212, 174, 100, 14));
-
-        // Anillos concéntricos del reloj astral
-        painter.circle_stroke(center, 82.0, stroke(1.0, Color32::from_rgba_unmultiplied(212, 174, 100, 32)));
-        painter.circle_stroke(center, 62.0, stroke(1.0, Color32::from_rgba_unmultiplied(212, 174, 100, 48)));
-        painter.circle_stroke(center, 43.0, stroke(0.8, Color32::from_rgba_unmultiplied(176, 172, 180, 28)));
-
-        // 12 marcas horarias radiales
-        for i in 0..24 {
-            let angle = (i as f32) * std::f32::consts::TAU / 24.0;
-            let (sin, cos) = angle.sin_cos();
-            let major = i % 2 == 0;
-            let cardinal = i % 6 == 0;
-            let r0 = if cardinal { 55.0 } else if major { 63.0 } else { 71.0 };
-            let r1 = if cardinal { 86.0 } else { 81.0 };
-            let alpha = if cardinal { 76 } else if major { 46 } else { 24 };
-            let p0 = Pos2::new(center.x + cos * r0, center.y + sin * r0);
-            let p1 = Pos2::new(center.x + cos * r1, center.y + sin * r1);
-            painter.line_segment([p0, p1], stroke(if cardinal { 1.3 } else { 0.9 }, Color32::from_rgba_unmultiplied(212, 174, 100, alpha)));
-        }
-
-        // Luna creciente central
-        painter.circle_filled(center, 22.0, Color32::from_rgba_unmultiplied(216, 180, 108, 175));
-        painter.circle_filled(Pos2::new(center.x + 8.5, center.y - 5.5), 18.8, BG);
-        painter.circle_stroke(center, 22.0, stroke(0.8, Color32::from_rgba_unmultiplied(238, 214, 154, 90)));
+    /// Cuadrilátero con degradado suave por vértices (para fundir la imagen de cabecera sin cortes).
+    fn paint_gradient_rect(painter: &egui::Painter, rect: Rect, top_left: Color32, top_right: Color32, bot_left: Color32, bot_right: Color32) {
+        let mut mesh = egui::Mesh::default();
+        let i0 = mesh.vertices.len() as u32;
+        mesh.colored_vertex(rect.left_top(), top_left);
+        mesh.colored_vertex(rect.right_top(), top_right);
+        mesh.colored_vertex(rect.right_bottom(), bot_right);
+        mesh.colored_vertex(rect.left_bottom(), bot_left);
+        mesh.add_triangle(i0, i0 + 1, i0 + 2);
+        mesh.add_triangle(i0, i0 + 2, i0 + 3);
+        painter.add(egui::Shape::mesh(mesh));
     }
 
     impl App {
@@ -530,20 +485,21 @@ mod win {
             v.window_fill = SURFACE;
             v.extreme_bg_color = BG;
             v.override_text_color = Some(INK);
-            v.selection.bg_fill = ACCENT.linear_multiply(0.38);
-            v.selection.stroke = Stroke::new(1.0_f32, ACCENT);
+            v.selection.bg_fill = ACCENT.linear_multiply(0.35);
+            v.selection.stroke = Stroke::NONE;
             v.hyperlink_color = ACCENT;
             v.widgets.inactive.bg_fill = SURFACE_HI;
             v.widgets.inactive.weak_bg_fill = SURFACE_HI;
-            v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
+            v.widgets.inactive.bg_stroke = Stroke::NONE;
             v.widgets.hovered.bg_fill = SURFACE_HOVER;
             v.widgets.hovered.weak_bg_fill = SURFACE_HOVER;
-            v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT.linear_multiply(0.75));
+            v.widgets.hovered.bg_stroke = Stroke::NONE;
             v.widgets.active.bg_fill = SURFACE_HOVER;
             v.widgets.active.weak_bg_fill = SURFACE_HOVER;
+            v.widgets.active.bg_stroke = Stroke::NONE;
             style.visuals = v;
             style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-            style.spacing.button_padding = egui::vec2(12.0, 5.0);
+            style.spacing.button_padding = egui::vec2(14.0, 5.0);
             style.spacing.interact_size.y = 28.0;
             for (t, f) in style.text_styles.iter_mut() {
                 f.size = match t {
@@ -561,7 +517,7 @@ mod win {
 
             let mut app = App {
                 page: Page::Setup,
-                tab: Tab::Display,
+                tab: Tab::Settings,
                 game: String::new(),
                 game_check: None,
                 patch: String::new(),
@@ -613,7 +569,6 @@ mod win {
                 _ => {}
             }
 
-            // --preview JUEGO [DLC] [setup|work|done|launcher|image|files|offer]: vistas para capturas y pruebas
             if args.get(1).map(String::as_str) == Some("--preview") {
                 if let Some(g) = args.get(2).filter(|s| !s.is_empty()) {
                     app.set(Slot::Game, g.clone());
@@ -637,14 +592,10 @@ mod win {
                         app.progress = Some(Arc::new(Mutex::new(p)));
                         app.page = Page::Work;
                     }
-                    Some("done") | Some("launcher") => {
+                    Some("done") | Some("launcher") | Some("image") => {
                         app.installed = Some((PathBuf::from(&app.target), VERSION.into()));
                         app.just_installed = args.get(4).map(String::as_str) == Some("done");
-                        app.page = Page::Launcher;
-                    }
-                    Some("image") => {
-                        app.installed = Some((PathBuf::from(&app.target), VERSION.into()));
-                        app.tab = Tab::Image;
+                        app.tab = Tab::Settings;
                         app.page = Page::Launcher;
                     }
                     Some("files") => {
@@ -831,15 +782,19 @@ mod win {
             });
         }
 
-        fn hero_texture(&mut self, ctx: &egui::Context, w: usize, h: usize) -> Option<egui::TextureHandle> {
-            let key = format!("{}|{}|{}x{}", self.game, self.patch, w, h);
+        fn hero_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+            const TEX_W: usize = 1280;
+            const TEX_H: usize = 320;
+            let key = format!("{}|{}", self.game, self.patch);
             if self.hero_cache.as_ref().is_none_or(|(k, _)| k != &key) {
-                let tex = (!self.game.is_empty()).then(|| {
-                    let patch = (!self.patch.is_empty()).then(|| Path::new(self.patch.as_str()));
-                    let rgba = art::load_hero_backdrop(Path::new(&self.game), patch, w, h)?;
-                    let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
-                    Some(ctx.load_texture("hero-backdrop", img, egui::TextureOptions::LINEAR))
-                }).flatten();
+                let tex = (!self.game.is_empty())
+                    .then(|| {
+                        let patch = (!self.patch.is_empty()).then(|| Path::new(self.patch.as_str()));
+                        let rgba = art::load_hero_backdrop(Path::new(&self.game), patch, TEX_W, TEX_H)?;
+                        let img = egui::ColorImage::from_rgba_unmultiplied([TEX_W, TEX_H], &rgba);
+                        Some(ctx.load_texture("hero-backdrop", img, egui::TextureOptions::LINEAR))
+                    })
+                    .flatten();
                 self.hero_cache = Some((key, tex));
             }
             self.hero_cache.as_ref().and_then(|(_, t)| t.clone())
@@ -847,41 +802,50 @@ mod win {
 
         fn draw_hero(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pad_connected: bool) {
             let is_launcher = self.page == Page::Launcher && self.uninstall.is_none();
-            let height = if is_launcher { 136.0 } else { 96.0 };
+            let height = if is_launcher { 128.0 } else { 90.0 };
             let width = ui.available_width();
             let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
 
-            // Capa 1: fondo oscuro + imagen local sce_sys/pic1.png de la copia del jugador (si ya está configurada)
             ui.painter().rect_filled(rect, Rounding::ZERO, SURFACE);
-            if let Some(tex) = self.hero_texture(ctx, 860, height as usize) {
-                ui.painter().image(
-                    tex.id(),
-                    rect,
-                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                    Color32::WHITE,
-                );
-            } else {
-                let top_band = Rect::from_min_size(rect.min, Vec2::new(rect.width(), rect.height() * 0.65));
-                ui.painter().rect_filled(top_band, Rounding::ZERO, Color32::from_rgba_unmultiplied(32, 28, 38, 90));
+            if let Some(tex) = self.hero_texture(ctx) {
+                // Recorte proporcional dinámico para que al redimensionar o maximizar la ventana nunca se estire la imagen
+                let tex_aspect = 1280.0 / 320.0;
+                let rect_aspect = (rect.width() / rect.height().max(1.0)).max(0.5);
+                let uv = if rect_aspect >= tex_aspect {
+                    let v_span = (tex_aspect / rect_aspect).clamp(0.25, 1.0);
+                    let v0 = ((1.0 - v_span) * 0.35).clamp(0.0, 1.0 - v_span);
+                    Rect::from_min_max(Pos2::new(0.0, v0), Pos2::new(1.0, v0 + v_span))
+                } else {
+                    let u_span = (rect_aspect / tex_aspect).clamp(0.25, 1.0);
+                    let u0 = (1.0 - u_span) * 0.5;
+                    Rect::from_min_max(Pos2::new(u0, 0.0), Pos2::new(u0 + u_span, 1.0))
+                };
+                let painter = ui.painter().with_clip_rect(rect);
+                painter.image(tex.id(), rect, uv, Color32::WHITE);
+
+                // Fundido lateral izquierdo (lectura limpia del título) y fundido inferior hacia el panel BG
+                let left_fade = Rect::from_min_max(rect.min, Pos2::new(rect.left() + rect.width() * 0.62, rect.bottom()));
+                let bg_solid = Color32::from_rgba_unmultiplied(13, 13, 17, 235);
+                let bg_clear = Color32::from_rgba_unmultiplied(13, 13, 17, 0);
+                paint_gradient_rect(&painter, left_fade, bg_solid, bg_clear, bg_solid, bg_clear);
+
+                let bot_fade = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 46.0), rect.max);
+                let bg_full = BG;
+                paint_gradient_rect(&painter, bot_fade, bg_clear, bg_clear, bg_full, bg_full);
             }
 
-            // Capa 2: geometría del reloj astral y luna creciente
-            paint_astral_dial(ui.painter(), rect);
-
-            // Línea divisoria inferior de latón tenue
             ui.painter().line_segment(
                 [Pos2::new(rect.left(), rect.bottom() - 1.0), Pos2::new(rect.right(), rect.bottom() - 1.0)],
                 stroke(1.0, LINE),
             );
 
-            // Capa 3: título editorial y metadatos de estado
             let top_rect = Rect::from_min_max(
-                Pos2::new(rect.left() + 28.0, rect.top() + 15.0),
+                Pos2::new(rect.left() + 28.0, rect.top() + 14.0),
                 Pos2::new(rect.right() - 28.0, if is_launcher { rect.bottom() - 36.0 } else { rect.bottom() - 8.0 }),
             );
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(top_rect), |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(display_title(APP, 28.0));
+                    ui.label(display_title(APP, 27.0));
                     ui.add_space(6.0);
                     let ver = match &self.installed {
                         Some((_, v)) if v != VERSION => format!("v{v} (instalador v{VERSION})"),
@@ -894,48 +858,35 @@ mod win {
                     ui.add_space(2.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        let res_label = match self.settings.resolution {
-                            1440 => "2560×1440 (2K)",
-                            2160 => "3840×2160 (4K)",
-                            _ => "1920×1080 (Full HD)",
-                        };
-                        badge_pill(
-                            ui,
-                            &format!("{res_label} · {} FPS", self.settings.fps),
-                            ACCENT,
-                            ACCENT_BG,
-                            LINE_GOLD,
-                        );
                         if self.game_is_109() || self.patch_check == Some(Eboot::Ok109) {
-                            badge_pill(ui, "✔ Bloodborne 1.09", OK, Color32::from_rgba_unmultiplied(36, 68, 42, 130), Color32::from_rgba_unmultiplied(128, 202, 136, 90));
+                            checked_badge(ui, "Bloodborne 1.09");
                         }
                         if let Some((dlcs, _)) = &self.dlc_found {
                             if !dlcs.is_empty() {
                                 let label = if dlcs.iter().any(|d| d.title.contains("Old Hunters") || d.label.contains("03")) {
-                                    "✦ The Old Hunters"
+                                    "The Old Hunters"
                                 } else {
-                                    "✦ DLC activo"
+                                    "DLC activo"
                                 };
-                                badge_pill(ui, label, INK, SURFACE_HI, LINE);
+                                checked_badge(ui, label);
                             }
                         }
                     });
                 } else {
                     let sub = if self.uninstall.is_some() {
-                        "Desinstalación limpia de archivos y accesos directos"
+                        "Desinstalación de ejecutables y accesos directos"
                     } else {
                         match self.page {
-                            Page::Setup => "Prepara Bloodborne en PC a partir de tu propia copia volcada de PS4",
-                            Page::Offer => "Actualización automática de Moon Presence",
+                            Page::Setup => "Instala Bloodborne en PC a partir de tu copia volcada de PS4",
+                            Page::Offer => "Actualización automática",
                             Page::Work => "Preparando archivos y shaders de Direct3D 11",
                             Page::Launcher => "",
                         }
                     };
-                    ui.label(RichText::new(sub).size(13.5).color(MUTED));
+                    ui.label(RichText::new(sub).size(13.0).color(MUTED));
                 }
             });
 
-            // Pestañas ancladas con precisión al borde inferior de la cabecera
             if is_launcher {
                 let tabs_rect = Rect::from_min_max(
                     Pos2::new(rect.left() + 28.0, rect.bottom() - 32.0),
@@ -943,24 +894,26 @@ mod win {
                 );
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(tabs_rect), |ui| {
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.spacing_mut().item_spacing.x = 8.0;
                         if pad_connected {
                             ui.label(RichText::new("‹ LB").family(semi()).size(11.5).color(ACCENT));
-                            ui.add_space(2.0);
                         }
                         for t in Tab::ALL {
                             let active = self.tab == t;
                             let fg = if active { INK } else { MUTED };
-                            let fill = if active { SURFACE_HI } else { Color32::TRANSPARENT };
-                            let btn = egui::Button::new(RichText::new(t.label()).family(if active { semi() } else { egui::FontFamily::Proportional }).size(13.5).color(fg))
-                                .fill(fill)
-                                .stroke(Stroke::NONE)
-                                .rounding(Rounding { nw: 6.0, ne: 6.0, sw: 0.0, se: 0.0 })
-                                .min_size(Vec2::new(158.0, 31.0));
+                            let btn = egui::Button::new(
+                                RichText::new(t.label())
+                                    .family(if active { semi() } else { egui::FontFamily::Proportional })
+                                    .size(13.5)
+                                    .color(fg),
+                            )
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(Stroke::NONE)
+                            .min_size(Vec2::new(110.0, 30.0));
                             let r = ui.add(btn).on_hover_cursor(egui::CursorIcon::PointingHand);
                             if active {
                                 ui.painter().line_segment(
-                                    [Pos2::new(r.rect.left() + 6.0, rect.bottom() - 1.0), Pos2::new(r.rect.right() - 6.0, rect.bottom() - 1.0)],
+                                    [Pos2::new(r.rect.left() + 4.0, rect.bottom() - 1.0), Pos2::new(r.rect.right() - 4.0, rect.bottom() - 1.0)],
                                     stroke(2.0, ACCENT),
                                 );
                             }
@@ -971,7 +924,6 @@ mod win {
                             }
                         }
                         if pad_connected {
-                            ui.add_space(2.0);
                             ui.label(RichText::new("RB ›").family(semi()).size(11.5).color(ACCENT));
                         }
                     });
@@ -983,13 +935,8 @@ mod win {
             if down == 0 || self.confirm_restore.is_some() {
                 return;
             }
-            if down & XINPUT_LB != 0 {
-                self.tab = self.tab.shift(-1);
-                self.pad_row = 0;
-                return;
-            }
-            if down & XINPUT_RB != 0 {
-                self.tab = self.tab.shift(1);
+            if down & (XINPUT_LB | XINPUT_RB) != 0 {
+                self.tab = self.tab.toggle();
                 self.pad_row = 0;
                 return;
             }
@@ -999,9 +946,9 @@ mod win {
                 }
                 return;
             }
+            let has_multi_mon = self.monitors.max(self.settings.monitor) > 1;
             let row_count = match self.tab {
-                Tab::Display => if self.monitors.max(self.settings.monitor) > 1 { 5 } else { 4 },
-                Tab::Image => 6,
+                Tab::Settings => if has_multi_mon { 10 } else { 9 },
                 Tab::Files => 1,
             };
             if down & XINPUT_UP != 0 {
@@ -1020,26 +967,21 @@ mod win {
                 vals[(idx + dir).rem_euclid(vals.len() as i32) as usize]
             };
             match (self.tab, self.pad_row) {
-                (Tab::Display, 0) => self.settings.resolution = cycle(self.settings.resolution, &[1080, 1440, 2160]),
-                (Tab::Display, 1) => self.settings.fps = cycle(self.settings.fps, &[30, 60]),
-                (Tab::Display, 2) => self.settings.window = cycle(self.settings.window, &[0, 1]),
-                (Tab::Display, 3) => self.settings.scaling = cycle(self.settings.scaling, &[0, 1]),
-                (Tab::Display, 4) => {
-                    let total = self.monitors.max(self.settings.monitor);
-                    let list: Vec<i32> = (1..=total).collect();
-                    self.settings.monitor = cycle(self.settings.monitor, &list);
-                }
-                (Tab::Image, 0) => {
+                (Tab::Settings, 0) => self.settings.resolution = cycle(self.settings.resolution, &[1080, 1440, 2160]),
+                (Tab::Settings, 1) => self.settings.fps = cycle(self.settings.fps, &[30, 60]),
+                (Tab::Settings, 2) => self.settings.window = cycle(self.settings.window, &[0, 1]),
+                (Tab::Settings, 3) => self.settings.scaling = cycle(self.settings.scaling, &[0, 1]),
+                (Tab::Settings, 4) => {
                     let next = match self.settings.preset() {
                         VisualPreset::Original => VisualPreset::Enhanced,
                         _ => VisualPreset::Original,
                     };
                     self.settings.apply_preset(next);
                 }
-                (Tab::Image, 1) => self.settings.anisotropy = cycle(self.settings.anisotropy, &[0, 8, 16]),
-                (Tab::Image, 2) => self.settings.motion_blur = !self.settings.motion_blur,
-                (Tab::Image, 3) => self.settings.aberration = !self.settings.aberration,
-                (Tab::Image, 4) => {
+                (Tab::Settings, 5) => self.settings.anisotropy = cycle(self.settings.anisotropy, &[0, 8, 16]),
+                (Tab::Settings, 6) => self.settings.motion_blur = !self.settings.motion_blur,
+                (Tab::Settings, 7) => self.settings.aberration = !self.settings.aberration,
+                (Tab::Settings, 8) => {
                     self.settings.buttons = match (self.settings.buttons, dir >= 0) {
                         (Buttons::Auto, true) => Buttons::Xbox,
                         (Buttons::Xbox, true) => Buttons::Ps4,
@@ -1049,7 +991,11 @@ mod win {
                         (Buttons::Ps4, false) => Buttons::Xbox,
                     };
                 }
-                (Tab::Image, 5) => self.settings.overlay = cycle(self.settings.overlay, &[0, 1, 2, 3]),
+                (Tab::Settings, 9) => {
+                    let total = self.monitors.max(self.settings.monitor);
+                    let list: Vec<i32> = (1..=total).collect();
+                    self.settings.monitor = cycle(self.settings.monitor, &list);
+                }
                 (Tab::Files, _) => {
                     match backup::create_backup(Path::new(&self.target)) {
                         Ok(b) => {
@@ -1066,282 +1012,260 @@ mod win {
         }
 
         fn launcher_banners(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-            // 1. Aviso tras instalar o mensaje temporal
             if self.just_installed {
                 egui::Frame::none()
-                    .fill(Color32::from_rgba_unmultiplied(36, 68, 42, 115))
-                    .stroke(stroke(1.0, Color32::from_rgba_unmultiplied(128, 202, 136, 110)))
+                    .fill(Color32::from_rgba_unmultiplied(32, 62, 38, 120))
+                    .stroke(stroke(1.0, Color32::from_rgba_unmultiplied(128, 202, 136, 100)))
                     .rounding(Rounding::same(8.0))
                     .inner_margin(egui::Margin::symmetric(14.0, 9.0))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new("✔ Instalación completada.").family(semi()).size(13.0).color(OK));
-                            ui.label(RichText::new("Se han creado los accesos «Bloodborne» (juego directo) y «Moon Presence» (este lanzador).").size(12.5).color(INK));
+                            ui.label(RichText::new("Accesos creados: «Bloodborne» (juego directo) y «Moon Presence» (lanzador).").size(12.5).color(INK));
                         });
                     });
-                ui.add_space(6.0);
+                ui.add_space(8.0);
             }
 
-            // 2. Si el Setup.exe abierto es más nuevo o más viejo que la carpeta registrada, o si GitHub tiene versión nueva
             let local_diff = self.installed.as_ref().and_then(|(_, inst_ver)| {
                 if update::newer(VERSION, inst_ver) {
-                    Some((format!("Este instalador trae la versión {VERSION} (tienes la {inst_ver})"), "Actualizar ahora", true))
+                    Some((format!("Este instalador trae la versión {VERSION} (tienes la {inst_ver})."), "Actualizar ahora"))
                 } else if !update::shaders_current(Path::new(&self.target)) {
-                    Some(("Faltan shaders compilados o cambiaron en esta versión.".into(), "Preparar shaders", true))
+                    Some(("Faltan shaders compilados o cambiaron en esta versión.".into(), "Preparar shaders"))
                 } else {
                     None
                 }
             });
             let remote_new = self.remote_update.lock().unwrap().clone();
 
-            if let Some((msg, btn_label, _)) = local_diff {
+            if let Some((msg, btn_label)) = local_diff {
                 let dir = PathBuf::from(&self.target);
                 egui::Frame::none()
                     .fill(ACCENT_BG)
-                    .stroke(stroke(1.0, ACCENT))
+                    .stroke(stroke(1.0, LINE_GOLD))
                     .rounding(Rounding::same(8.0))
                     .inner_margin(egui::Margin::symmetric(14.0, 8.0))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("✦  {msg}")).family(semi()).size(13.0).color(INK));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if secondary(ui, btn_label, 140.0) {
-                                    self.start_update(Job::Apply { dir, reopen: false }, ctx);
-                                }
+                        right_row(ui, 32.0, |ui| {
+                            if secondary(ui, btn_label, 136.0) {
+                                self.start_update(Job::Apply { dir, reopen: false }, ctx);
+                            }
+                            let rem = ui.available_width().max(80.0);
+                            ui.allocate_ui_with_layout(Vec2::new(rem, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.add(egui::Label::new(RichText::new(msg).family(semi()).size(13.0).color(INK)).truncate());
                             });
                         });
                     });
-                ui.add_space(6.0);
+                ui.add_space(8.0);
             } else if let Some(new_ver) = remote_new {
                 let dir = PathBuf::from(&self.target);
                 egui::Frame::none()
                     .fill(ACCENT_BG)
-                    .stroke(stroke(1.0, ACCENT))
+                    .stroke(stroke(1.0, LINE_GOLD))
                     .rounding(Rounding::same(8.0))
                     .inner_margin(egui::Margin::symmetric(14.0, 8.0))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("✦  Versión {new_ver} disponible")).family(semi()).size(13.5).color(ACCENT));
-                            ui.label(RichText::new("· Tus partidas y ajustes se conservan intactos.").size(12.5).color(MUTED));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if secondary(ui, "Actualizar y jugar", 148.0) {
-                                    self.start_update(Job::Fetch(dir), ctx);
-                                }
+                        right_row(ui, 32.0, |ui| {
+                            if secondary(ui, "Actualizar y jugar", 146.0) {
+                                self.start_update(Job::Fetch(dir), ctx);
+                            }
+                            let rem = ui.available_width().max(80.0);
+                            ui.allocate_ui_with_layout(Vec2::new(rem, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!("Versión {new_ver} disponible · Tus partidas y ajustes no se tocan."))
+                                            .family(semi())
+                                            .size(13.0)
+                                            .color(ACCENT),
+                                    )
+                                    .truncate(),
+                                );
                             });
                         });
                     });
-                ui.add_space(6.0);
+                ui.add_space(8.0);
             }
 
             if let Some(t) = &self.toast {
                 let mut clear = false;
                 egui::Frame::none()
-                    .fill(SURFACE_HI)
-                    .stroke(stroke(1.0, t.color.linear_multiply(0.65)))
+                    .fill(SURFACE)
+                    .stroke(stroke(1.0, t.color.linear_multiply(0.55)))
                     .rounding(Rounding::same(8.0))
                     .inner_margin(egui::Margin::symmetric(14.0, 8.0))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&t.text).size(13.0).color(t.color));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ghost_button(ui, "Cerrar", MUTED) {
-                                    clear = true;
-                                }
+                        right_row(ui, 32.0, |ui| {
+                            if ghost_button(ui, "Cerrar", MUTED) {
+                                clear = true;
+                            }
+                            let rem = ui.available_width().max(80.0);
+                            ui.allocate_ui_with_layout(Vec2::new(rem, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.add(egui::Label::new(RichText::new(&t.text).size(13.0).color(t.color)).truncate());
                             });
                         });
                     });
                 if clear {
                     self.toast = None;
                 }
-                ui.add_space(6.0);
+                ui.add_space(8.0);
             }
         }
 
-        fn launcher_display_tab(&mut self, ui: &mut egui::Ui, pad_on: bool) {
-            let mut changed = false;
-            if let Some(v) = setting_pills(
-                ui,
-                "Resolución interna",
-                "Definición a la que dibuja el motor (16:9). Elegirla aquí evita tener que reiniciar el juego desde su menú.",
-                self.settings.resolution,
-                &[(1080, "1080p Full HD"), (1440, "1440p 2K"), (2160, "4K UHD")],
-                pad_on && self.pad_row == 0,
-            ) {
-                self.settings.resolution = v;
-                changed = true;
-            }
-            ui.add_space(4.0);
-
-            if let Some(v) = setting_pills(
-                ui,
-                "Fluidez de imagen",
-                "30 FPS conserva la cadencia original de PS4; 60 FPS duplica la respuesta en cámara y combate a velocidad real.",
-                self.settings.fps,
-                &[(30, "30 FPS · Original"), (60, "60 FPS")],
-                pad_on && self.pad_row == 1,
-            ) {
-                self.settings.fps = v;
-                changed = true;
-            }
-            ui.add_space(4.0);
-
-            if let Some(v) = setting_pills(
-                ui,
-                "Modo de pantalla",
-                "Sin bordes ocupa todo el monitor y permite cambiar de ventana al momento; en Ventana puedes moverla libremente.",
-                self.settings.window,
-                &[(0, "Sin bordes"), (1, "En ventana")],
-                pad_on && self.pad_row == 2,
-            ) {
-                self.settings.window = v;
-                changed = true;
-            }
-            ui.add_space(4.0);
-
-            if let Some(v) = setting_pills(
-                ui,
-                "Escalado al adaptar pantalla",
-                "Cómo se estira la imagen cuando la resolución interna del juego y el tamaño de tu monitor o ventana son distintos.",
-                self.settings.scaling,
-                &[(0, "Estándar"), (1, "Nítido")],
-                pad_on && self.pad_row == 3,
-            ) {
-                self.settings.scaling = v;
-                changed = true;
-            }
-
-            let total_monitors = self.monitors.max(self.settings.monitor);
-            if total_monitors > 1 {
-                ui.add_space(4.0);
-                let labels: Vec<(i32, String)> = (1..=total_monitors)
-                    .map(|i| (i, if i == 1 { "1 (Principal)".into() } else { format!("Pantalla {i}") }))
-                    .collect();
-                let refs: Vec<(i32, &str)> = labels.iter().map(|(i, s)| (*i, s.as_str())).collect();
-                if let Some(v) = setting_pills(
-                    ui,
-                    "Monitor",
-                    "Elige en qué pantalla se abre Bloodborne.",
-                    self.settings.monitor,
-                    &refs,
-                    pad_on && self.pad_row == 4,
-                ) {
-                    self.settings.monitor = v;
-                    changed = true;
-                }
-            }
-
-            if changed {
-                self.save_settings();
-            }
-        }
-
-        fn launcher_image_tab(&mut self, ui: &mut egui::Ui, pad_on: bool) {
+        fn launcher_settings_tab(&mut self, ui: &mut egui::Ui, pad_on: bool) {
             let mut changed = false;
             let preset = self.settings.preset();
             let preset_opts: &[(VisualPreset, &str)] = match preset {
                 VisualPreset::Custom => &[
                     (VisualPreset::Original, "Original (PS4)"),
-                    (VisualPreset::Enhanced, "Mejorada"),
+                    (VisualPreset::Enhanced, "Alta"),
                     (VisualPreset::Custom, "Personalizada"),
                 ],
-                _ => &[(VisualPreset::Original, "Original (PS4)"), (VisualPreset::Enhanced, "Mejorada")],
+                _ => &[(VisualPreset::Original, "Original (PS4)"), (VisualPreset::Enhanced, "Alta")],
             };
-            if let Some(p) = setting_pills(
-                ui,
-                "Perfil de calidad visual",
-                "Mejorada sube al máximo la nitidez lejana (16x) y el escalado nítido sin reducir los FPS.",
-                preset,
-                preset_opts,
-                pad_on && self.pad_row == 0,
-            ) {
-                if p != VisualPreset::Custom {
-                    self.settings.apply_preset(p);
-                    changed = true;
-                }
-            }
-            ui.add_space(3.0);
-
             let aniso_cur = match self.settings.anisotropy {
                 8 => 8,
                 16 => 16,
                 _ => 0,
             };
-            if let Some(v) = setting_pills(
-                ui,
-                "Nitidez de superficies lejanas",
-                "Evita que adoquines, tejados y muros vistos en ángulo se difuminen a media distancia.",
-                aniso_cur,
-                &[(0, "Original (4x)"), (8, "Alta (8x)"), (16, "Máxima (16x)")],
-                pad_on && self.pad_row == 1,
-            ) {
-                self.settings.anisotropy = v;
-                changed = true;
-            }
-            ui.add_space(3.0);
+            let total_monitors = self.monitors.max(self.settings.monitor);
 
-            if let Some(v) = setting_pills(
-                ui,
-                "Desenfoque de movimiento",
-                "Difumina ligeramente el entorno al girar rápido o esquivar.",
-                self.settings.motion_blur,
-                &[(true, "Activado"), (false, "Apagado")],
-                pad_on && self.pad_row == 2,
-            ) {
-                self.settings.motion_blur = v;
-                changed = true;
-            }
-            ui.add_space(3.0);
-
-            if let Some(v) = setting_pills(
-                ui,
-                "Efecto de lente en los bordes",
-                "Halo cromático rojizo y azulado propio de Yharnam. Apágalo si prefieres bordes limpios.",
-                self.settings.aberration,
-                &[(true, "Activado"), (false, "Apagado")],
-                pad_on && self.pad_row == 3,
-            ) {
-                self.settings.aberration = v;
-                changed = true;
-            }
-            ui.add_space(3.0);
-
-            if let Some(v) = setting_pills(
-                ui,
-                "Iconos del mando",
-                "Símbolos de botones en menús. En Automático detecta tu mando al instante.",
-                self.settings.buttons,
-                &[(Buttons::Auto, "Automático"), (Buttons::Xbox, "Xbox"), (Buttons::Ps4, "PlayStation")],
-                pad_on && self.pad_row == 4,
-            ) {
-                self.settings.buttons = v;
-                changed = true;
-            }
-            ui.add_space(3.0);
-
-            if let Some(v) = setting_pills(
-                ui,
-                "Contador en pantalla",
-                "Muestra los FPS o las métricas técnicas en tiempo real durante la partida.",
-                self.settings.overlay,
-                &[(0, "Oculto"), (1, "Solo FPS"), (2, "Completo izq."), (3, "Completo der.")],
-                pad_on && self.pad_row == 5,
-            ) {
-                self.settings.overlay = v;
-                changed = true;
-            }
-            ui.add_space(4.0);
-
-            ui.horizontal(|ui| {
-                ui.add_space(4.0);
-                if ui.checkbox(&mut self.settings.background_sound, "Seguir oyendo el juego en segundo plano (Alt + Tab)").changed() {
+            ui.add_space(2.0);
+            ui.columns(2, |cols| {
+                // Columna izquierda
+                let left = &mut cols[0];
+                if let Some(v) = option_group(
+                    left,
+                    "Resolución",
+                    self.settings.resolution,
+                    &[(1080, "1920×1080"), (1440, "2560×1440"), (2160, "3840×2160")],
+                    pad_on && self.pad_row == 0,
+                ) {
+                    self.settings.resolution = v;
                     changed = true;
                 }
-                ui.add_space(16.0);
-                if ui.checkbox(&mut self.settings.updates, "Avisar cuando salga una versión nueva").changed() {
+                left.add_space(12.0);
+
+                if let Some(v) = option_group(
+                    left,
+                    "Modo de pantalla",
+                    self.settings.window,
+                    &[(0, "Sin bordes"), (1, "Ventana")],
+                    pad_on && self.pad_row == 2,
+                ) {
+                    self.settings.window = v;
+                    changed = true;
+                }
+                left.add_space(12.0);
+
+                if let Some(p) = option_group(left, "Calidad", preset, preset_opts, pad_on && self.pad_row == 4) {
+                    if p != VisualPreset::Custom {
+                        self.settings.apply_preset(p);
+                        changed = true;
+                    }
+                }
+                left.add_space(12.0);
+
+                if let Some(v) = option_group(
+                    left,
+                    "Desenfoque de movimiento",
+                    self.settings.motion_blur,
+                    &[(true, "Activado"), (false, "Desactivado")],
+                    pad_on && self.pad_row == 6,
+                ) {
+                    self.settings.motion_blur = v;
+                    changed = true;
+                }
+                left.add_space(12.0);
+
+                if let Some(v) = option_group(
+                    left,
+                    "Iconos del mando",
+                    self.settings.buttons,
+                    &[(Buttons::Auto, "Automático"), (Buttons::Xbox, "Xbox"), (Buttons::Ps4, "PlayStation")],
+                    pad_on && self.pad_row == 8,
+                ) {
+                    self.settings.buttons = v;
+                    changed = true;
+                }
+
+                // Columna derecha
+                let right = &mut cols[1];
+                if let Some(v) = option_group(
+                    right,
+                    "FPS",
+                    self.settings.fps,
+                    &[(30, "30 FPS"), (60, "60 FPS")],
+                    pad_on && self.pad_row == 1,
+                ) {
+                    self.settings.fps = v;
+                    changed = true;
+                }
+                right.add_space(12.0);
+
+                if let Some(v) = option_group(
+                    right,
+                    "Escalado",
+                    self.settings.scaling,
+                    &[(0, "Estándar"), (1, "Nítido")],
+                    pad_on && self.pad_row == 3,
+                ) {
+                    self.settings.scaling = v;
+                    changed = true;
+                }
+                right.add_space(12.0);
+
+                if let Some(v) = option_group(
+                    right,
+                    "Filtro anisotrópico",
+                    aniso_cur,
+                    &[(0, "4x"), (8, "8x"), (16, "16x")],
+                    pad_on && self.pad_row == 5,
+                ) {
+                    self.settings.anisotropy = v;
+                    changed = true;
+                }
+                right.add_space(12.0);
+
+                if let Some(v) = option_group(
+                    right,
+                    "Aberración cromática",
+                    self.settings.aberration,
+                    &[(true, "Activada"), (false, "Desactivada")],
+                    pad_on && self.pad_row == 7,
+                ) {
+                    self.settings.aberration = v;
+                    changed = true;
+                }
+
+                if total_monitors > 1 {
+                    right.add_space(12.0);
+                    let labels: Vec<(i32, String)> = (1..=total_monitors)
+                        .map(|i| (i, if i == 1 { "Monitor 1".into() } else { format!("Monitor {i}") }))
+                        .collect();
+                    let refs: Vec<(i32, &str)> = labels.iter().map(|(i, s)| (*i, s.as_str())).collect();
+                    if let Some(v) = option_group(right, "Monitor", self.settings.monitor, &refs, pad_on && self.pad_row == 9) {
+                        self.settings.monitor = v;
+                        changed = true;
+                    }
+                }
+            });
+
+            ui.add_space(14.0);
+            let y = ui.cursor().top();
+            let r = ui.max_rect();
+            ui.painter().line_segment([Pos2::new(r.left(), y), Pos2::new(r.right(), y)], stroke(1.0, LINE));
+            ui.add_space(12.0);
+
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 22.0;
+                if ui.checkbox(&mut self.settings.background_sound, "Sonido en segundo plano").changed() {
+                    changed = true;
+                }
+                if ui.checkbox(&mut self.settings.updates, "Buscar actualizaciones al iniciar").changed() {
                     changed = true;
                 }
             });
@@ -1354,207 +1278,243 @@ mod win {
         fn launcher_files_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pad_on: bool) {
             let dir = PathBuf::from(&self.target);
 
-            // 1. Partidas guardadas y copias de seguridad
+            // 1. Partidas guardadas y respaldos (botones reservados primero a la derecha para truncado limpio)
             let (save_files, save_bytes) = backup::save_stats(&dir);
             egui::Frame::none()
                 .fill(SURFACE)
-                .stroke(stroke(if pad_on { 1.5 } else { 1.0 }, if pad_on { ACCENT } else { LINE }))
+                .stroke(stroke(1.0, if pad_on { ACCENT } else { LINE }))
                 .rounding(Rounding::same(8.0))
-                .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                .inner_margin(egui::Margin::symmetric(16.0, 12.0))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.label(strong("Partidas guardadas y respaldos", 14.5));
+                    right_row(ui, 32.0, |ui| {
+                        if ghost_button(ui, "Abrir carpeta", INK) {
+                            let user_dir = dir.join("user");
+                            open_in_shell(if user_dir.exists() { &user_dir } else { &dir });
+                        }
+                        if !self.backups.is_empty() && ghost_button(ui, "Restaurar…", ACCENT) {
+                            self.confirm_restore = self.backups.first().cloned();
+                        }
+                        if secondary(ui, "Respaldar ahora", 128.0) {
+                            match backup::create_backup(&dir) {
+                                Ok(b) => {
+                                    self.backups = backup::list_backups(&dir);
+                                    self.toast = Some(Toast { text: format!("✔ Copia guardada: {}", b.label), color: OK });
+                                }
+                                Err(e) => self.toast = Some(Toast { text: e, color: WARN }),
+                            }
+                        }
+
+                        let rem = ui.available_width().max(80.0);
+                        ui.allocate_ui_with_layout(Vec2::new(rem, 38.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                            ui.set_max_width(rem);
+                            ui.add(egui::Label::new(strong("Partidas guardadas", 14.5)).truncate());
                             let summary = if save_files > 0 {
                                 format!(
                                     "Partida activa ({:.1} MB)  ·  {} {}",
                                     save_bytes as f64 / (1024.0 * 1024.0),
                                     self.backups.len(),
-                                    if self.backups.len() == 1 { "copia guardada" } else { "copias guardadas" }
+                                    if self.backups.len() == 1 { "copia en backups\\" } else { "copias en backups\\" }
                                 )
                             } else {
-                                format!("Aún no hay partidas en user\\  ·  {} copias en backups\\", self.backups.len())
+                                format!("Sin partidas en user\\  ·  {} copias en backups\\", self.backups.len())
                             };
-                            ui.label(RichText::new(summary).size(12.5).color(MUTED));
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ghost_button(ui, "Abrir carpeta", INK) {
-                                let user_dir = dir.join("user");
-                                open_in_shell(if user_dir.exists() { &user_dir } else { &dir });
-                            }
-                            if !self.backups.is_empty() && ghost_button(ui, "Restaurar…", ACCENT) {
-                                self.confirm_restore = self.backups.first().cloned();
-                            }
-                            if secondary(ui, "Respaldar ahora", 126.0) {
-                                match backup::create_backup(&dir) {
-                                    Ok(b) => {
-                                        self.backups = backup::list_backups(&dir);
-                                        self.toast = Some(Toast { text: format!("✔ Copia guardada: {}", b.label), color: OK });
-                                    }
-                                    Err(e) => self.toast = Some(Toast { text: e, color: WARN }),
-                                }
-                            }
+                            ui.add(egui::Label::new(RichText::new(summary).size(12.5).color(MUTED)).truncate());
                         });
                     });
 
                     if let Some(chosen) = self.confirm_restore.clone() {
-                        ui.add_space(8.0);
+                        ui.add_space(10.0);
                         egui::Frame::none()
                             .fill(BG)
-                            .stroke(stroke(1.0, WARN.linear_multiply(0.7)))
+                            .stroke(stroke(1.0, WARN.linear_multiply(0.6)))
                             .rounding(Rounding::same(6.0))
                             .inner_margin(egui::Margin::symmetric(12.0, 8.0))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new("Elegir copia a restaurar:").family(semi()).size(12.5).color(WARN));
-                                    egui::ComboBox::from_id_salt("restore_pick")
-                                        .selected_text(&chosen.label)
-                                        .width(210.0)
-                                        .show_ui(ui, |ui| {
-                                            for b in &self.backups {
-                                                if ui.selectable_label(b.name == chosen.name, &b.label).clicked() {
-                                                    self.confirm_restore = Some(b.clone());
-                                                }
+                                right_row(ui, 32.0, |ui| {
+                                    if ghost_button(ui, "Cancelar", MUTED) {
+                                        self.confirm_restore = None;
+                                    }
+                                    if secondary(ui, "Confirmar restauración", 158.0) {
+                                        match backup::restore_backup(&dir, &chosen.path) {
+                                            Ok(()) => {
+                                                self.toast = Some(Toast { text: format!("✔ Partida restaurada desde {}", chosen.label), color: OK });
+                                                self.confirm_restore = None;
                                             }
-                                        });
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ghost_button(ui, "Cancelar", MUTED) {
-                                            self.confirm_restore = None;
+                                            Err(e) => self.toast = Some(Toast { text: e, color: BAD }),
                                         }
-                                        if secondary(ui, "Confirmar restauración", 158.0) {
-                                            match backup::restore_backup(&dir, &chosen.path) {
-                                                Ok(()) => {
-                                                    self.toast = Some(Toast { text: format!("✔ Partida restaurada desde {}", chosen.label), color: OK });
-                                                    self.confirm_restore = None;
+                                    }
+                                    let rem = ui.available_width().max(80.0);
+                                    ui.allocate_ui_with_layout(Vec2::new(rem, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                        ui.label(RichText::new("Copia:").family(semi()).size(12.5).color(WARN));
+                                        egui::ComboBox::from_id_salt("restore_pick")
+                                            .selected_text(&chosen.label)
+                                            .width((rem - 64.0).clamp(110.0, 240.0))
+                                            .show_ui(ui, |ui| {
+                                                for b in &self.backups {
+                                                    if ui.selectable_label(b.name == chosen.name, &b.label).clicked() {
+                                                        self.confirm_restore = Some(b.clone());
+                                                    }
                                                 }
-                                                Err(e) => self.toast = Some(Toast { text: e, color: BAD }),
-                                            }
-                                        }
+                                            });
                                     });
                                 });
                             });
                     }
                 });
 
-            ui.add_space(6.0);
+            ui.add_space(8.0);
 
-            // 2. Rutas de juego y DLC sin recompilar shaders
+            // 2. Rutas de juego y DLC (botones reservados primero a la derecha para que ninguna ruta larga los pise)
             egui::Frame::none()
                 .fill(SURFACE)
                 .stroke(stroke(1.0, LINE))
                 .rounding(Rounding::same(8.0))
-                .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                .inner_margin(egui::Margin::symmetric(16.0, 12.0))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(strong("Copia del juego y DLC (sin reinstalar shaders)", 14.5));
-                    ui.add_space(4.0);
+                    ui.label(strong("Juego y DLC", 14.5));
+                    ui.add_space(6.0);
 
                     // Fila Juego
-                    ui.horizontal(|ui| {
-                        let st = self.game_status();
-                        let (mark, col) = match &st {
-                            Some(s) if s.color == OK => ("✔", OK),
-                            Some(s) => ("!", s.color),
-                            None => ("○", MUTED),
-                        };
-                        ui.label(RichText::new(mark).color(col).size(13.5));
-                        ui.label(RichText::new("Juego:").family(semi()).size(13.0).color(INK));
-                        ui.add(egui::Label::new(RichText::new(if self.game.is_empty() { "Sin configurar" } else { &self.game }).size(12.5).color(MUTED)).truncate());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ghost_button(ui, "Reubicar…", INK) {
-                                if let Some(p) = pick_folder(&self.game) {
-                                    self.set(Slot::Game, p);
-                                    if self.game_is_109() || self.patch_check == Some(Eboot::Ok109) {
-                                        self.persist_routes("✔ Ruta del juego actualizada.");
-                                    } else {
-                                        self.toast = Some(Toast { text: "Esa carpeta necesita además la actualización 1.09.".into(), color: WARN });
-                                    }
+                    right_row(ui, 36.0, |ui| {
+                        if ghost_button(ui, "Reubicar…", INK) {
+                            if let Some(p) = pick_folder(&self.game) {
+                                self.set(Slot::Game, p);
+                                if self.game_is_109() || self.patch_check == Some(Eboot::Ok109) {
+                                    self.persist_routes("✔ Ruta del juego actualizada.");
+                                } else {
+                                    self.toast = Some(Toast { text: "Esa carpeta necesita además la actualización 1.09.".into(), color: WARN });
                                 }
+                            }
+                        }
+                        let rem = (ui.available_width() - 8.0).max(80.0);
+                        ui.allocate_ui_with_layout(Vec2::new(rem, 36.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                            ui.set_max_width(rem);
+                            let st = self.game_status();
+                            let (mark, col, status_txt) = match &st {
+                                Some(s) if s.color == OK => ("✔", OK, s.text.as_str()),
+                                Some(s) => ("!", s.color, s.text.as_str()),
+                                None => ("○", MUTED, "Sin configurar"),
+                            };
+                            ui.horizontal(|ui| {
+                                ui.set_max_width(rem);
+                                ui.label(RichText::new(mark).color(col).size(13.0));
+                                ui.label(RichText::new("Juego:").family(semi()).size(13.0).color(INK));
+                                ui.add(egui::Label::new(RichText::new(status_txt).size(12.5).color(col)).truncate());
+                            });
+                            if !self.game.is_empty() {
+                                ui.add(egui::Label::new(RichText::new(&self.game).size(12.0).color(SUBTLE)).truncate());
                             }
                         });
                     });
 
                     if !self.game_is_109() {
-                        ui.add_space(2.0);
-                        ui.horizontal(|ui| {
-                            let ok = self.patch_check == Some(Eboot::Ok109);
-                            ui.label(RichText::new(if ok { "✔" } else { "!" }).color(if ok { OK } else { WARN }).size(13.5));
-                            ui.label(RichText::new("Parche 1.09:").family(semi()).size(13.0).color(INK));
-                            ui.add(egui::Label::new(RichText::new(if self.patch.is_empty() { "Falta elegir carpeta 1.09" } else { &self.patch }).size(12.5).color(MUTED)).truncate());
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ghost_button(ui, "Elegir 1.09…", ACCENT) {
-                                    if let Some(p) = pick_folder(&self.patch) {
-                                        self.set(Slot::Patch, p);
-                                        self.persist_routes("✔ Actualización 1.09 guardada.");
-                                    }
+                        ui.add_space(6.0);
+                        right_row(ui, 36.0, |ui| {
+                            if ghost_button(ui, "Elegir 1.09…", ACCENT) {
+                                if let Some(p) = pick_folder(&self.patch) {
+                                    self.set(Slot::Patch, p);
+                                    self.persist_routes("✔ Actualización 1.09 guardada.");
+                                }
+                            }
+                            let rem = (ui.available_width() - 8.0).max(80.0);
+                            ui.allocate_ui_with_layout(Vec2::new(rem, 36.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                                ui.set_max_width(rem);
+                                let ok = self.patch_check == Some(Eboot::Ok109);
+                                ui.horizontal(|ui| {
+                                    ui.set_max_width(rem);
+                                    ui.label(RichText::new(if ok { "✔" } else { "!" }).color(if ok { OK } else { WARN }).size(13.0));
+                                    ui.label(RichText::new("Actualización 1.09:").family(semi()).size(13.0).color(INK));
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(if ok { "Verificada" } else { "Falta elegir carpeta 1.09" })
+                                                .size(12.5)
+                                                .color(if ok { OK } else { WARN }),
+                                        )
+                                        .truncate(),
+                                    );
+                                });
+                                if !self.patch.is_empty() {
+                                    ui.add(egui::Label::new(RichText::new(&self.patch).size(12.0).color(SUBTLE)).truncate());
                                 }
                             });
                         });
                     }
 
-                    ui.add_space(2.0);
-                    // Fila DLC
-                    ui.horizontal(|ui| {
+                    ui.add_space(6.0);
+                    // Fila DLC: nombres detectados en una línea, ruta truncada debajo, botones fijos a la derecha
+                    right_row(ui, 36.0, |ui| {
+                        if !self.dlc.is_empty() && ghost_button(ui, "Quitar", MUTED) {
+                            self.dlc.clear();
+                            self.dlc_found = None;
+                            self.persist_routes("✔ DLC desactivados.");
+                        }
+                        if ghost_button(ui, if self.dlc.is_empty() { "Añadir DLC…" } else { "Cambiar…" }, ACCENT) {
+                            if let Some(p) = pick_folder(&self.dlc) {
+                                self.set(Slot::Dlc, p);
+                                self.persist_routes("✔ Carpeta de DLC actualizada.");
+                            }
+                        }
+
+                        let rem = (ui.available_width() - 8.0).max(80.0);
                         let dlc_st = self.dlc_status();
                         let has_dlc = dlc_st.as_ref().is_some_and(|s| s.color == OK);
-                        ui.label(RichText::new(if has_dlc { "✔" } else { "○" }).color(if has_dlc { OK } else { SUBTLE }).size(13.5));
-                        ui.label(RichText::new("DLC:").family(semi()).size(13.0).color(INK));
-                        let desc = match &dlc_st {
-                            Some(s) if s.color == OK => format!("{} ({})", s.text, self.dlc),
-                            Some(s) => s.text.clone(),
-                            None => "Sin DLC configurados (opcional: carpeta con los .pkg de The Old Hunters)".into(),
-                        };
-                        ui.add(egui::Label::new(RichText::new(desc).size(12.5).color(if has_dlc { OK } else { MUTED })).truncate());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if !self.dlc.is_empty() && ghost_button(ui, "Quitar", MUTED) {
-                                self.dlc.clear();
-                                self.dlc_found = None;
-                                self.persist_routes("✔ DLC desactivados.");
-                            }
-                            if ghost_button(ui, if self.dlc.is_empty() { "Añadir DLC…" } else { "Cambiar…" }, ACCENT) {
-                                if let Some(p) = pick_folder(&self.dlc) {
-                                    self.set(Slot::Dlc, p);
-                                    self.persist_routes("✔ Carpeta de DLC actualizada.");
-                                }
+                        let row_h = if self.dlc.is_empty() { 22.0 } else { 36.0 };
+                        ui.allocate_ui_with_layout(Vec2::new(rem, row_h), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                            ui.set_max_width(rem);
+                            ui.horizontal(|ui| {
+                                ui.set_max_width(rem);
+                                ui.label(RichText::new(if has_dlc { "✔" } else { "○" }).color(if has_dlc { OK } else { SUBTLE }).size(13.0));
+                                ui.label(RichText::new("DLC:").family(semi()).size(13.0).color(INK));
+                                let names = match &dlc_st {
+                                    Some(s) => s.text.as_str(),
+                                    None => "Sin DLC configurados (opcional)",
+                                };
+                                let col = dlc_st.as_ref().map(|s| s.color).unwrap_or(MUTED);
+                                ui.add(egui::Label::new(RichText::new(names).size(12.5).color(col)).truncate());
+                            });
+                            if !self.dlc.is_empty() {
+                                ui.add(egui::Label::new(RichText::new(&self.dlc).size(12.0).color(SUBTLE)).truncate());
                             }
                         });
                     });
                 });
 
-            ui.add_space(6.0);
+            ui.add_space(8.0);
 
             // 3. Mantenimiento y diagnóstico
             egui::Frame::none()
                 .fill(SURFACE)
                 .stroke(stroke(1.0, LINE))
                 .rounding(Rounding::same(8.0))
-                .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                .inner_margin(egui::Margin::symmetric(16.0, 12.0))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.label(strong("Mantenimiento y diagnóstico", 14.0));
+                    right_row(ui, 32.0, |ui| {
+                        if ghost_button(ui, "Desinstalar…", BAD) {
+                            self.uninstall = Some(Uninstall::new(dir.clone()));
+                        }
+                        if ghost_button(ui, "Instalar de cero…", MUTED) {
+                            self.page = Page::Setup;
+                        }
+                        if ghost_button(ui, "Reparar", INK) {
+                            self.start_update(Job::Apply { dir: dir.clone(), reopen: false }, ctx);
+                        }
+                        let run_log = dir.join("out").join("run.log");
+                        if run_log.exists() && ghost_button(ui, "Ver run.log", INK) {
+                            open_in_shell(&run_log);
+                        }
+                        if ghost_button(ui, "Carpeta", INK) {
+                            open_in_shell(&dir);
+                        }
+
+                        let rem = (ui.available_width() - 8.0).max(80.0);
+                        ui.allocate_ui_with_layout(Vec2::new(rem, 36.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                            ui.set_max_width(rem);
+                            ui.add(egui::Label::new(strong("Instalación", 14.0)).truncate());
                             ui.add(egui::Label::new(RichText::new(dir.display().to_string()).size(12.0).color(SUBTLE)).truncate());
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ghost_button(ui, "Desinstalar…", BAD) {
-                                self.uninstall = Some(Uninstall::new(dir.clone()));
-                            }
-                            if ghost_button(ui, "Instalar de cero…", MUTED) {
-                                self.page = Page::Setup;
-                            }
-                            if ghost_button(ui, "Reparar", INK) {
-                                self.start_update(Job::Apply { dir: dir.clone(), reopen: false }, ctx);
-                            }
-                            let run_log = dir.join("out").join("run.log");
-                            if run_log.exists() && ghost_button(ui, "Ver run.log", INK) {
-                                open_in_shell(&run_log);
-                            }
-                            if ghost_button(ui, "Carpeta", INK) {
-                                open_in_shell(&dir);
-                            }
                         });
                     });
                 });
@@ -1564,32 +1524,32 @@ mod win {
             self.launcher_banners(ui, ctx);
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 match self.tab {
-                    Tab::Display => self.launcher_display_tab(ui, pad_on),
-                    Tab::Image => self.launcher_image_tab(ui, pad_on),
+                    Tab::Settings => self.launcher_settings_tab(ui, pad_on),
                     Tab::Files => self.launcher_files_tab(ui, ctx, pad_on),
                 }
             });
         }
 
         fn launcher_footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pad_on: bool) {
-            ui.horizontal(|ui| {
-                let hint = if pad_on {
-                    "Mando activo  ·  LB/RB: sección  ·  ↑↓←→: cambiar ajuste  ·  Start: jugar"
-                } else {
-                    "En partida: F1 o Back + Start abre Opciones  ·  Los ajustes se guardan al instante"
-                };
-                ui.label(RichText::new(hint).size(12.5).color(MUTED));
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let enter = ctx.memory(|m| m.focused().is_none())
-                        && ctx.input(|i| i.key_pressed(egui::Key::Enter))
-                        && self.confirm_restore.is_none();
-                    if primary(ui, true, "Jugar Bloodborne", 184.0) || enter {
-                        match play(Path::new(&self.target)) {
-                            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                            Err(e) => self.toast = Some(Toast { text: e, color: BAD }),
-                        }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let enter = ctx.memory(|m| m.focused().is_none())
+                    && ctx.input(|i| i.key_pressed(egui::Key::Enter))
+                    && self.confirm_restore.is_none();
+                if primary(ui, true, "Jugar Bloodborne", 184.0) || enter {
+                    match play(Path::new(&self.target)) {
+                        Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                        Err(e) => self.toast = Some(Toast { text: e, color: BAD }),
                     }
+                }
+
+                let hint = if pad_on {
+                    "Mando activo  ·  LB/RB: pestaña  ·  ↑↓←→: cambiar ajuste  ·  Start: jugar"
+                } else {
+                    "En partida: F1 o Back + Start abre Opciones"
+                };
+                let rem = ui.available_width().max(80.0);
+                ui.allocate_ui_with_layout(Vec2::new(rem, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(hint).size(12.5).color(MUTED)).truncate());
                 });
             });
         }
@@ -1610,7 +1570,7 @@ mod win {
                     ui.add(
                         egui::Label::new(
                             RichText::new(
-                                "Se descarga desde GitHub, actualiza Moon Presence y abre Bloodborne automáticamente al terminar. Tus partidas guardadas, respaldos y ajustes no se tocan.",
+                                "Se descarga desde GitHub, actualiza Moon Presence y abre Bloodborne automáticamente al terminar. Tus partidas, respaldos y ajustes no se tocan.",
                             )
                             .size(14.0)
                             .color(MUTED),
@@ -1638,8 +1598,8 @@ mod win {
                 Status { text: format!("No es la carpeta del juego: falta {}", g.missing.join(", ")), color: BAD }
             } else {
                 match &g.eboot {
-                    Eboot::Ok109 => Status { text: "Bloodborne 1.09 verificado".into(), color: OK },
-                    Eboot::OtherVersion(_) => Status { text: "Bloodborne (versión anterior): añade abajo la actualización 1.09".into(), color: WARN },
+                    Eboot::Ok109 => Status { text: "Bloodborne 1.09".into(), color: OK },
+                    Eboot::OtherVersion(_) => Status { text: "Versión anterior: añade la actualización 1.09".into(), color: WARN },
                     e => Status { text: e.explain(), color: BAD },
                 }
             })
@@ -1647,11 +1607,11 @@ mod win {
 
         fn patch_status(&self) -> Option<Status> {
             if self.game_is_109() {
-                return Some(Status { text: "No hace falta: tu carpeta del juego ya incluye la 1.09".into(), color: SUBTLE });
+                return Some(Status { text: "No hace falta: tu juego ya es la 1.09".into(), color: SUBTLE });
             }
             let e = self.patch_check.as_ref()?;
             Some(match e {
-                Eboot::Ok109 => Status { text: "Actualización 1.09 verificada".into(), color: OK },
+                Eboot::Ok109 => Status { text: "Actualización 1.09".into(), color: OK },
                 e => Status { text: e.explain(), color: BAD },
             })
         }
@@ -1682,44 +1642,45 @@ mod win {
         fn source_row(ui: &mut egui::Ui, title: &str, hint: &str, path: &str, status: Option<Status>, enabled: bool) -> Option<String> {
             let mut picked = None;
             let filled = status.as_ref().is_some_and(|s| s.color == OK);
-            let stroke = if filled { OK.linear_multiply(0.42) } else { LINE };
+            let border = if filled { OK.linear_multiply(0.4) } else { LINE };
             egui::Frame::none()
                 .fill(SURFACE)
-                .stroke(Stroke::new(1.0_f32, stroke))
+                .stroke(stroke(1.0, border))
                 .rounding(Rounding::same(8.0))
                 .inner_margin(egui::Margin::symmetric(14.0, 9.0))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        let mark = match &status {
-                            Some(s) if s.color == OK => ("✔", OK),
-                            Some(s) if s.color == BAD => ("✖", BAD),
-                            Some(s) if s.color == WARN => ("!", WARN),
-                            _ => ("○", SUBTLE),
-                        };
-                        ui.add_sized([18.0, 20.0], egui::Label::new(RichText::new(mark.0).size(14.5).color(mark.1)));
-                        ui.vertical(|ui| {
-                            ui.set_width(ui.available_width() - 102.0);
-                            ui.label(strong(title, 14.0).color(if enabled { INK } else { SUBTLE }));
-                            if !path.is_empty() && enabled {
-                                ui.add(egui::Label::new(RichText::new(path).size(12.0).color(SUBTLE)).truncate());
-                            }
-                            match &status {
-                                Some(s) => {
-                                    ui.add(egui::Label::new(RichText::new(&s.text).size(12.5).color(s.color)).wrap());
+                    right_row(ui, 36.0, |ui| {
+                        if enabled && secondary(ui, if path.is_empty() { "Buscar…" } else { "Cambiar…" }, 88.0) {
+                            picked = pick_folder(path);
+                        }
+                        let rem = (ui.available_width() - 6.0).max(80.0);
+                        ui.allocate_ui_with_layout(Vec2::new(rem, 42.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.set_max_width(rem);
+                            let mark = match &status {
+                                Some(s) if s.color == OK => ("✔", OK),
+                                Some(s) if s.color == BAD => ("✖", BAD),
+                                Some(s) if s.color == WARN => ("!", WARN),
+                                _ => ("○", SUBTLE),
+                            };
+                            ui.add_sized([18.0, 20.0], egui::Label::new(RichText::new(mark.0).size(14.5).color(mark.1)));
+                            let text_w = (rem - 26.0).max(60.0);
+                            ui.vertical(|ui| {
+                                ui.set_max_width(text_w);
+                                ui.add(egui::Label::new(strong(title, 14.0).color(if enabled { INK } else { SUBTLE })).truncate());
+                                if !path.is_empty() && enabled {
+                                    ui.add(egui::Label::new(RichText::new(path).size(12.0).color(SUBTLE)).truncate());
                                 }
-                                None => {
-                                    ui.add(egui::Label::new(RichText::new(hint).size(12.5).color(MUTED)).wrap());
-                                }
-                            }
-                        });
-                        if enabled {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if secondary(ui, if path.is_empty() { "Buscar…" } else { "Cambiar…" }, 88.0) {
-                                    picked = pick_folder(path);
+                                match &status {
+                                    Some(s) => {
+                                        ui.add(egui::Label::new(RichText::new(&s.text).size(12.5).color(s.color)).truncate());
+                                    }
+                                    None => {
+                                        ui.add(egui::Label::new(RichText::new(hint).size(12.5).color(MUTED)).truncate());
+                                    }
                                 }
                             });
-                        }
+                        });
                     });
                 });
             picked
@@ -1732,23 +1693,24 @@ mod win {
         }
 
         fn setup_page_inner(&mut self, ui: &mut egui::Ui) {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Elige tus carpetas o arrástralas directamente a esta ventana.").size(13.0).color(MUTED));
+            right_row(ui, 30.0, |ui| {
                 if let Some((dir, _)) = self.installed.clone() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ghost_button(ui, "Volver al lanzador", ACCENT) {
-                            self.load_installed_context(&dir);
-                            self.page = Page::Launcher;
-                        }
-                    });
+                    if ghost_button(ui, "Volver al lanzador", ACCENT) {
+                        self.load_installed_context(&dir);
+                        self.page = Page::Launcher;
+                    }
                 }
+                let rem = ui.available_width().max(80.0);
+                ui.allocate_ui_with_layout(Vec2::new(rem, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new("Elige tus carpetas o arrástralas a esta ventana.").size(13.0).color(MUTED)).truncate());
+                });
             });
             ui.add_space(6.0);
 
             let rows: [(Slot, &str, &str); 3] = [
-                (Slot::Game, "1. Juego (CUSA00900)", "La carpeta volcada y descifrada de tu PS4"),
-                (Slot::Patch, "2. Actualización 1.09", "Solo necesaria si tu carpeta del juego no es ya la 1.09"),
-                (Slot::Dlc, "3. DLC (opcional)", "La carpeta con los .pkg de The Old Hunters y los sombreros"),
+                (Slot::Game, "1. Juego (CUSA00900)", "Carpeta volcada y descifrada de tu PS4"),
+                (Slot::Patch, "2. Actualización 1.09", "Solo si tu juego no es ya la 1.09"),
+                (Slot::Dlc, "3. DLC (opcional)", "Carpeta con los .pkg de The Old Hunters"),
             ];
             for (slot, title, hint) in rows {
                 let (path, status, enabled) = match slot {
@@ -1766,47 +1728,31 @@ mod win {
             }
 
             ui.add_space(6.0);
-            // Ajustes iniciales rápidos antes del primer arranque
-            egui::Frame::none()
-                .fill(SURFACE)
-                .stroke(stroke(1.0, LINE))
-                .rounding(Rounding::same(8.0))
-                .inner_margin(egui::Margin::symmetric(14.0, 9.0))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(strong("Ajustes iniciales:", 13.5));
-                        ui.add_space(6.0);
-                        for (res, lbl) in [(1080, "1080p"), (1440, "1440p"), (2160, "4K")] {
-                            let active = self.settings.resolution == res;
-                            let btn = egui::Button::new(RichText::new(lbl).family(semi()).size(12.0).color(if active { ACCENT } else { MUTED }))
-                                .fill(if active { ACCENT_BG } else { BG })
-                                .stroke(stroke(1.0, if active { ACCENT } else { LINE }))
-                                .rounding(Rounding::same(4.0))
-                                .min_size(Vec2::new(54.0, 24.0));
-                            if ui.add(btn).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                self.settings.resolution = res;
-                            }
-                        }
-                        ui.add_space(12.0);
-                        for (fps, lbl) in [(30, "30 FPS"), (60, "60 FPS")] {
-                            let active = self.settings.fps == fps;
-                            let btn = egui::Button::new(RichText::new(lbl).family(semi()).size(12.0).color(if active { ACCENT } else { MUTED }))
-                                .fill(if active { ACCENT_BG } else { BG })
-                                .stroke(stroke(1.0, if active { ACCENT } else { LINE }))
-                                .rounding(Rounding::same(4.0))
-                                .min_size(Vec2::new(62.0, 24.0));
-                            if ui.add(btn).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                self.settings.fps = fps;
-                            }
-                        }
-                    });
-                });
+            ui.columns(2, |cols| {
+                if let Some(res) = option_group(
+                    &mut cols[0],
+                    "Resolución",
+                    self.settings.resolution,
+                    &[(1080, "1920×1080"), (1440, "2560×1440"), (2160, "3840×2160")],
+                    false,
+                ) {
+                    self.settings.resolution = res;
+                }
+                if let Some(fps) = option_group(
+                    &mut cols[1],
+                    "FPS",
+                    self.settings.fps,
+                    &[(30, "30 FPS"), (60, "60 FPS")],
+                    false,
+                ) {
+                    self.settings.fps = fps;
+                }
+            });
 
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
                 ui.label(strong("Instalar en:", 13.5));
-                ui.label(RichText::new("(unos 2 GB; tu copia del juego no se duplica, se lee de su carpeta)").size(12.0).color(SUBTLE));
+                ui.label(RichText::new("(unos 2 GB; el juego original no se copia)").size(12.0).color(SUBTLE));
             });
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if secondary(ui, "Cambiar…", 88.0) {
@@ -1817,7 +1763,7 @@ mod win {
                 ui.add(egui::TextEdit::singleline(&mut self.target).desired_width(ui.available_width()).margin(egui::vec2(8.0, 5.0)));
             });
             ui.add_space(2.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut self.desktop, "Accesos directos en el Escritorio (Bloodborne y Moon Presence)");
                 ui.add_space(12.0);
                 ui.checkbox(&mut self.start_menu, "En el menú Inicio");
@@ -1825,24 +1771,25 @@ mod win {
         }
 
         fn setup_footer(&mut self, ui: &mut egui::Ui) {
-            ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primary(ui, self.ready(), "Instalar Moon Presence", 190.0) {
+                    self.start_install();
+                }
                 let game_usable = self.game_check.as_ref().is_some_and(|g| g.ok() && matches!(g.eboot, Eboot::Ok109 | Eboot::OtherVersion(_)));
                 let hint = if self.game.is_empty() {
                     "Falta elegir la carpeta del juego (CUSA00900)"
                 } else if !game_usable {
                     "Esa carpeta no sirve: revisa el aviso en rojo"
                 } else if !self.game_is_109() && self.patch_check != Some(Eboot::Ok109) {
-                    "Falta elegir la carpeta de la actualización 1.09"
+                    "Falta elegir la actualización 1.09"
                 } else if self.target.trim().is_empty() {
                     "Falta la carpeta de destino"
                 } else {
                     "Compila los shaders para tu gráfica (unos 2 minutos)"
                 };
-                ui.label(RichText::new(hint).size(12.5).color(MUTED));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if primary(ui, self.ready(), "Instalar Moon Presence", 190.0) {
-                        self.start_install();
-                    }
+                let rem = ui.available_width().max(80.0);
+                ui.allocate_ui_with_layout(Vec2::new(rem, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(hint).size(12.5).color(MUTED)).truncate());
                 });
             });
         }
@@ -1862,18 +1809,19 @@ mod win {
             let failed = p.done && p.error.is_some();
             let (title, text) = match (self.job.updating().is_some(), failed) {
                 (false, false) => ("Instalando Moon Presence", "Empaqueta el código del juego y compila sus shaders para tu tarjeta gráfica."),
-                (false, true) => ("No se pudo completar la instalación", "Nada de tu copia original del juego se ha modificado. Puedes volver y reintentarlo."),
-                (true, false) => ("Actualizando Moon Presence", "Tus partidas guardadas, respaldos y ajustes permanecen intactos."),
+                (false, true) => ("No se pudo completar la instalación", "Nada de tu copia original del juego se ha modificado."),
+                (true, false) => ("Actualizando Moon Presence", "Tus partidas, respaldos y ajustes permanecen intactos."),
                 (true, true) => ("No se pudo completar la actualización", "Tus partidas y la versión anterior siguen intactas."),
             };
             ui.add_space(6.0);
             ui.label(display_title(title, 23.0));
             ui.label(RichText::new(text).size(13.5).color(MUTED));
             ui.add_space(20.0);
-            ui.horizontal(|ui| {
-                ui.label(strong(&p.step, 14.0));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(format!("{:.0} %", p.fraction * 100.0)).family(semi()).size(14.0).color(ACCENT));
+            right_row(ui, 22.0, |ui| {
+                ui.label(RichText::new(format!("{:.0} %", p.fraction * 100.0)).family(semi()).size(14.0).color(ACCENT));
+                let rem = ui.available_width().max(80.0);
+                ui.allocate_ui_with_layout(Vec2::new(rem, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(strong(&p.step, 14.0)).truncate());
                 });
             });
             ui.add_space(5.0);
@@ -1897,7 +1845,7 @@ mod win {
             ui.add_space(14.0);
             let open = failed || self.details;
             if ui
-                .add(egui::Label::new(RichText::new(if open { "▾ Ocultar registro detallado" } else { "▸ Ver registro detallado" }).size(12.5).color(MUTED)).sense(egui::Sense::click()))
+                .add(egui::Label::new(RichText::new(if open { "Ocultar detalles" } else { "Ver detalles" }).size(12.5).color(MUTED)).sense(egui::Sense::click()))
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
             {
@@ -1912,7 +1860,7 @@ mod win {
                     .inner_margin(egui::Margin::same(12.0))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        egui::ScrollArea::vertical().max_height(185.0).stick_to_bottom(true).show(ui, |ui| {
+                        egui::ScrollArea::vertical().max_height(200.0).stick_to_bottom(true).show(ui, |ui| {
                             for l in &p.log {
                                 ui.label(RichText::new(l).size(12.0).color(MUTED).monospace());
                             }
@@ -1929,17 +1877,8 @@ mod win {
                 let g = p.lock().unwrap();
                 g.done && g.error.is_some()
             });
-            ui.horizontal(|ui| {
-                let hint = match &self.job {
-                    _ if failed => "",
-                    Job::Install | Job::Apply { reopen: false, .. } => "Puedes dejar esta ventana en segundo plano mientras termina.",
-                    _ => "Bloodborne se abrirá automáticamente en cuanto termine.",
-                };
-                ui.label(RichText::new(hint).size(12.5).color(MUTED));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if !failed {
-                        return;
-                    }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if failed {
                     if let Some(dir) = self.job.updating().map(Path::to_path_buf) {
                         if primary(ui, true, "Reintentar", 140.0) {
                             self.start_update(self.job.clone(), ctx);
@@ -1950,6 +1889,15 @@ mod win {
                     } else if secondary(ui, "Volver", 104.0) {
                         self.page = Page::Setup;
                     }
+                }
+                let hint = match &self.job {
+                    _ if failed => "",
+                    Job::Install | Job::Apply { reopen: false, .. } => "Puedes dejar esta ventana en segundo plano.",
+                    _ => "Bloodborne se abrirá automáticamente al terminar.",
+                };
+                let rem = ui.available_width().max(80.0);
+                ui.allocate_ui_with_layout(Vec2::new(rem, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(hint).size(12.5).color(MUTED)).truncate());
                 });
             });
         }
@@ -1964,7 +1912,14 @@ mod win {
                 None => {
                     ui.label(display_title(format!("Desinstalar {APP}"), 23.0));
                     ui.add_space(4.0);
-                    line(ui, format!("Se eliminarán los ejecutables, shaders y accesos directos de {}. Tu copia original de Bloodborne y tus DLC no se tocan.", u.dir.display()), MUTED);
+                    line(
+                        ui,
+                        format!(
+                            "Se eliminarán los ejecutables, shaders y accesos directos de {}. Tu copia original de Bloodborne y tus DLC no se tocan.",
+                            u.dir.display()
+                        ),
+                        MUTED,
+                    );
                     ui.add_space(16.0);
                     egui::Frame::none()
                         .fill(SURFACE)
@@ -1984,7 +1939,14 @@ mod win {
                     ui.label(display_title("Moon Presence se ha desinstalado", 23.0));
                     ui.add_space(6.0);
                     if u.keep {
-                        line(ui, format!("Tus partidas, respaldos y ajustes siguen a salvo en {}. Si vuelves a instalar ahí, los recuperarás al instante.", u.dir.display()), MUTED);
+                        line(
+                            ui,
+                            format!(
+                                "Tus partidas, respaldos y ajustes siguen a salvo en {}. Si vuelves a instalar ahí, los recuperarás.",
+                                u.dir.display()
+                            ),
+                            MUTED,
+                        );
                     }
                     let other: Vec<&str> = r
                         .left
@@ -2055,8 +2017,7 @@ mod win {
             if self.page == Page::Launcher && self.uninstall.is_none() {
                 self.handle_launcher_gamepad(ctx, pad_down);
                 if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Tab)) {
-                    let delta = if ctx.input(|i| i.modifiers.shift) { -1 } else { 1 };
-                    self.tab = self.tab.shift(delta);
+                    self.tab = self.tab.toggle();
                     self.pad_row = 0;
                 }
             }
@@ -2069,7 +2030,7 @@ mod win {
             let footer = egui::Frame::none()
                 .fill(SURFACE)
                 .inner_margin(egui::Margin::symmetric(28.0, 12.0))
-                .stroke(Stroke::new(1.0_f32, LINE));
+                .stroke(stroke(1.0, LINE));
             egui::TopBottomPanel::bottom("footer").frame(footer).show(ctx, |ui| {
                 if self.uninstall.is_some() {
                     return self.uninstall_footer(ui, ctx);
@@ -2084,7 +2045,7 @@ mod win {
 
             let body = egui::Frame::none()
                 .fill(BG)
-                .inner_margin(egui::Margin { left: 28.0, right: 28.0, top: 14.0, bottom: 12.0 });
+                .inner_margin(egui::Margin { left: 28.0, right: 28.0, top: 16.0, bottom: 14.0 });
             egui::CentralPanel::default().frame(body).show(ctx, |ui| {
                 if self.uninstall.is_some() {
                     return self.uninstall_page(ui);
@@ -2101,7 +2062,7 @@ mod win {
                 let screen = ctx.screen_rect();
                 let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop")));
                 painter.rect_filled(screen, Rounding::ZERO, Color32::from_black_alpha(210));
-                painter.rect_stroke(screen.shrink(14.0), Rounding::same(10.0), Stroke::new(2.0_f32, ACCENT));
+                painter.rect_stroke(screen.shrink(14.0), Rounding::same(10.0), stroke(2.0, ACCENT));
                 painter.text(
                     screen.center(),
                     egui::Align2::CENTER_CENTER,
@@ -2131,7 +2092,6 @@ mod win {
         folder_links(plan)
     }
 
-    /// Detecta la instalación: primero si este propio Setup.exe vive en una carpeta instalada, o por el registro (nuevo o legado).
     fn detect_installed() -> Option<(PathBuf, String)> {
         let here = own_dir();
         if !here.as_os_str().is_empty() && install::is_installed(&here) {
@@ -2162,7 +2122,6 @@ mod win {
         std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default()
     }
 
-    /// Abre Bloodborne. Pone MP_NO_OFFER y THD_NO_OFFER para que bbnative.exe no vuelva a sacar --offer.
     fn play(dir: &Path) -> Result<(), String> {
         std::process::Command::new(dir.join("bbnative.exe"))
             .env("MP_NO_OFFER", "1")
@@ -2264,8 +2223,6 @@ mod win {
         Ok(())
     }
 
-    /// Repone o migra los accesos directos («The Hunter's Dream.lnk» -> «Bloodborne.lnk» + «Moon Presence.lnk»)
-    /// y actualiza la entrada en «Aplicaciones instaladas» al nuevo nombre.
     fn repair(plan: &Plan, p: &Shared) -> Result<(), String> {
         icons(plan);
         if let Err(e) = folder_links(plan) {
@@ -2308,7 +2265,6 @@ mod win {
         Ok(())
     }
 
-    /// Genera game.ico (desde sce_sys/icon0.png de la copia del jugador) para «Bloodborne» y launcher.ico (propio) para «Moon Presence».
     fn icons(plan: &Plan) {
         if let Ok(ico) = art::launcher_ico() {
             let _ = std::fs::write(plan.target.join("launcher.ico"), ico);
@@ -2346,7 +2302,6 @@ mod win {
         l.create_lnk(at).map_err(|e| format!("{}: {e}", at.display()))
     }
 
-    /// Crea los dos accesos pedidos (#130): «Bloodborne» (directo al juego) y «Moon Presence» (el lanzador).
     fn create_shortcut_pair(plan: &Plan, dir: &Path) -> Result<Vec<PathBuf>, String> {
         let game_ico = if plan.target.join("game.ico").exists() {
             plan.target.join("game.ico")
@@ -2364,7 +2319,6 @@ mod win {
         Ok(vec![bb_at, mp_at])
     }
 
-    /// Accesos dentro de la propia carpeta instalada: «Moon Presence» y «Uninstall».
     fn folder_links(plan: &Plan) -> Result<(), String> {
         let launcher_ico = plan.target.join("launcher.ico");
         write_lnk(
@@ -2456,9 +2410,10 @@ mod win {
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_title(format!("{APP} {VERSION}"))
-                .with_inner_size([860.0, 640.0])
-                .with_resizable(false)
-                .with_maximize_button(false)
+                .with_inner_size([880.0, 620.0])
+                .with_min_inner_size([720.0, 500.0])
+                .with_resizable(true)
+                .with_maximize_button(true)
                 .with_drag_and_drop(true)
                 .with_icon(Arc::new(window_icon())),
             ..Default::default()
