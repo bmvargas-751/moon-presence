@@ -19,6 +19,9 @@ if [ ! "$host/bbfxc.exe" -nt "$here/../host/tools/bbfxc.cpp" ] || [ ! "$host/bbf
     "$tool/bin/x86_64-w64-mingw32-clang++" -std=c++20 -O2 -static "$here/../host/tools/bbfxc.cpp" "$host/bbfxc.o" -o "$host/bbfxc.exe"
 fi
 cp "$host/bbfxc.exe" "$here/payload/"
+# El juego que se instala es un programa de ventana: como programa de consola, Windows le abría una Terminal (translúcida) medio
+# segundo antes de que la cerrara (#130). El de desarrollo sigue siendo de consola, que es donde se leen las pruebas.
+"$tool/bin/llvm-objcopy" --subsystem windows "$here/payload/bbnative.exe"
 "$tool/bin/llvm-strip" "$here/payload/bbnative.exe" "$here/payload/bbfxc.exe"  # sin depuración: más pequeño y sin rutas de quien compila
 . "$here/env.sh"
 cd "$here" && cargo build --release --target x86_64-pc-windows-gnu --bin Setup

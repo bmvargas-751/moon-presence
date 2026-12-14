@@ -2530,6 +2530,7 @@ static DWORD WINAPI window_thread(void* done) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASSW wc{};
     wc.lpfnWndProc = window_proc, wc.hInstance = GetModuleHandleW(nullptr), wc.lpszClassName = L"bbnative", wc.hCursor = g_opt.play ? nullptr : LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+    wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));  // negra hasta el primer cuadro, no sin fondo (#130)
     RegisterClassW(&wc);
     DWORD style;
     RECT r = window_rect(style);

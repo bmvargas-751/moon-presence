@@ -650,6 +650,14 @@ mod win {
                         })));
                         app.page = Page::Work;
                     }
+                    // Como si se soltara args[6] en el lanzador de la instalación args[5].
+                    Some("drop") if args.len() > 6 => {
+                        let dir = PathBuf::from(&args[5]);
+                        app.installed = Some((dir.clone(), VERSION.into()));
+                        app.load_installed_context(&dir);
+                        app.page = Page::Launcher;
+                        app.dropped_installed(Path::new(&args[6]));
+                    }
                     Some("uninstall") => app.uninstall = Some(Uninstall::new(PathBuf::from(&app.target))),
                     Some("uninstalled") => {
                         let removed = uninstall::Removed { left: Vec::new(), me_left: false };
@@ -854,7 +862,7 @@ mod win {
             std::thread::spawn(move || {
                 let r = match &job {
                     Job::Fetch(dir) => fetch(dir, &shared),
-                    Job::Apply { dir, reopen } => apply(dir, &shared).and_then(|_| if *reopen { play(dir).map(|_| true) } else { Ok(false) }),
+                    Job::Apply { dir, reopen } => apply(dir, &shared, false).and_then(|_| if *reopen { open_game(dir).map(|_| true) } else { Ok(false) }),
                     Job::Install => return,
                 };
                 let mut g = shared.lock().unwrap();
@@ -1545,7 +1553,7 @@ mod win {
                                 ui.label(RichText::new("DLC:").family(semi()).size(13.0).color(INK));
                                 let names = match &dlc_st {
                                     Some(s) => s.text.as_str(),
-                                    None => "Sin DLC configurados (opcional)",
+                                    None => "ninguno. Arrastra aquí los .pkg o su carpeta.",
                                 };
                                 let col = dlc_st.as_ref().map(|s| s.color).unwrap_or(MUTED);
                                 ui.add(egui::Label::new(RichText::new(names).size(12.5).color(col)).truncate());
@@ -2079,9 +2087,51 @@ mod win {
             }
         }
 
+        /// Soltado en el lanzador, ya instalado: se comprueba y se guarda, como con los botones de «Archivos y partidas». Lo que no
+        /// sirve no cambia nada de lo que había (#130).
+        fn dropped_installed(&mut self, f: &Path) {
+            self.tab = Tab::Files;
+            let warn = |text: String| Some(Toast { text, color: WARN });
+            match classify(f, true) {
+                Some((Slot::Dlc, dir)) => {
+                    if check::scan_dlc(&dir).0.is_empty() {
+                        self.toast = warn("Esos .pkg no son DLC de Bloodborne (CUSA00900).".into());
+                        return;
+                    }
+                    self.set(Slot::Dlc, dir.display().to_string());
+                    self.persist_routes("✔ DLC añadidos. El juego los verá la próxima vez que lo abras.");
+                }
+                Some((Slot::Patch, _)) if self.game_is_109() => self.toast = warn("No hace falta: tu juego ya es la 1.09.".into()),
+                Some((Slot::Patch, dir)) => {
+                    if check::check_eboot(&dir.join("eboot.bin")) != Eboot::Ok109 {
+                        self.toast = warn("Esa actualización no es la 1.09.".into());
+                        return;
+                    }
+                    self.set(Slot::Patch, dir.display().to_string());
+                    self.persist_routes("✔ Actualización 1.09 guardada.");
+                }
+                Some((Slot::Game, dir)) => {
+                    let g = check::check_game(&dir);
+                    if !g.ok() || !(g.eboot == Eboot::Ok109 || self.patch_check == Some(Eboot::Ok109)) {
+                        self.toast = warn("Esa carpeta del juego no está completa o no es la 1.09.".into());
+                        return;
+                    }
+                    self.set(Slot::Game, dir.display().to_string());
+                    self.persist_routes("✔ Ruta del juego actualizada.");
+                }
+                None => self.toast = warn(format!("{}: no es el juego, su actualización 1.09 ni un DLC (.pkg)", f.display())),
+            }
+        }
+
         fn dropped(&mut self, ctx: &egui::Context) {
             let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-            if self.page != Page::Setup || self.uninstall.is_some() {
+            if self.uninstall.is_some() {
+                return;
+            }
+            if self.page == Page::Launcher {
+                return files.iter().for_each(|f| self.dropped_installed(f));
+            }
+            if self.page != Page::Setup {
                 return;
             }
             for f in files {
@@ -2142,7 +2192,7 @@ mod win {
                 }
             });
 
-            if self.page == Page::Setup && self.uninstall.is_none() && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+            if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
                 let screen = ctx.screen_rect();
                 let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop")));
                 painter.rect_filled(screen, Rounding::ZERO, Color32::from_black_alpha(210));
@@ -2150,7 +2200,7 @@ mod win {
                 painter.text(
                     screen.center(),
                     egui::Align2::CENTER_CENTER,
-                    "Suelta la carpeta del juego (CUSA00900), actualización 1.09 o DLC (.pkg)",
+                    if self.page == Page::Launcher { "Suelta aquí los DLC (.pkg) o su carpeta" } else { "Suelta la carpeta del juego (CUSA00900), actualización 1.09 o DLC (.pkg)" },
                     egui::FontId::new(16.5, semi()),
                     INK,
                 );
@@ -2236,10 +2286,10 @@ mod win {
             if !update::newer(&r.version, VERSION) {
                 say(format!("Ya tienes la última versión ({VERSION})"), 1.0);
                 update::wait_free(&[dir.join("bbnative.exe")], std::time::Duration::from_secs(60))?;
-                return play(dir).map(|_| true);
+                return open_game(dir).map(|_| true);
             }
             say(format!("Descargando la versión {}", r.version), 0.05);
-            let data = update::get(&r.url, r.size, &mut |n| p.lock().unwrap().fraction = 0.05 + 0.9 * n as f32 / r.size.max(1) as f32)?;
+            let data = update::get(&r.url, r.size, &mut |n| p.lock().unwrap().fraction = 0.05 + 0.45 * n as f32 / r.size.max(1) as f32)?;
             update::verify(&data, &r)?;
             data
         };
@@ -2247,22 +2297,110 @@ mod win {
         let _ = std::fs::remove_dir_all(&new);
         std::fs::create_dir_all(&new).map_err(|e| e.to_string())?;
         std::fs::write(new.join("Setup.exe"), &data).map_err(|e| format!("Setup.exe: {e}"))?;
-        say("Aplicando la versión nueva".into(), 1.0);
-        std::process::Command::new(new.join("Setup.exe"))
-            .arg("--apply")
-            .arg(dir)
-            .spawn()
-            .map_err(|e| format!("Windows no deja abrir el actualizador: {e}"))?;
+        say("Aplicando la versión nueva".into(), 0.5);
+        apply_behind(&new.join("Setup.exe"), dir, p)?;
+        say("Abriendo el juego".into(), 1.0);
+        open_game(dir)?;
         Ok(true)
     }
 
-    fn apply(dir: &Path, p: &Shared) -> Result<(), String> {
+    /// Instala la versión nueva con su propio programa, sin ventana, y cuenta aquí su avance: el jugador ve una sola ventana de
+    /// principio a fin. Antes esta se cerraba y la nueva abría la suya (#130).
+    fn apply_behind(setup: &Path, dir: &Path, p: &Shared) -> Result<(), String> {
+        use std::io::BufRead;
+        use std::os::windows::process::CommandExt;
+        let mut child = std::process::Command::new(setup)
+            .arg("--apply-behind")
+            .arg(dir)
+            .stdout(std::process::Stdio::piped())
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .spawn()
+            .map_err(|e| format!("Windows no deja abrir el actualizador: {e}"))?;
+        let mut error = None;
+        for line in std::io::BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
+            let mut part = line.splitn(3, '\t');
+            match (part.next(), part.next(), part.next()) {
+                (Some("P"), Some(x), Some(step)) => {
+                    let mut g = p.lock().unwrap();
+                    g.fraction = 0.5 + 0.5 * x.parse::<f32>().unwrap_or(0.0);
+                    g.step = step.into();
+                }
+                (Some("L"), Some(l), _) => p.lock().unwrap().log.push(l.into()),
+                (Some("E"), Some(e), _) => error = Some(e.to_string()),
+                _ => {}
+            }
+        }
+        let status = child.wait().map_err(|e| e.to_string())?;
+        match error {
+            Some(e) => Err(e),
+            None if !status.success() => Err(format!("el actualizador se cerró antes de terminar ({status})")),
+            None => Ok(()),
+        }
+    }
+
+    /// El otro lado de `apply_behind`: `Setup.exe --apply-behind CARPETA`. Si la ventana que mira se cierra, termina igual.
+    fn apply_quiet(dir: PathBuf) -> ! {
+        use std::io::Write;
+        let shared: Shared = Arc::new(Mutex::new(Progress::default()));
+        let work = std::thread::spawn({
+            let (dir, shared) = (dir, shared.clone());
+            move || apply(&dir, &shared, true)
+        });
+        let (mut logged, mut last) = (0, String::new());
+        let mut tell = || {
+            let g = shared.lock().unwrap().clone();
+            let mut out = std::io::stdout().lock();
+            for l in &g.log[logged..] {
+                let _ = writeln!(out, "L\t{}", l.replace(['\t', '\r', '\n'], " "));
+            }
+            logged = g.log.len();
+            let now = format!("P\t{:.3}\t{}", g.fraction, g.step);
+            if now != last {
+                let _ = writeln!(out, "{now}");
+                last = now;
+            }
+            let _ = out.flush();
+        };
+        while !work.is_finished() {
+            tell();
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+        tell();
+        let r = work.join().unwrap_or_else(|_| Err("el actualizador falló".into()));
+        if let Err(e) = &r {
+            let _ = writeln!(std::io::stdout(), "E\t{}", e.replace(['\t', '\r', '\n'], " "));
+        }
+        std::process::exit(r.is_err() as i32)
+    }
+
+    /// Abre el juego y espera a que su ventana esté en pantalla, para que no se vea el escritorio entre medias.
+    fn open_game(dir: &Path) -> Result<(), String> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsWindowVisible};
+        if std::env::var_os("MP_NO_PLAY").is_some() {
+            return Ok(()); // las pruebas del actualizador, sin abrir el juego
+        }
+        play(dir)?;
+        let class: Vec<u16> = "bbnative\0".encode_utf16().collect();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while std::time::Instant::now() < end {
+            let w = unsafe { FindWindowW(class.as_ptr(), core::ptr::null()) };
+            if !w.is_null() && unsafe { IsWindowVisible(w) } != 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        Ok(())
+    }
+
+    /// `behind`: la ventana de la versión anterior sigue abierta, así que su Setup.exe está en uso y no se espera a que se libre;
+    /// `swap` lo aparta con otro nombre, que Windows sí deja.
+    fn apply(dir: &Path, p: &Shared, behind: bool) -> Result<(), String> {
         p.lock().unwrap().step = "Esperando a que se cierre el juego".into();
         let me = std::env::current_exe().unwrap_or_default();
         let target_setup = dir.join("Setup.exe");
         let is_self = matches!((std::fs::canonicalize(&me), std::fs::canonicalize(&target_setup)), (Ok(a), Ok(b)) if a == b);
         let mut locked = vec![dir.join("bbnative.exe"), dir.join("bbfxc.exe")];
-        if !is_self {
+        if !is_self && !behind {
             locked.push(target_setup);
         }
         update::wait_free(&locked, std::time::Duration::from_secs(60))?;
@@ -2301,7 +2439,8 @@ mod win {
         std::fs::write(at("bbfxc.exe"), BBFXC).map_err(|e| format!("bbfxc.exe: {e}"))?;
         let me = std::env::current_exe().map_err(|e| e.to_string())?;
         if me != at("Setup.exe") {
-            std::fs::copy(&me, at("Setup.exe")).map_err(|e| format!("Setup.exe: {e}"))?;
+            let data = std::fs::read(&me).map_err(|e| format!("Setup.exe: {e}"))?;
+            update::swap(&at("Setup.exe"), &at("Setup.prev.exe"), &data, std::time::Duration::from_millis(500))?;
         }
         icons(plan);
         Ok(())
@@ -2484,6 +2623,9 @@ mod win {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if args.first().map(String::as_str) == Some("--auto") && args.len() >= 3 {
             auto(&args[1..]);
+        }
+        if args.len() == 2 && args[0] == "--apply-behind" {
+            apply_quiet(PathBuf::from(&args[1]));
         }
         if args == ["--uninstall", "--quiet"] {
             let mut u = Uninstall::new(own_dir());

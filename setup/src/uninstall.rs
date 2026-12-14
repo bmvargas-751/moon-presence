@@ -14,7 +14,7 @@ pub const KEPT: [&str; 3] = ["user", "settings.ini", "backups"];
 
 /// Lo que ponen en la carpeta el instalador y el juego (incluidos los nombres anteriores por migración).
 /// Setup.exe va aparte porque puede ser este mismo programa, y el .ini se borra el último para que se pueda reintentar.
-const OURS: [&str; 15] = [
+const OURS: [&str; 17] = [
     "modules",
     "out",
     "update",
@@ -22,6 +22,8 @@ const OURS: [&str; 15] = [
     "bbnative.exe",
     "bbnative.prev.exe",
     "bbnative.new",
+    "Setup.prev.exe",
+    "Setup.new",
     "bbfxc.exe",
     "game.ico",
     "launcher.ico",

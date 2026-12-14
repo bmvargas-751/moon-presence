@@ -133,27 +133,27 @@ void build() {
     int total = std::max(window_monitors(), g_val[kMonitor]);
     for (int i = 1; i <= total; i++) {
         screens.push_back(i);
-        screen_names.push_back(i == 1 && total > 1 ? L"1 (principal)" : std::to_wstring(i));
+        screen_names.push_back(L"Monitor " + std::to_wstring(i));
     }
     g_all_rows = {
         // Pestaña 0: Pantalla (resolución justo al lado del modo de pantalla)
-        {0, L"Modo de pantalla", kWindow, {0, 1}, {L"Ventana sin bordes", L"Ventana"}},
-        {0, L"Resolución", kRes, {1080, 1440, 2160}, {L"1920×1080 (Full HD)", L"2560×1440 (2K)", L"3840×2160 (4K)"}},
+        {0, L"Modo de pantalla", kWindow, {0, 1}, {L"Sin bordes", L"Ventana"}},
+        {0, L"Resolución", kRes, {1080, 1440, 2160}, {L"1920×1080", L"2560×1440", L"3840×2160"}},
         {0, L"Monitor", kMonitor, screens, screen_names},
-        {0, L"Fluidez", kFps, {30, 60}, {L"30 FPS (original)", L"60 FPS"}},
-        {0, L"Ajuste al estirar", kScale, {0, 1}, {L"Estándar", L"Nítido"}},
+        {0, L"FPS", kFps, {30, 60}, {L"30 FPS", L"60 FPS"}},
+        {0, L"Escalado", kScale, {0, 1}, {L"Estándar", L"Nítido"}},
         {0, L"Aplicar y reiniciar", kApply, {}, {}},  // solo con una resolución nueva sin aplicar
         // Pestaña 1: Imagen (nombres claros sin jerga de motor)
-        {1, L"Calidad visual", kPreset, {0, 1}, {L"Original (PS4)", L"Mejorada"}},
-        {1, L"Nitidez de superficies lejanas", kAniso, {0, 8, 16}, {L"Original (4x)", L"Alta (8x)", L"Máxima (16x)"}},
-        {1, L"Desenfoque al girar la cámara", kBlur, {1, 0}, {L"Sí", L"No"}},
-        {1, L"Efecto de lente en los bordes", kAberration, {1, 0}, {L"Sí", L"No"}},
+        {1, L"Calidad", kPreset, {0, 1}, {L"Original (PS4)", L"Alta"}},
+        {1, L"Filtro anisotrópico", kAniso, {0, 8, 16}, {L"4x", L"8x", L"16x"}},
+        {1, L"Desenfoque de movimiento", kBlur, {1, 0}, {L"Activado", L"Desactivado"}},
+        {1, L"Aberración cromática", kAberration, {1, 0}, {L"Activada", L"Desactivada"}},
         // Pestaña 2: Mando y juego
         {2, L"Actualizar el juego", kUpdate, {}, {}},  // solo si hay una versión nueva (#93)
-        {2, L"Iconos de los botones", kButtons, {0, 1, 2}, {L"Automático", L"Xbox", L"PlayStation"}},
-        {2, L"Sonido en segundo plano", kSound, {1, 0}, {L"Sí", L"No"}},
+        {2, L"Iconos del mando", kButtons, {0, 1, 2}, {L"Automático", L"Xbox", L"PlayStation"}},
+        {2, L"Sonido en segundo plano", kSound, {1, 0}, {L"Activado", L"Desactivado"}},
         {2, L"Panel de depuración", kOverlay, {0, 1, 2, 3}, {L"Oculto", L"Solo FPS", L"Completo (izquierda)", L"Completo (derecha)"}},
-        {2, L"Avisar de versiones nuevas", kUpdates, {1, 0}, {L"Sí", L"No"}},
+        {2, L"Buscar actualizaciones al iniciar", kUpdates, {1, 0}, {L"Activado", L"Desactivado"}},
         {2, L"Salir al escritorio", kExit, {}, {}},
     };
 }
@@ -181,15 +181,15 @@ struct Look { std::wstring value, tag, help; Tone tone = kPlain; };
 Look look(const Row& r, int at) {
     Look o;
     o.value = r.setting == kExit ? L"" : at < 0 ? std::wstring(L"Personalizada") : r.names[size_t(at)];
-    if (o.value == L"Sí") o.tone = kOn;
-    else if (o.value == L"No" || o.value == L"Oculto") o.tone = kOff;
+    if (o.value.rfind(L"Activad", 0) == 0) o.tone = kOn;
+    else if (o.value.rfind(L"Desactivad", 0) == 0 || o.value == L"Oculto") o.tone = kOff;
     u32 ow, oh;
     int scaler;
     window_output(ow, oh, scaler);
     const std::wstring now = L" Se aplica al momento.", game = size_text(u32(g_opt.width), u32(g_opt.height));
     switch (r.setting) {
     case kWindow:
-        o.help = L"Ventana sin bordes ocupa todo el monitor, sin marcos, y deja cambiar a otras ventanas al momento. En modo Ventana puedes moverla o cambiar su tamaño libremente." + now;
+        o.help = L"Sin bordes ocupa todo el monitor, sin marcos, y deja cambiar a otras ventanas al momento. En modo Ventana puedes moverla o cambiar su tamaño libremente." + now;
         break;
     case kRes:
         if (in_game())
@@ -233,7 +233,7 @@ Look look(const Row& r, int at) {
                      (scaler == 1 ? L" con el estirado estándar de Windows." : L" con el filtro nítido del port.") + now;
         break;
     case kPreset:
-        o.help = L"Original deja la imagen tal como se veía en PS4. Mejorada sube al máximo la nitidez del suelo lejano y el ajuste de pantalla.";
+        o.help = L"Original deja la imagen tal como se veía en PS4. Alta sube al máximo la nitidez del suelo lejano y el ajuste de pantalla.";
         break;
     case kAniso:
         o.help = L"Evita que el pavimento, los tejados y las paredes vistas en ángulo se vean borrosos a media distancia. No reduce los FPS." + now;

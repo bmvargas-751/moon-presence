@@ -41,7 +41,7 @@ Bloodborne en PC con **tu propia copia** del juego. El instalador no trae nada d
 Puedes manejarlo con ratón, teclado (`Enter` para jugar, `Ctrl + Tab` para cambiar de sección) o con el mando (`LB / RB` para cambiar de sección, cruceta para ajustar y `Start` para jugar):
 
 - **Ajustes:** resolución (`1920×1080`, `2560×1440` o `3840×2160`, aplicada al arrancar sin necesidad de reiniciar el juego), `FPS` (`30` o `60 FPS`), modo de pantalla (`Sin bordes` o `Ventana`), escalado (`Estándar` o `Nítido`), calidad (`Original PS4` o `Alta`), filtro anisotrópico (`4x / 8x / 16x`), desenfoque de movimiento, aberración cromática, iconos del mando (`Automático / Xbox / PlayStation`), monitor, sonido en segundo plano y búsqueda de actualizaciones. Todo se guarda en el mismo `settings.ini` que el menú interno del juego (`Back + Start` o `F1`).
-- **Archivos y partidas:** copias de seguridad de tus partidas en un clic (`backups\`, con restauración segura), añadir o cambiar DLC y reubicar la carpeta `CUSA00900` sin volver a compilar shaders, ver `out\run.log`, reparar o desinstalar.
+- **Archivos y partidas:** copias de seguridad de tus partidas en un clic (`backups\`, con restauración segura), añadir o cambiar DLC (con el botón o arrastrándolos a la ventana) y reubicar la carpeta `CUSA00900` sin volver a compilar shaders, ver `out\run.log`, reparar o desinstalar.
 
 ## Actualizar
 
