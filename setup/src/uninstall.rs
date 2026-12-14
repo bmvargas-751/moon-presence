@@ -3,9 +3,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// El acceso directo de la carpeta del juego que abre «Setup.exe --uninstall» (#126).
+pub const LINK: &str = "Uninstall.lnk";
+
 /// Lo que ponen en la carpeta el instalador y el juego. Faltan aquí, porque van aparte: user\ y settings.ini (del jugador),
 /// Setup.exe (puede ser este programa) y thd.ini, que se borra el último: mientras esté, se puede repetir.
-const OURS: [&str; 11] = ["modules", "out", "update", "shaders-work", "bbnative.exe", "bbnative.prev.exe", "bbnative.new", "bbfxc.exe", "thd.ico", "install.log", "shortcuts.txt"];
+const OURS: [&str; 12] = ["modules", "out", "update", "shaders-work", "bbnative.exe", "bbnative.prev.exe", "bbnative.new", "bbfxc.exe", "thd.ico", "install.log", "shortcuts.txt", LINK];
 
 /// Lo que hay que saber al acabar: si falta borrar este mismo programa (erase_later), y qué queda en la carpeta.
 #[derive(Debug, PartialEq)]
@@ -89,7 +92,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         let d = base.join("The Hunter's Dream (100% & más)");
         for sub in ["modules", "out/savedata-frozen", "update", "user/savedata"] { fs::create_dir_all(d.join(sub)).unwrap(); }
-        for f in ["modules/eboot.bbm", "out/run.log", "update/Setup.exe", "user/savedata/a", "bbnative.exe", "bbnative.prev.exe", "bbfxc.exe", "Setup.exe", "thd.ini", "thd.ico", "settings.ini"] { fs::write(d.join(f), "x").unwrap(); }
+        for f in ["modules/eboot.bbm", "out/run.log", "update/Setup.exe", "user/savedata/a", "bbnative.exe", "bbnative.prev.exe", "bbfxc.exe", "Setup.exe", "thd.ini", "thd.ico", "settings.ini", LINK] { fs::write(d.join(f), "x").unwrap(); }
         fs::write(base.join("a.lnk"), "x").unwrap();
         fs::write(d.join("shortcuts.txt"), base.join("a.lnk").display().to_string()).unwrap();
         d

@@ -46,4 +46,4 @@ Cuando sale una versión nueva, al abrir el juego aparece una ventana: «Actuali
 
 ## Desinstalar
 
-Abre el `Setup.exe` de la carpeta del port y pulsa «Desinstalar…», o hazlo desde Windows: Configuración → Aplicaciones → Aplicaciones instaladas. Tu copia del juego y tus DLC no se tocan. Las partidas y los ajustes, que están en la carpeta del port, se conservan si no quitas la marca: al volver a instalar en esa carpeta siguen ahí.
+Abre «Uninstall», en la carpeta del port, o hazlo desde Windows: Configuración → Aplicaciones → Aplicaciones instaladas. Tu copia del juego y tus DLC no se tocan. Las partidas y los ajustes, que están en la carpeta del port, se conservan si no quitas la marca: al volver a instalar en esa carpeta siguen ahí.
