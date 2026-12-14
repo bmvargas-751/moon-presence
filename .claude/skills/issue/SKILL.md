@@ -1,6 +1,6 @@
 ---
 name: issue
-description: Trabaja un issue de the-hunters-dream de principio a fin, con rama, pasos, pruebas, diario y pull request. Usar con «/issue N», «sigue con el siguiente», «vamos con los vídeos» o cualquier petición de avanzar en un issue del port. También para apuntar un fallo que cuente el usuario.
+description: Trabaja un issue de moon-presence de principio a fin, con rama, pasos, pruebas, diario y pull request. Usar con «/issue N», «sigue con el siguiente», «vamos con los vídeos» o cualquier petición de avanzar en un issue del port. También para apuntar un fallo que cuente el usuario.
 ---
 
 # Trabajar un issue

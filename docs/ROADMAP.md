@@ -2,7 +2,7 @@
 
 Objetivo: que el código de Bloodborne 1.09 de tu copia corra en PC como un programa nativo, **sin emulador en medio**. Eso incluye la parte gráfica: ni el renderizador de shadPS4 ni ninguna otra pieza que interprete la GPU de la PS4 en tiempo real.
 
-Estado actual: `docs/STATUS.md`. Lo pendiente de cada fase: los [milestones](https://github.com/bmvargas-751/the-hunters-dream/milestones).
+Estado actual: `docs/STATUS.md`. Lo pendiente de cada fase: los [milestones](https://github.com/bmvargas-751/moon-presence/milestones).
 
 Cada fase termina en una **puerta**: una prueba que tú ejecutas y un criterio con números. No se pasa a la siguiente sin cruzarla.
 

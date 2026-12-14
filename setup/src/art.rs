@@ -152,8 +152,8 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
     (rgba.len() == w * h * 4).then_some((w, h, rgba))
 }
 
-/// Carga sce_sys/pic1.png o sce_sys/pic0.png del propio volcado del jugador y lo prepara como cabecera oscura de `out_w × out_h`
-/// con viñeteado y degradado hacia `#0D0D11`, garantizando contraste alto bajo el título y las pestañas.
+/// Carga sce_sys/pic1.png o sce_sys/pic0.png del propio volcado del jugador en `out_w × out_h` con tono nocturno suave,
+/// listo para recortar dinámicamente en la cabecera al redimensionar la ventana.
 pub fn load_hero_backdrop(game: &Path, patch: Option<&Path>, out_w: usize, out_h: usize) -> Option<Vec<u8>> {
     let candidate = |rel: &str| -> Option<Vec<u8>> {
         if let Some(p) = patch {
@@ -169,7 +169,6 @@ pub fn load_hero_backdrop(game: &Path, patch: Option<&Path>, out_w: usize, out_h
         return None;
     }
 
-    // Recorte panorámico centrado-alto (para conservar siluetas y arquitectura en 16:9 -> banner ancho)
     let target_aspect = out_w as f32 / out_h as f32;
     let src_aspect = sw as f32 / sh as f32;
     let (crop_x, crop_y, crop_w, crop_h) = if src_aspect > target_aspect {
@@ -177,7 +176,7 @@ pub fn load_hero_backdrop(game: &Path, patch: Option<&Path>, out_w: usize, out_h
         ((sw as f32 - cw) * 0.5, 0.0, cw, sh as f32)
     } else {
         let ch = sw as f32 / target_aspect;
-        (0.0, (sh as f32 - ch) * 0.24, sw as f32, ch)
+        (0.0, (sh as f32 - ch) * 0.22, sw as f32, ch)
     };
 
     let (bg_r, bg_g, bg_b) = (13.0f32, 13.0f32, 17.0f32);
@@ -188,10 +187,6 @@ pub fn load_hero_backdrop(game: &Path, patch: Option<&Path>, out_w: usize, out_h
         let y0 = sy.floor() as usize;
         let y1 = (y0 + 1).min(sh - 1);
         let fy = sy - y0 as f32;
-
-        // Transparencia vertical: borde superior discreto y fundido total abajo hacia el panel
-        let top_vis = (v / 0.18).clamp(0.35, 1.0);
-        let bot_vis = ((1.0 - v) / 0.42).clamp(0.0, 1.0).powf(1.25);
 
         for x in 0..out_w {
             let u = (x as f32 + 0.5) / out_w as f32;
@@ -208,17 +203,12 @@ pub fn load_hero_backdrop(game: &Path, patch: Option<&Path>, out_w: usize, out_h
             };
             let (mut r, mut g, mut b) = (bilerp(0), bilerp(1), bilerp(2));
 
-            // Tono nocturno ligeramente desaturado para que armonice con el dorado lámpara
             let luma = 0.299 * r + 0.587 * g + 0.114 * b;
-            r = luma * 0.32 + r * 0.68;
-            g = luma * 0.32 + g * 0.66;
-            b = luma * 0.32 + b * 0.70;
+            r = luma * 0.28 + r * 0.72;
+            g = luma * 0.28 + g * 0.70;
+            b = luma * 0.28 + b * 0.74;
 
-            // Zona izquierda reservada al título (contraste >11:1), abriéndose hacia la derecha
-            let horiz_vis = ((u - 0.12) / 0.58).clamp(0.0, 1.0).powf(1.15) * 0.52 + 0.06;
-            let right_edge = ((1.0 - u) / 0.08).clamp(0.35, 1.0);
-            let vis = (horiz_vis * top_vis * bot_vis * right_edge).clamp(0.0, 0.56);
-
+            let vis = 0.52f32;
             let fr = bg_r * (1.0 - vis) + r * vis;
             let fg = bg_g * (1.0 - vis) + g * vis;
             let fb = bg_b * (1.0 - vis) + b * vis;
@@ -265,9 +255,8 @@ mod tests {
 
         let hero = load_hero_backdrop(&dir, None, 120, 40).unwrap();
         assert_eq!(hero.len(), 120 * 40 * 4);
-        // La esquina inferior debe fundirse por completo hacia el color del panel (13, 13, 17)
-        let last = &hero[(39 * 120 + 10) * 4..(39 * 120 + 11) * 4];
-        assert!(last[0] <= 20 && last[1] <= 20 && last[2] <= 24 && last[3] == 255);
+        let px = &hero[0..4];
+        assert!(px[0] > 20 && px[0] < 160 && px[3] == 255);
         let _ = fs::remove_dir_all(&dir);
     }
 }
