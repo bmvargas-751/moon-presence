@@ -8,5 +8,5 @@ shim=$here/target/mingw-shim
 mkdir -p "$shim"
 cp "$tool/x86_64-w64-mingw32/lib/libunwind.a" "$shim/libgcc_eh.a"
 [ -f "$shim/libgcc.a" ] || "$tool/bin/llvm-ar" rc "$shim/libgcc.a"
-"$here/../host/resource.sh" "$shim/version.o" Setup.exe "The Hunter's Dream: instalador"
+"$here/../host/resource.sh" "$shim/version.o" Setup.exe "Moon Presence"
 export RUSTFLAGS="-L $shim -C link-arg=$shim/version.o --remap-path-prefix=$HOME=~ --remap-path-prefix=$(cd "$here/.." && pwd)=."  # sin las rutas de quien compila

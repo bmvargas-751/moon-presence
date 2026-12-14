@@ -1,18 +1,43 @@
-//! Desinstalar (#124): quita lo que puso Setup.exe y nada más. Las partidas y los ajustes, solo si se pide.
+//! Desinstalar (#124, #130): quita lo que puso Moon Presence (Setup.exe) y nada más.
+//! Las partidas (user/), copias de seguridad (backups/) y ajustes (settings.ini) se conservan salvo que se pida borrarlos.
 
+use crate::install;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// El acceso directo de la carpeta del juego que abre «Setup.exe --uninstall» (#126).
+/// Accesos directos dentro de la carpeta instalada (#126, #130).
 pub const LINK: &str = "Uninstall.lnk";
+pub const LAUNCHER_LINK: &str = "Moon Presence.lnk";
 
-/// Lo que ponen en la carpeta el instalador y el juego. Faltan aquí, porque van aparte: user\ y settings.ini (del jugador),
-/// Setup.exe (puede ser este programa) y thd.ini, que se borra el último: mientras esté, se puede repetir.
-const OURS: [&str; 12] = ["modules", "out", "update", "shaders-work", "bbnative.exe", "bbnative.prev.exe", "bbnative.new", "bbfxc.exe", "thd.ico", "install.log", "shortcuts.txt", LINK];
+/// Lo que conservamos cuando el jugador marca «Conservar mis partidas y mis ajustes».
+pub const KEPT: [&str; 3] = ["user", "settings.ini", "backups"];
+
+/// Lo que ponen en la carpeta el instalador y el juego (incluidos los nombres anteriores por migración).
+/// Setup.exe va aparte porque puede ser este mismo programa, y el .ini se borra el último para que se pueda reintentar.
+const OURS: [&str; 15] = [
+    "modules",
+    "out",
+    "update",
+    "shaders-work",
+    "bbnative.exe",
+    "bbnative.prev.exe",
+    "bbnative.new",
+    "bbfxc.exe",
+    "game.ico",
+    "launcher.ico",
+    "thd.ico",
+    "install.log",
+    "shortcuts.txt",
+    LINK,
+    LAUNCHER_LINK,
+];
 
 /// Lo que hay que saber al acabar: si falta borrar este mismo programa (erase_later), y qué queda en la carpeta.
 #[derive(Debug, PartialEq)]
-pub struct Removed { pub me_left: bool, pub left: Vec<String> }
+pub struct Removed {
+    pub me_left: bool,
+    pub left: Vec<String>,
+}
 
 fn same(a: &Path, b: &Path) -> bool {
     matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
@@ -20,7 +45,7 @@ fn same(a: &Path, b: &Path) -> bool {
 
 /// Desinstala `dir`; `me` es el programa que lo pide. Si algo falla, dice qué, y lo instalado sigue registrado para repetirlo.
 pub fn remove(dir: &Path, me: &Path, keep: bool, unregister: &dyn Fn(&Path) -> Result<(), String>) -> Result<Removed, Vec<String>> {
-    if !dir.join("thd.ini").is_file() {
+    if !install::is_installed(dir) {
         return Err(vec![format!("en {} no hay nada instalado", dir.display())]);
     }
     crate::update::wait_free(&[dir.join("bbnative.exe")], std::time::Duration::ZERO).map_err(|e| vec![e])?;
@@ -32,24 +57,47 @@ pub fn remove(dir: &Path, me: &Path, keep: bool, unregister: &dyn Fn(&Path) -> R
             Ok(_) => fs::remove_file(&p),
             Err(_) => Ok(()),
         };
-        if let Err(e) = r { failed.push(format!("{}: {e}", p.display())); }
+        if let Err(e) = r {
+            failed.push(format!("{}: {e}", p.display()));
+        }
     };
-    for l in shortcuts.lines().filter(|l| l.to_lowercase().ends_with(".lnk")) { erase(l.into()); }
-    for name in OURS { erase(dir.join(name)); }
+    for l in shortcuts.lines().filter(|l| l.to_lowercase().ends_with(".lnk")) {
+        erase(l.into());
+    }
+    for name in OURS {
+        erase(dir.join(name));
+    }
     if !keep {
-        for name in ["user", "settings.ini"] { erase(dir.join(name)); }
+        for name in KEPT {
+            erase(dir.join(name));
+        }
     }
     let setup = dir.join("Setup.exe");
     let me_left = same(&setup, me);
-    if !me_left { erase(setup); }
+    if !me_left {
+        erase(setup);
+    }
     if failed.is_empty() {
-        if let Err(e) = unregister(dir) { failed.push(e); }
+        if let Err(e) = unregister(dir) {
+            failed.push(e);
+        }
     }
     if !failed.is_empty() {
         return Err(failed);
     }
-    fs::remove_file(dir.join("thd.ini")).map_err(|e| vec![format!("thd.ini: {e}")])?;
-    let mut left: Vec<String> = fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).filter(|n| !(me_left && n.eq_ignore_ascii_case("Setup.exe"))).collect();
+    for ini in [install::INI, install::LEGACY_INI] {
+        let p = dir.join(ini);
+        if p.exists() {
+            fs::remove_file(&p).map_err(|e| vec![format!("{ini}: {e}")])?;
+        }
+    }
+    let mut left: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|f| f.file_name().to_string_lossy().into_owned())
+        .filter(|n| !(me_left && n.eq_ignore_ascii_case("Setup.exe")))
+        .collect();
     left.sort();
     if left.is_empty() && !me_left {
         let _ = fs::remove_dir(dir);
@@ -73,50 +121,97 @@ pub fn unregister(key: &str, dir: &Path) -> Result<(), String> {
 #[cfg(windows)]
 pub fn erase_later(exe: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
     std::process::Command::new("cmd")
-        .raw_arg(r#"/D /V:OFF /C "for /L %i in (1,1,60) do (del /F /Q "%THD_EXE%" 2>NUL & if not exist "%THD_EXE%" (rmdir "%THD_DIR%" 2>NUL & exit) else ping -n 2 127.0.0.1 >NUL)""#)
-        .env("THD_EXE", exe)
-        .env("THD_DIR", exe.parent().unwrap_or(exe))
-        .current_dir(std::env::temp_dir())  // dentro de la carpeta no se dejaría borrar
+        .raw_arg(r#"/D /V:OFF /C "for /L %i in (1,1,60) do (del /F /Q "%MP_EXE%" 2>NUL & if not exist "%MP_EXE%" (rmdir "%MP_DIR%" 2>NUL & exit) else ping -n 2 127.0.0.1 >NUL)""#)
+        .env("MP_EXE", exe)
+        .env("MP_DIR", exe.parent().unwrap_or(exe))
+        .current_dir(std::env::temp_dir()) // dentro de la carpeta no se dejaría borrar
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        .spawn().map(|_| ()).map_err(|e| format!("cmd: {e}"))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("cmd: {e}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Una instalación de mentira, con partida, ajustes y un acceso directo.
+    /// Una instalación de prueba, con partida, respaldo, ajustes y accesos directos.
     fn fake(name: &str) -> PathBuf {
-        let base = std::env::temp_dir().join(format!("thd-uninstall-{}-{name}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("mp-uninstall-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
-        let d = base.join("The Hunter's Dream (100% & más)");
-        for sub in ["modules", "out/savedata-frozen", "update", "user/savedata"] { fs::create_dir_all(d.join(sub)).unwrap(); }
-        for f in ["modules/eboot.bbm", "out/run.log", "update/Setup.exe", "user/savedata/a", "bbnative.exe", "bbnative.prev.exe", "bbfxc.exe", "Setup.exe", "thd.ini", "thd.ico", "settings.ini", LINK] { fs::write(d.join(f), "x").unwrap(); }
-        fs::write(base.join("a.lnk"), "x").unwrap();
-        fs::write(d.join("shortcuts.txt"), base.join("a.lnk").display().to_string()).unwrap();
+        let d = base.join("Moon Presence (100% & más)");
+        for sub in ["modules", "out/savedata-frozen", "update", "user/savedata", "backups/partida-1"] {
+            fs::create_dir_all(d.join(sub)).unwrap();
+        }
+        for f in [
+            "modules/eboot.bbm",
+            "out/run.log",
+            "update/Setup.exe",
+            "user/savedata/a",
+            "backups/partida-1/a",
+            "bbnative.exe",
+            "bbnative.prev.exe",
+            "bbfxc.exe",
+            "Setup.exe",
+            install::INI,
+            "game.ico",
+            "launcher.ico",
+            "settings.ini",
+            LINK,
+            LAUNCHER_LINK,
+        ] {
+            fs::write(d.join(f), "x").unwrap();
+        }
+        fs::write(base.join("Bloodborne.lnk"), "x").unwrap();
+        fs::write(base.join("Moon Presence.lnk"), "x").unwrap();
+        fs::write(
+            d.join("shortcuts.txt"),
+            format!("{}\n{}", base.join("Bloodborne.lnk").display(), base.join("Moon Presence.lnk").display()),
+        )
+        .unwrap();
         d
     }
+
     fn names(d: &Path) -> Vec<String> {
         let mut v: Vec<String> = fs::read_dir(d).unwrap().map(|f| f.unwrap().file_name().to_string_lossy().into_owned()).collect();
         v.sort();
         v
     }
-    fn fine(_: &Path) -> Result<(), String> { Ok(()) }
+    fn fine(_: &Path) -> Result<(), String> {
+        Ok(())
+    }
 
     #[test]
-    fn keeps_saves_and_settings() {
+    fn keeps_saves_backups_and_settings() {
         let d = fake("keep");
         let r = remove(&d, &d.join("Setup.exe"), true, &fine).unwrap();
-        assert_eq!(r, Removed { me_left: true, left: vec!["settings.ini".into(), "user".into()] });
-        assert_eq!(names(&d), ["Setup.exe", "settings.ini", "user"]);
-        assert!(d.join("user/savedata/a").exists() && !d.parent().unwrap().join("a.lnk").exists());
+        assert_eq!(r, Removed { me_left: true, left: vec!["backups".into(), "settings.ini".into(), "user".into()] });
+        assert_eq!(names(&d), ["Setup.exe", "backups", "settings.ini", "user"]);
+        assert!(d.join("user/savedata/a").exists() && d.join("backups/partida-1/a").exists());
+        assert!(!d.parent().unwrap().join("Bloodborne.lnk").exists() && !d.parent().unwrap().join("Moon Presence.lnk").exists());
         fs::remove_dir_all(d.parent().unwrap()).unwrap();
     }
 
     #[test]
     fn removes_everything_from_another_setup() {
         let d = fake("all");
+        let r = remove(&d, &std::env::current_exe().unwrap(), false, &fine).unwrap();
+        assert_eq!(r, Removed { me_left: false, left: vec![] });
+        assert!(!d.exists());
+        fs::remove_dir_all(d.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn removes_legacy_thd_install() {
+        let d = fake("legacy");
+        fs::remove_file(d.join(install::INI)).unwrap();
+        fs::write(d.join(install::LEGACY_INI), "game=C:\\BB\n").unwrap();
+        fs::write(d.join("thd.ico"), "x").unwrap();
         let r = remove(&d, &std::env::current_exe().unwrap(), false, &fine).unwrap();
         assert_eq!(r, Removed { me_left: false, left: vec![] });
         assert!(!d.exists());
@@ -137,7 +232,7 @@ mod tests {
     #[test]
     fn refuses_other_folders() {
         let d = fake("other");
-        fs::remove_file(d.join("thd.ini")).unwrap();
+        fs::remove_file(d.join(install::INI)).unwrap();
         let before = names(&d);
         assert!(remove(&d, &d.join("Setup.exe"), false, &fine).is_err());
         assert_eq!(names(&d), before);
@@ -148,7 +243,7 @@ mod tests {
     fn can_be_repeated() {
         let d = fake("again");
         assert!(remove(&d, &d.join("Setup.exe"), true, &|_| Err("registro: no".into())).is_err());
-        assert!(d.join("thd.ini").exists());
+        assert!(d.join(install::INI).exists());
         assert!(remove(&d, &d.join("Setup.exe"), true, &fine).is_ok());
         fs::remove_dir_all(d.parent().unwrap()).unwrap();
     }
@@ -160,7 +255,7 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let d = fake("open");
         let before = names(&d);
-        let open = fs::OpenOptions::new().read(true).share_mode(1).open(d.join("bbnative.exe")).unwrap(); // FILE_SHARE_READ, como un .exe abierto
+        let open = fs::OpenOptions::new().read(true).share_mode(1).open(d.join("bbnative.exe")).unwrap();
         assert!(remove(&d, &d.join("Setup.exe"), true, &fine).unwrap_err()[0].contains("sigue abierto"));
         assert_eq!(names(&d), before);
         drop(open);
@@ -170,7 +265,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn registry_only_its_own() {
-        let key = format!(r"Software\TheHuntersDream-test-{}", std::process::id());
+        let key = format!(r"Software\MoonPresence-test-{}", std::process::id());
         let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
         let d = fake("registry");
         hkcu.create_subkey(&key).unwrap().0.set_value("InstallLocation", &d.display().to_string()).unwrap();
@@ -178,11 +273,10 @@ mod tests {
         assert!(hkcu.open_subkey(&key).is_ok());
         unregister(&key, &d).unwrap();
         assert!(hkcu.open_subkey(&key).is_err());
-        unregister(&key, &d).unwrap(); // ya no está: no es un fallo
+        unregister(&key, &d).unwrap();
         fs::remove_dir_all(d.parent().unwrap()).unwrap();
     }
 
-    /// El programa abierto: no se deja borrar mientras lo esté, y después desaparece con su carpeta.
     #[cfg(windows)]
     #[test]
     fn erases_itself_after_closing() {

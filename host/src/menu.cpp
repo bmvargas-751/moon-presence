@@ -77,7 +77,7 @@ bool in_game() { u64 w = world_last_ms(); return w && GetTickCount64() - w < 500
 void save() {
     if (g_opt.settings.empty()) return;
     const int pending = std::exchange(g_val[kRes], g_restarting ? g_val[kRes] : g_opt.height);
-    std::string text = "# Ajustes del port. Se cambian en el juego: Back + Start en el mando, o F1.\n";
+    std::string text = "# Ajustes de Moon Presence. Se cambian en el lanzador o en el juego: Back + Start en el mando, o F1.\n";
     for (int i = 0; i < kSaved; i++) {
         char line[160];
         if (i == kButtons) snprintf(line, sizeof line, "%s = %s    # %s\n", kSettings[i].key, kButtonNames[g_val[i]], kSettings[i].note);

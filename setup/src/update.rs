@@ -1,10 +1,13 @@
 //! Actualizar lo instalado (#93): buscar la última versión publicada, bajarla, comprobarla y cambiar el programa.
 //! El juego avisa y abre «Setup.exe --update»; ese baja el Setup.exe nuevo y lo abre con «--apply CARPETA».
 
-use crate::install::Plan;
+use crate::check::{self, Eboot};
+use crate::install::{self, Plan};
 use std::path::{Path, PathBuf};
 
-pub const REPO: &str = "bmvargas-751/the-hunters-dream";
+pub const OWNER: &str = "bmvargas-751";
+pub const REPO: &str = "bmvargas-751/moon-presence";
+pub const LEGACY_REPO: &str = "bmvargas-751/the-hunters-dream";
 
 /// Sube con cada cambio de los traductores que cambie su resultado: al actualizar, los shaders se compilan otra vez solo
 /// si este número cambió. setup/build.sh compara su huella con setup/shaders.lock para que no se olvide.
@@ -35,8 +38,14 @@ pub fn release_from(json: &str) -> Result<Release, String> {
     let bad = |what: &str| format!("la respuesta de GitHub no se entiende: {what}");
     let j: serde_json::Value = serde_json::from_str(json).map_err(|e| bad(&e.to_string()))?;
     let version = j["tag_name"].as_str().filter(|v| parse(v).is_some()).ok_or_else(|| bad("versión"))?;
-    let asset = j["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"] == "Setup.exe")).ok_or("esa versión aún no tiene Setup.exe: prueba en unos minutos")?;
-    let url = asset["browser_download_url"].as_str().filter(|u| u.starts_with(&format!("https://github.com/{REPO}/"))).ok_or_else(|| bad("dirección"))?;
+    let asset = j["assets"]
+        .as_array()
+        .and_then(|a| a.iter().find(|x| x["name"] == "Setup.exe" || x["name"] == "MoonPresence.exe"))
+        .ok_or("esa versión aún no tiene Setup.exe: prueba en unos minutos")?;
+    let url = asset["browser_download_url"]
+        .as_str()
+        .filter(|u| u.starts_with(&format!("https://github.com/{OWNER}/")))
+        .ok_or_else(|| bad("dirección"))?;
     let sha256 = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|h| h.len() == 64).ok_or_else(|| bad("sha256"))?;
     Ok(Release { version: version.trim_start_matches('v').into(), url: url.into(), size: asset["size"].as_u64().ok_or_else(|| bad("tamaño"))?, sha256: sha256.to_lowercase() })
 }
@@ -54,11 +63,47 @@ pub fn verify(data: &[u8], r: &Release) -> Result<(), String> {
     Ok(())
 }
 
-/// thd.ini de vuelta a un Plan: con qué juego, actualización y DLC se instaló.
+/// moon-presence.ini (o thd.ini) de vuelta a un Plan: con qué juego, actualización y DLC se instaló.
 pub fn plan_of(dir: &Path) -> Result<Plan, String> {
-    let text = std::fs::read_to_string(dir.join("thd.ini")).map_err(|e| format!("{}: {e}", dir.join("thd.ini").display()))?;
+    let path = install::ini_path(dir).ok_or_else(|| format!("en {} no hay nada instalado", dir.display()))?;
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).filter(|v| !v.is_empty()).map(PathBuf::from);
-    Ok(Plan { game: get("game").ok_or("thd.ini no dice dónde está el juego")?, patch: get("patch"), dlc: get("dlc"), target: dir.into(), ..Default::default() })
+    Ok(Plan { game: get("game").ok_or("el archivo de rutas no dice dónde está el juego")?, patch: get("patch"), dlc: get("dlc"), target: dir.into(), ..Default::default() })
+}
+
+/// Actualiza las rutas del juego, actualización y DLC desde el lanzador sin recompilar los shaders.
+pub fn save_routes(dir: &Path, game: &Path, patch: Option<&Path>, dlc: Option<&Path>) -> Result<Plan, String> {
+    let g = check::check_game(game);
+    if !g.ok() {
+        return Err(format!("La carpeta del juego no sirve: falta {}", g.missing.join(", ")));
+    }
+    let effective_patch = match g.eboot {
+        Eboot::Ok109 => None,
+        Eboot::OtherVersion(_) => {
+            let Some(p) = patch else {
+                return Err("Tu carpeta del juego es anterior a la 1.09: elige también la actualización 1.09".into());
+            };
+            let eb = check::check_eboot(&p.join("eboot.bin"));
+            if eb != Eboot::Ok109 {
+                return Err(eb.explain());
+            }
+            Some(p.to_path_buf())
+        }
+        other => return Err(other.explain()),
+    };
+    let effective_dlc = match dlc {
+        Some(d) if !d.as_os_str().is_empty() => {
+            let (ok, _) = check::scan_dlc(d);
+            if ok.is_empty() {
+                return Err("En la carpeta de DLC elegida no hay ningún .pkg de Bloodborne (CUSA00900)".into());
+            }
+            Some(d.to_path_buf())
+        }
+        _ => None,
+    };
+    let plan = Plan { game: game.to_path_buf(), patch: effective_patch, dlc: effective_dlc, target: dir.to_path_buf(), ..Default::default() };
+    install::write_ini(dir, &plan)?;
+    Ok(plan)
 }
 
 /// Los shaders instalados valen si están los tres .pak y son de esta versión de los traductores. La 0.1.0 no dejaba el número.
@@ -128,7 +173,7 @@ pub fn get(url: &str, limit: u64, progress: &mut dyn FnMut(u64)) -> Result<Vec<u
     let rest = url.strip_prefix("https://").ok_or("la dirección no es https")?;
     let (host, path) = rest.split_once('/').ok_or("dirección sin ruta")?;
     unsafe {
-        let agent = wide(concat!("the-hunters-dream/", env!("CARGO_PKG_VERSION")));
+        let agent = wide(concat!("moon-presence/", env!("CARGO_PKG_VERSION")));
         let s = open(WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, core::ptr::null(), core::ptr::null(), 0))?;
         WinHttpSetTimeouts(s.0, 10_000, 10_000, 15_000, 30_000);
         let c = open(WinHttpConnect(s.0, wide(host).as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0))?;
@@ -165,7 +210,10 @@ pub fn get(url: &str, limit: u64, progress: &mut dyn FnMut(u64)) -> Result<Vec<u
 
 #[cfg(windows)]
 pub fn latest() -> Result<Release, String> {
-    let body = get(&format!("https://api.github.com/repos/{REPO}/releases/latest"), 4 << 20, &mut |_| ())?;
+    let body = match get(&format!("https://api.github.com/repos/{REPO}/releases/latest"), 4 << 20, &mut |_| ()) {
+        Ok(b) => b,
+        Err(_) => get(&format!("https://api.github.com/repos/{LEGACY_REPO}/releases/latest"), 4 << 20, &mut |_| ())?,
+    };
     release_from(&String::from_utf8_lossy(&body))
 }
 
@@ -192,8 +240,10 @@ mod tests {
         let sha = "b221d9dbb083a7f33428d7c2a3c3198ae925614d70210e28716ccaa7cd4ddb79";
         let json = |name: &str, url: &str| format!(r#"{{"tag_name":"0.2.0","assets":[{{"name":"{name}","size":4,"digest":"sha256:{sha}","browser_download_url":"{url}"}}]}}"#);
         let good = format!("https://github.com/{REPO}/releases/download/0.2.0/Setup.exe");
+        let legacy = format!("https://github.com/{LEGACY_REPO}/releases/download/0.2.0/Setup.exe");
         let r = release_from(&json("Setup.exe", &good)).unwrap();
         assert_eq!(r.version, "0.2.0");
+        assert!(release_from(&json("Setup.exe", &legacy)).is_ok());
         assert!(verify(data, &r).is_ok());
         assert!(verify(b"hol", &r).is_err() && verify(b"hole", &r).is_err());
         assert!(release_from(&json("otro.zip", &good)).is_err());
@@ -220,9 +270,14 @@ mod tests {
     fn plan_round_trip() {
         let d = tmp("plan");
         let p = Plan { game: r"C:\Juegos\CUSA00900".into(), patch: None, dlc: Some(r"D:\a=b".into()), target: d.clone(), ..Default::default() };
-        std::fs::write(d.join("thd.ini"), crate::install::ini(&p)).unwrap();
+        crate::install::write_ini(&d, &p).unwrap();
         let q = plan_of(&d).unwrap();
-        assert_eq!((q.game, q.patch, q.dlc, q.target), (p.game, p.patch, p.dlc, p.target));
+        assert_eq!((q.game.clone(), q.patch.clone(), q.dlc.clone(), q.target.clone()), (p.game.clone(), p.patch.clone(), p.dlc.clone(), p.target.clone()));
+        // Compatibilidad con instalaciones previas que solo tenían thd.ini
+        std::fs::remove_file(d.join(crate::install::INI)).unwrap();
+        std::fs::write(d.join(crate::install::LEGACY_INI), crate::install::ini(&p)).unwrap();
+        let q2 = plan_of(&d).unwrap();
+        assert_eq!((q2.game, q2.patch, q2.dlc, q2.target), (p.game, p.patch, p.dlc, p.target));
         std::fs::remove_dir_all(d).unwrap();
     }
 

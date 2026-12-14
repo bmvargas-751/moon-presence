@@ -8,7 +8,8 @@
 #include <winhttp.h>
 
 namespace {
-#define REPO L"/bmvargas-751/the-hunters-dream"
+#define REPO L"/bmvargas-751/moon-presence"
+#define LEGACY_REPO L"/bmvargas-751/the-hunters-dream"
 std::mutex g_lock;
 std::string g_new;  // la versión más nueva que esta; vacía, no hay o no se sabe
 HANDLE g_asking;    // el hilo que pregunta
@@ -23,24 +24,41 @@ struct Version {
     bool operator>(const Version& o) const { return ok && o.ok && std::lexicographical_compare(o.n, o.n + 3, n, n + 3); }
 };
 
-// github.com/…/releases/latest contesta con la dirección de la última versión: basta la cabecera, sin seguirla ni leer nada más.
-std::string latest() {
-    std::string out;
-    HINTERNET s = WinHttpOpen(L"the-hunters-dream", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
-    HINTERNET c = s ? WinHttpConnect(s, L"github.com", INTERNET_DEFAULT_HTTPS_PORT, 0) : nullptr;
-    HINTERNET r = c ? WinHttpOpenRequest(c, L"HEAD", REPO L"/releases/latest", nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE) : nullptr;
-    DWORD off = WINHTTP_DISABLE_REDIRECTS, size = 0;
-    if (r && WinHttpSetTimeouts(r, 10000, 10000, 10000, 10000) && WinHttpSetOption(r, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof off) &&
-        WinHttpSendRequest(r, nullptr, 0, nullptr, 0, 0, 0) && WinHttpReceiveResponse(r, nullptr)) {
-        wchar_t to[512];
-        size = sizeof to;
-        if (WinHttpQueryHeaders(r, WINHTTP_QUERY_LOCATION, nullptr, to, &size, nullptr)) {
-            std::string at = narrow(to);
-            if (size_t tag = at.find("/releases/tag/"); tag != at.npos) out = at.substr(tag + 14);
-            if (!out.empty() && out[0] == 'v') out.erase(0, 1);
+// github.com/…/releases/latest contesta con la dirección de la última versión: basta la cabecera, siguiendo si hace falta la
+// redirección de cambio de nombre del repositorio (#130) hasta llegar a /releases/tag/.
+std::string latest_at(HINTERNET c, std::wstring path) {
+    for (int hop = 0; hop < 3; hop++) {
+        HINTERNET r = c ? WinHttpOpenRequest(c, L"HEAD", path.c_str(), nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE) : nullptr;
+        DWORD off = WINHTTP_DISABLE_REDIRECTS, size = 0;
+        std::string loc;
+        if (r && WinHttpSetTimeouts(r, 10000, 10000, 10000, 10000) && WinHttpSetOption(r, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof off) &&
+            WinHttpSendRequest(r, nullptr, 0, nullptr, 0, 0, 0) && WinHttpReceiveResponse(r, nullptr)) {
+            wchar_t to[512];
+            size = sizeof to;
+            if (WinHttpQueryHeaders(r, WINHTTP_QUERY_LOCATION, nullptr, to, &size, nullptr)) loc = narrow(to);
         }
-    } else logf("versión: no se pudo preguntar por la última (%lu)", GetLastError());
-    for (HINTERNET h : {r, c, s}) if (h) WinHttpCloseHandle(h);
+        if (r) WinHttpCloseHandle(r);
+        if (loc.empty()) break;
+        if (size_t tag = loc.find("/releases/tag/"); tag != loc.npos) {
+            std::string out = loc.substr(tag + 14);
+            if (!out.empty() && out[0] == 'v') out.erase(0, 1);
+            return out;
+        }
+        const std::string prefix = "https://github.com/";
+        if (loc.rfind(prefix, 0) == 0) path = widen(loc.substr(prefix.size() - 1));
+        else if (loc[0] == '/') path = widen(loc);
+        else break;
+    }
+    return {};
+}
+
+std::string latest() {
+    HINTERNET s = WinHttpOpen(L"moon-presence", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+    HINTERNET c = s ? WinHttpConnect(s, L"github.com", INTERNET_DEFAULT_HTTPS_PORT, 0) : nullptr;
+    std::string out = latest_at(c, REPO L"/releases/latest");
+    if (out.empty()) out = latest_at(c, LEGACY_REPO L"/releases/latest");
+    if (out.empty()) logf("versión: no se pudo preguntar por la última (%lu)", GetLastError());
+    for (HINTERNET h : {c, s}) if (h) WinHttpCloseHandle(h);
     return out;
 }
 
@@ -69,9 +87,8 @@ void update_start() {
 
 bool update_offer() {
     update_start();
-    // THD_NO_OFFER la pone Setup.exe al abrir el juego: ya se ha preguntado. No es una opción porque una versión anterior, que no la
-    // conociera, no se abriría si la actualización falla.
-    if (!g_asking || GetEnvironmentVariableW(L"THD_NO_OFFER", nullptr, 0)) return false;
+    // MP_NO_OFFER (y THD_NO_OFFER por compatibilidad) la pone el lanzador al abrir el juego: ya se ha preguntado.
+    if (!g_asking || GetEnvironmentVariableW(L"MP_NO_OFFER", nullptr, 0) || GetEnvironmentVariableW(L"THD_NO_OFFER", nullptr, 0)) return false;
     WaitForSingleObject(g_asking, 2500);  // GitHub contesta en unas décimas; si tarda más, se juega y queda el aviso del menú
     const std::string v = update_version();
     std::wstring line = setup();

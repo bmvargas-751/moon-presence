@@ -35,7 +35,25 @@ fn say(p: &Shared, step: &str, fraction: f32) {
     g.log.push(step.to_string());
 }
 
-/// thd.ini: las rutas que lee bbnative.exe al abrirse sin opciones (host/src/main.cpp, installed_args).
+/// Archivo de rutas que lee bbnative.exe al abrirse sin opciones (host/src/main.cpp, installed_args).
+/// Se mantiene compatibilidad de lectura y actualización con thd.ini de instalaciones anteriores (#130).
+pub const INI: &str = "moon-presence.ini";
+pub const LEGACY_INI: &str = "thd.ini";
+
+pub fn ini_path(dir: &Path) -> Option<PathBuf> {
+    for name in [INI, LEGACY_INI] {
+        let p = dir.join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+pub fn is_installed(dir: &Path) -> bool {
+    ini_path(dir).is_some()
+}
+
 pub fn ini(plan: &Plan) -> String {
     let mut s = format!("game={}\n", plan.game.display());
     if let Some(p) = &plan.patch {
@@ -45,6 +63,15 @@ pub fn ini(plan: &Plan) -> String {
         s += &format!("dlc={}\n", d.display());
     }
     s
+}
+
+pub fn write_ini(dir: &Path, plan: &Plan) -> Result<(), String> {
+    let body = ini(plan);
+    fs::write(dir.join(INI), &body).map_err(|e| format!("{INI}: {e}"))?;
+    if dir.join(LEGACY_INI).is_file() {
+        let _ = fs::write(dir.join(LEGACY_INI), &body);
+    }
+    Ok(())
 }
 
 /// El eboot.bin con el que se juega: el de la actualización si la hay; si no, el del juego.
@@ -82,7 +109,7 @@ pub fn run(plan: &Plan, p: &Shared, extra: &[(&str, f32, &dyn Fn(&Plan, &Shared)
         let (body, _) = crate::pack::pack(&data).map_err(|e| format!("{rel}: {e}"))?;
         fs::write(plan.target.join("modules").join(format!("{name}.bbm")), body).map_err(|e| e.to_string())?;
     }
-    fs::write(plan.target.join("thd.ini"), ini(plan)).map_err(|e| e.to_string())?;
+    write_ini(&plan.target, plan)?;
     let total: f32 = extra.iter().map(|x| x.1).sum::<f32>().max(1e-6);
     let mut at = 0.1;
     for (name, weight, step) in extra {

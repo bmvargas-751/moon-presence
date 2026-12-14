@@ -2444,6 +2444,7 @@ dependencies = [
  "eframe",
  "flate2",
  "mslnk",
+ "png",
  "rfd",
  "serde_json",
  "sha1",

@@ -2,7 +2,7 @@
 name = "thd-setup"
 version = "0.3.2"
 edition = "2021"
-description = "Instalador de The Hunter's Dream: prepara Bloodborne para PC desde la copia propia del jugador"
+description = "Instalador y lanzador de Moon Presence: prepara y configura Bloodborne para PC desde la copia propia del jugador"
 license = "MIT"
 
 [[bin]]
@@ -31,13 +31,14 @@ sha2 = "0.10"
 sha1 = "0.10"
 flate2 = "1"
 serde_json = "1"
+png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.29", default-features = false, features = ["default_fonts", "glow"] }
 rfd = "0.15"
 mslnk = "0.1"
 winreg = "0.52"
-windows-sys = { version = "0.59", features = ["Win32_Networking_WinHttp"] }
+windows-sys = { version = "0.59", features = ["Win32_Networking_WinHttp", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
 
 [profile.release]
 opt-level = 3

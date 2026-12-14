@@ -1,4 +1,4 @@
-# Instalar The Hunter's Dream
+# Instalar y configurar Moon Presence
 
 Bloodborne en PC con **tu propia copia** del juego. El instalador no trae nada del juego: lo prepara a partir de lo que le das.
 
@@ -14,7 +14,7 @@ Bloodborne en PC con **tu propia copia** del juego. El instalador no trae nada d
 
 ### Por qué cada una
 
-- **El juego:** el `eboot.bin` es el código del juego, y el port lo ejecuta tal cual. En la consola viene cifrado: por eso tiene que ser un volcado, ya descifrado. `sce_module/` son las librerías que trae el juego, `sce_sys/` su ficha y su icono (el del acceso directo), y `dvdroot_ps4/` todo el contenido: mapas, modelos, texturas, sonido y shaders.
+- **El juego:** el `eboot.bin` es el código del juego, y el port lo ejecuta tal cual. En la consola viene cifrado: por eso tiene que ser un volcado, ya descifrado. `sce_module/` son las librerías que trae el juego, `sce_sys/` su ficha, su fondo y su icono, y `dvdroot_ps4/` todo el contenido: mapas, modelos, texturas, sonido y shaders.
 - **La actualización:** el port está hecho para la 1.09 exacta. Sus arreglos van a direcciones concretas de ese `eboot.bin`: con otra versión el juego se rompe. La 1.09 trae además el contenido de The Old Hunters.
 - **Los DLC:** sus `.pkg` son licencias de 1 MB, sin contenido. Sirven para que el juego sepa que los tienes: abre la zona de The Old Hunters y da el regalo de los mensajeros. El contenido ya viene en la actualización.
 
@@ -27,23 +27,29 @@ Bloodborne en PC con **tu propia copia** del juego. El instalador no trae nada d
 ## Paso a paso
 
 1. Abre `Setup.exe`. Windows puede avisar de que es un programa sin firmar: «Más información» → «Ejecutar de todas formas».
-2. **Juego:** elige la carpeta `CUSA00900` del juego.
-3. **Actualización:** elige la carpeta de la actualización 1.09, o marca «mi juego ya es la 1.09».
-4. **DLC:** elige la carpeta donde están sus `.pkg`, o sáltalo.
-5. **Dónde instalar:** la carpeta del port (necesita unos 2 GB). El juego no se copia: se lee de donde está.
-6. **Instalar:** el instalador empaqueta el código del juego, traduce sus 7.000 shaders y los compila para tu tarjeta gráfica. Tarda unos minutos, con barra de progreso. Si se corta, se vuelve a abrir y sigue.
-7. **Accesos directos:** en el escritorio y en el menú Inicio. Las opciones (pantalla, resolución, 30 o 60 fps) están dentro del juego: Back + Start en el mando, o `F1`.
+2. **Juego:** elige o arrastra la carpeta `CUSA00900` del juego.
+3. **Actualización 1.09:** elige la carpeta de la actualización si tu volcado no es ya la 1.09.
+4. **DLC (opcional):** elige la carpeta donde están sus `.pkg`, o añádelos más tarde desde el lanzador.
+5. **Ajustes iniciales y destino:** puedes dejar ya elegidos `1080p / 1440p / 4K` y `30 / 60 FPS`, y la carpeta donde instalar (unos 2 GB; el juego original no se duplica, se lee de su carpeta).
+6. **Instalar:** empaqueta el código del juego, traduce sus shaders y los compila para tu tarjeta gráfica en un par de minutos.
+7. **Dos accesos directos:** en el Escritorio y en el menú Inicio quedan:
+   - **Bloodborne:** abre el juego directamente con su icono.
+   - **Moon Presence:** abre el lanzador completo para configurar opciones, DLC y partidas.
+
+## El lanzador Moon Presence
+
+Puedes manejarlo con ratón, teclado (`Enter` para jugar, `Ctrl + Tab` para cambiar de sección) o con el mando (`LB / RB` para cambiar de sección, cruceta para ajustar y `Start` para jugar):
+
+- **Pantalla y rendimiento:** resolución interna (`1080p`, `1440p` o `4K`, aplicada al arrancar sin necesidad de reiniciar el juego), fluidez (`30` o `60 FPS`), modo sin bordes o en ventana, escalado nítido y elección de monitor.
+- **Imagen y mando:** perfil rápido (`Original PS4` o `Mejorada`), nitidez lejana (`4x / 8x / 16x`), desenfoque de movimiento, efecto de lente en bordes, iconos de botones (`Automático / Xbox / PlayStation`), contador de FPS y sonido en segundo plano. Todo se guarda en el mismo `settings.ini` que el menú interno del juego (`Back + Start` o `F1`).
+- **Archivos y partidas:** copias de seguridad de tus partidas en un clic (`backups\`, con restauración segura), añadir o cambiar DLC y reubicar la carpeta `CUSA00900` sin volver a compilar shaders, ver `out\run.log`, reparar o desinstalar.
 
 ## Actualizar
 
-Cuando sale una versión nueva, al abrir el juego aparece una ventana: «Actualizar y jugar» descarga unos 7 MB, cambia el programa y abre el juego; «Jugar sin actualizar» lo abre como está. No toca las partidas ni los ajustes, y solo compila shaders si esa versión los cambia. Si dices que no, queda un aviso en el menú principal y «Actualizar el juego» en Opciones (Back + Start, o `F1`). Para que no pregunte: Opciones → «Avisar de versiones nuevas».
+Cuando sale una versión nueva, al abrir **Bloodborne** o **Moon Presence** te la ofrece antes de jugar: actualiza en unos segundos sin tocar tus partidas, tus respaldos ni tus ajustes, y solo vuelve a compilar shaders si esa versión los cambia. Las instalaciones anteriores (*The Hunter's Dream*) migran solas al actualizar, sustituyendo el acceso antiguo por **Bloodborne** y **Moon Presence**.
 
-**Desde la 0.2.0**, que aún no tiene esa ventana: el aviso sale en el menú principal, y se actualiza desde Opciones.
-
-**Desde la 0.1.0**, que aún no avisa: baja el `Setup.exe` nuevo, ábrelo y pulsa «Actualizar». Es solo esa vez.
-
-**Si el juego no se abre:** abre el `Setup.exe` de su carpeta y pulsa «Reparar». Si fue Microsoft Defender, que a veces toma por un virus los programas sin firmar, lo verás en Seguridad de Windows → Historial de protección.
+**Si el juego no se abre:** abre **Moon Presence** (`Setup.exe` en su carpeta) → `Archivos y partidas` → `Reparar`. Si fue Microsoft Defender, que a veces toma por un virus los programas sin firmar, lo verás en Seguridad de Windows → Historial de protección.
 
 ## Desinstalar
 
-Abre «Uninstall», en la carpeta del port, o hazlo desde Windows: Configuración → Aplicaciones → Aplicaciones instaladas. Tu copia del juego y tus DLC no se tocan. Las partidas y los ajustes, que están en la carpeta del port, se conservan si no quitas la marca: al volver a instalar en esa carpeta siguen ahí.
+Abre «Uninstall» en la carpeta instalada, usa `Archivos y partidas` → `Desinstalar…` en **Moon Presence**, o hazlo desde Windows: Configuración → Aplicaciones → Aplicaciones instaladas. Tu copia del juego y tus DLC no se tocan. Las partidas (`user\`), sus copias de seguridad (`backups\`) y los ajustes (`settings.ini`) se conservan si mantienes la casilla marcada.

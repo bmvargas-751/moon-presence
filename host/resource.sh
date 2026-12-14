@@ -17,9 +17,9 @@ BEGIN
       VALUE "CompanyName", "bmvargas-751"
       VALUE "FileDescription", "$3"
       VALUE "FileVersion", "$version"
-      VALUE "LegalCopyright", "MIT, github.com/bmvargas-751/the-hunters-dream"
+      VALUE "LegalCopyright", "MIT, github.com/bmvargas-751/moon-presence"
       VALUE "OriginalFilename", "$2"
-      VALUE "ProductName", "The Hunter's Dream"
+      VALUE "ProductName", "Moon Presence"
       VALUE "ProductVersion", "$version"
     END
   END
