@@ -153,8 +153,8 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
 }
 
 /// Carga sce_sys/pic1.png o sce_sys/pic0.png del propio volcado del jugador en `out_w × out_h` con tono nocturno suave,
-/// listo para recortar dinámicamente en la cabecera al redimensionar la ventana.
-pub fn load_hero_backdrop(game: &Path, patch: Option<&Path>, out_w: usize, out_h: usize) -> Option<Vec<u8>> {
+/// listo para recortar dinámicamente al redimensionar la ventana. `vis`: cuánto se ve el arte sobre el fondo, de 0 a 1.
+pub fn load_hero_backdrop(game: &Path, patch: Option<&Path>, out_w: usize, out_h: usize, vis: f32) -> Option<Vec<u8>> {
     let candidate = |rel: &str| -> Option<Vec<u8>> {
         if let Some(p) = patch {
             if let Ok(b) = fs::read(p.join(rel)) {
@@ -208,7 +208,6 @@ pub fn load_hero_backdrop(game: &Path, patch: Option<&Path>, out_w: usize, out_h
             g = luma * 0.28 + g * 0.70;
             b = luma * 0.28 + b * 0.74;
 
-            let vis = 0.52f32;
             let fr = bg_r * (1.0 - vis) + r * vis;
             let fg = bg_g * (1.0 - vis) + g * vis;
             let fb = bg_b * (1.0 - vis) + b * vis;
@@ -253,7 +252,7 @@ mod tests {
         }
         fs::write(dir.join("sce_sys/pic1.png"), png_bytes).unwrap();
 
-        let hero = load_hero_backdrop(&dir, None, 120, 40).unwrap();
+        let hero = load_hero_backdrop(&dir, None, 120, 40, 0.52).unwrap();
         assert_eq!(hero.len(), 120 * 40 * 4);
         let px = &hero[0..4];
         assert!(px[0] > 20 && px[0] < 160 && px[3] == 255);
