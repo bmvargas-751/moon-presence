@@ -42,7 +42,6 @@ mod win {
     const ACCENT: Color32 = Color32::from_rgb(212, 174, 100);
     const ACCENT_BG: Color32 = Color32::from_rgb(54, 44, 26);
     const ACCENT_INK: Color32 = Color32::from_rgb(20, 16, 9);
-    const CRIMSON: Color32 = Color32::from_rgb(164, 52, 60);
     const OK: Color32 = Color32::from_rgb(128, 202, 136);
     const WARN: Color32 = Color32::from_rgb(230, 182, 94);
     const BAD: Color32 = Color32::from_rgb(236, 118, 108);
@@ -265,6 +264,7 @@ mod win {
         backups: Vec<BackupInfo>,
         confirm_restore: Option<BackupInfo>,
         hero_cache: Option<(String, Option<egui::TextureHandle>)>,
+        poster_cache: Option<(String, Option<egui::TextureHandle>)>,
         pad_state: Arc<Mutex<PadSnapshot>>,
         prev_pad_buttons: u16,
         pad_row: usize,
@@ -391,6 +391,24 @@ mod win {
     fn right_row<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         let size = Vec2::new(ui.available_width(), height);
         ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), add).inner
+    }
+
+    /// Ancho de los botones de las pantallas de un solo paso.
+    const POSTER_W: f32 = 320.0;
+
+    fn poster_text(ui: &mut egui::Ui, title: &str, text: &str) {
+        ui.label(display_title(title, 28.0));
+        ui.add_space(2.0);
+        ui.add(egui::Label::new(RichText::new(text).size(13.5).color(INK)).wrap());
+        ui.add_space(14.0);
+    }
+
+    /// Dos botones iguales que juntos miden lo que uno principal.
+    fn button_pair(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui, f32)) {
+        ui.allocate_ui_with_layout(Vec2::new(POSTER_W, 40.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            add(ui, (POSTER_W - 8.0) * 0.5);
+        });
     }
 
     fn secondary(ui: &mut egui::Ui, label: &str, width: f32) -> bool {
@@ -542,11 +560,15 @@ mod win {
                 backups: Vec::new(),
                 confirm_restore: None,
                 hero_cache: None,
+                poster_cache: None,
                 pad_state,
                 prev_pad_buttons: 0,
                 pad_row: 0,
             };
 
+            if app.uninstall.is_some() {
+                app.art_from(&own_dir());
+            }
             match args.get(1).map(String::as_str) {
                 Some("--update") => app.start_update(Job::Fetch(own_dir()), &cc.egui_ctx),
                 Some("--offer") if args.len() > 2 => {
@@ -605,6 +627,36 @@ mod win {
                         app.tab = Tab::Files;
                         app.page = Page::Launcher;
                     }
+                    Some("finish") => {
+                        // El paso de «instalando» a «listo», como en una instalación de verdad: el hilo termina y no avisa (#130).
+                        let p = Arc::new(Mutex::new(Progress { fraction: 0.97, step: "Registrando la instalación en Windows".into(), ..Default::default() }));
+                        if let Some(dir) = args.get(5) {
+                            app.target = dir.clone();
+                        }
+                        app.progress = Some(p.clone());
+                        app.page = Page::Work;
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_secs(4));
+                            let mut g = p.lock().unwrap();
+                            g.fraction = 1.0;
+                            g.done = true;
+                        });
+                    }
+                    Some("failed") => {
+                        app.progress = Some(Arc::new(Mutex::new(Progress {
+                            fraction: 0.42,
+                            step: "Compilando los shaders para tu tarjeta gráfica (game)".into(),
+                            log: (1..=12).map(|i| format!("línea {i} del registro")).collect(),
+                            done: true,
+                            error: Some("No hay espacio suficiente en el disco.".into()),
+                        })));
+                        app.page = Page::Work;
+                    }
+                    Some("uninstall") => app.uninstall = Some(Uninstall::new(PathBuf::from(&app.target))),
+                    Some("uninstalled") => {
+                        let removed = uninstall::Removed { left: Vec::new(), me_left: false };
+                        app.uninstall = Some(Uninstall { result: Some(Ok(removed)), ..Uninstall::new(PathBuf::from(&app.target)) });
+                    }
                     Some("offer") => {
                         app.offer = "0.4.0".into();
                         app.page = Page::Offer;
@@ -639,6 +691,10 @@ mod win {
         fn enter_launcher(&mut self, dir: &Path, ctx: &egui::Context) {
             self.load_installed_context(dir);
             self.page = Page::Launcher;
+            self.look_for_updates(ctx);
+        }
+
+        fn look_for_updates(&mut self, ctx: &egui::Context) {
             if self.settings.updates && !self.update_checked {
                 self.update_checked = true;
                 let slot = self.remote_update.clone();
@@ -651,6 +707,44 @@ mod win {
                         }
                     }
                 });
+            }
+        }
+
+        /// El trabajo acabó bien: pasa a lo siguiente. Se llama antes de dibujar, nunca a mitad de una página: hacerlo ahí dejaba el
+        /// cuerpo negro hasta mover el ratón, y releer el juego y los DLC paraba la ventana (#130).
+        fn finish_work(&mut self, ctx: &egui::Context) {
+            let done = self.progress.as_ref().is_some_and(|p| {
+                let g = p.lock().unwrap();
+                g.done && g.error.is_none()
+            });
+            if self.page != Page::Work || !done {
+                return;
+            }
+            let dir = self.job.updating().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(&self.target));
+            self.installed = Some((dir.clone(), VERSION.to_string()));
+            if self.game_check.is_some() {
+                self.target = dir.display().to_string();
+                self.settings = Settings::load(&dir.join("settings.ini"));
+                self.backups = backup::list_backups(&dir);
+            } else {
+                self.load_installed_context(&dir);
+            }
+            self.look_for_updates(ctx);
+            if matches!(self.job, Job::Install) {
+                self.page = Page::Done;
+            } else {
+                self.page = Page::Launcher;
+                self.toast = Some(Toast { text: format!("✔ Todo al día: versión {VERSION}."), color: OK });
+            }
+        }
+
+        /// De dónde sacar el arte cuando se entra directo a actualizar o a desinstalar, sin volver a comprobar el juego.
+        fn art_from(&mut self, dir: &Path) {
+            if self.game.is_empty() {
+                if let Ok(plan) = update::plan_of(dir) {
+                    self.game = plan.game.display().to_string();
+                    self.patch = plan.patch.map(|p| p.display().to_string()).unwrap_or_default();
+                }
             }
         }
 
@@ -729,7 +823,7 @@ mod win {
                 let steps: [(&str, f32, &dyn Fn(&Plan, &Shared) -> Result<(), String>); 4] = [
                     ("Copiando el programa y los iconos", 1.0, &copy_program),
                     ("Preparando los shaders para tu tarjeta gráfica", 20.0, &crate::shaders_step),
-                    ("Creando los accesos directos (Bloodborne y Moon Presence)", 0.5, &shortcuts),
+                    ("Creando los accesos directos", 0.5, &shortcuts),
                     ("Registrando la instalación en Windows", 0.5, &register),
                 ];
                 let r = install::run(&plan, &shared, &steps).and_then(|_| {
@@ -753,6 +847,9 @@ mod win {
             let shared: Shared = Arc::new(Mutex::new(Progress { step: "Preparando".into(), ..Default::default() }));
             self.progress = Some(shared.clone());
             self.job = job.clone();
+            if let Some(dir) = job.updating() {
+                self.art_from(dir);
+            }
             self.page = Page::Work;
             self.details = false;
             let ctx = ctx.clone();
@@ -792,7 +889,7 @@ mod win {
                 let tex = (!self.game.is_empty())
                     .then(|| {
                         let patch = (!self.patch.is_empty()).then(|| Path::new(self.patch.as_str()));
-                        let rgba = art::load_hero_backdrop(Path::new(&self.game), patch, TEX_W, TEX_H)?;
+                        let rgba = art::load_hero_backdrop(Path::new(&self.game), patch, TEX_W, TEX_H, 0.52)?;
                         let img = egui::ColorImage::from_rgba_unmultiplied([TEX_W, TEX_H], &rgba);
                         Some(ctx.load_texture("hero-backdrop", img, egui::TextureOptions::LINEAR))
                     })
@@ -804,6 +901,7 @@ mod win {
 
         fn draw_hero(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pad_connected: bool) {
             let is_launcher = self.page == Page::Launcher && self.uninstall.is_none();
+            let (title, sub) = if is_launcher { (APP, "") } else { ("Instalar Bloodborne", "A partir de tu copia volcada de PS4.") };
             let height = if is_launcher { 128.0 } else { 90.0 };
             let width = ui.available_width();
             let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
@@ -847,13 +945,15 @@ mod win {
             );
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(top_rect), |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(display_title(APP, 27.0));
-                    ui.add_space(6.0);
-                    let ver = match &self.installed {
-                        Some((_, v)) if v != VERSION => format!("v{v} (instalador v{VERSION})"),
-                        _ => format!("v{VERSION}"),
-                    };
-                    ui.label(RichText::new(ver).size(12.5).color(SUBTLE));
+                    ui.label(display_title(title, 27.0));
+                    if is_launcher {
+                        ui.add_space(6.0);
+                        let ver = match &self.installed {
+                            Some((_, v)) if v != VERSION => format!("v{v} (instalador v{VERSION})"),
+                            _ => format!("v{VERSION}"),
+                        };
+                        ui.label(RichText::new(ver).size(12.5).color(SUBTLE));
+                    }
                 });
 
                 if is_launcher {
@@ -875,16 +975,7 @@ mod win {
                         }
                     });
                 } else {
-                    let sub = if self.uninstall.is_some() {
-                        "Desinstalación de ejecutables y accesos directos"
-                    } else {
-                        match self.page {
-                            Page::Setup => "Instala Bloodborne en PC a partir de tu copia volcada de PS4",
-                            Page::Offer => "Actualización automática",
-                            Page::Work | Page::Done | Page::Launcher => "",
-                        }
-                    };
-                    ui.label(RichText::new(sub).size(13.0).color(MUTED));
+                    ui.add(egui::Label::new(RichText::new(sub).size(13.5).color(MUTED)).truncate());
                 }
             });
 
@@ -1540,96 +1631,6 @@ mod win {
             });
         }
 
-        /// Recién instalado (#130): jugar, configurar o cerrar. Los ajustes no salen hasta que se piden.
-        fn done_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pad_down: u16) {
-            let places = match (self.desktop, self.start_menu) {
-                (true, true) => "en el escritorio o en el menú Inicio",
-                (true, false) => "en el escritorio",
-                (false, true) => "en el menú Inicio",
-                (false, false) => "",
-            };
-            let text = if places.is_empty() {
-                format!("Para jugar cuando quieras, abre bbnative.exe en {}", self.target)
-            } else {
-                format!("Para jugar cuando quieras, abre «Bloodborne» {places}.")
-            };
-            ui.add_space(6.0);
-            ui.label(display_title("Bloodborne está listo", 23.0));
-            ui.add(egui::Label::new(RichText::new(text).size(13.5).color(MUTED)).wrap());
-            ui.add_space(22.0);
-
-            const WIDTH: f32 = 260.0;
-            let enter = ctx.memory(|m| m.focused().is_none()) && ctx.input(|i| i.key_pressed(egui::Key::Enter));
-            ui.allocate_ui_with_layout(Vec2::new(WIDTH, 130.0), egui::Layout::top_down(egui::Align::Center), |ui| {
-                if primary(ui, true, "Jugar Bloodborne", WIDTH) || enter || pad_down & (XINPUT_A | XINPUT_START) != 0 {
-                    match play(Path::new(&self.target)) {
-                        Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                        Err(e) => self.toast = Some(Toast { text: e, color: BAD }),
-                    }
-                }
-                ui.add_space(4.0);
-                if secondary(ui, "Configuración", WIDTH) {
-                    self.tab = Tab::Settings;
-                    self.page = Page::Launcher;
-                }
-                ui.add_space(4.0);
-                if secondary(ui, "Cerrar", WIDTH) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-            if let Some(t) = &self.toast {
-                ui.add_space(14.0);
-                ui.add(egui::Label::new(RichText::new(&t.text).size(13.0).color(t.color)).wrap());
-            }
-        }
-
-        fn done_footer(&mut self, ui: &mut egui::Ui) {
-            let text = if self.desktop || self.start_menu {
-                "Para cambiar los ajustes más adelante, abre «Moon Presence»."
-            } else {
-                "Para cambiar los ajustes más adelante, abre Setup.exe en la carpeta instalada."
-            };
-            ui.label(RichText::new(text).size(12.5).color(MUTED));
-        }
-
-        fn offer_page(&mut self, ui: &mut egui::Ui) {
-            ui.add_space(12.0);
-            egui::Frame::none()
-                .fill(SURFACE)
-                .stroke(stroke(1.0, LINE_GOLD))
-                .rounding(Rounding::same(10.0))
-                .inner_margin(egui::Margin::symmetric(22.0, 20.0))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(display_title("Hay una versión nueva disponible", 24.0));
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(format!("Versión {VERSION}  →  {}", self.offer)).family(semi()).size(16.5).color(ACCENT));
-                    ui.add_space(10.0);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(
-                                "Se descarga desde GitHub y el juego se abre solo al terminar. Tus partidas, respaldos y ajustes no se tocan.",
-                            )
-                            .size(14.0)
-                            .color(MUTED),
-                        )
-                        .wrap(),
-                    );
-                });
-        }
-
-        fn offer_footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pad_down: u16) {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let enter = ctx.memory(|m| m.focused().is_none()) && ctx.input(|i| i.key_pressed(egui::Key::Enter));
-                if primary(ui, true, "Actualizar y jugar", 174.0) || enter || (pad_down & (XINPUT_A | XINPUT_START) != 0) {
-                    self.start_update(Job::Fetch(own_dir()), ctx);
-                }
-                if secondary(ui, "Jugar sin actualizar", 164.0) && play(&own_dir()).is_ok() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-        }
-
         fn game_status(&self) -> Option<Status> {
             let g = self.game_check.as_ref()?;
             Some(if !g.ok() {
@@ -1810,7 +1811,7 @@ mod win {
 
         fn setup_footer(&mut self, ui: &mut egui::Ui) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if primary(ui, self.ready(), "Instalar Bloodborne", 190.0) {
+                if primary(ui, self.ready(), "Instalar", 150.0) {
                     self.start_install();
                 }
                 let game_usable = self.game_check.as_ref().is_some_and(|g| g.ok() && matches!(g.eboot, Eboot::Ok109 | Eboot::OtherVersion(_)));
@@ -1832,202 +1833,255 @@ mod win {
             });
         }
 
-        fn work_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-            let p = self.progress.as_ref().unwrap().lock().unwrap().clone();
-            if p.done && p.error.is_none() {
-                let dir = self.job.updating().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(&self.target));
-                self.installed = Some((dir.clone(), VERSION.to_string()));
-                self.enter_launcher(&dir, ctx);
-                if matches!(self.job, Job::Install) {
-                    self.page = Page::Done;
-                } else {
-                    self.toast = Some(Toast { text: format!("✔ {APP} está al día (v{VERSION})."), color: OK });
-                }
-                return;
+        fn poster_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+            const W: usize = 1600;
+            const H: usize = 900;
+            let key = format!("{}|{}", self.game, self.patch);
+            if self.poster_cache.as_ref().is_none_or(|(k, _)| k != &key) {
+                let tex = (!self.game.is_empty())
+                    .then(|| {
+                        let patch = (!self.patch.is_empty()).then(|| Path::new(self.patch.as_str()));
+                        let rgba = art::load_hero_backdrop(Path::new(&self.game), patch, W, H, 0.95)?;
+                        let img = egui::ColorImage::from_rgba_unmultiplied([W, H], &rgba);
+                        Some(ctx.load_texture("poster", img, egui::TextureOptions::LINEAR))
+                    })
+                    .flatten();
+                self.poster_cache = Some((key, tex));
             }
-            let failed = p.done && p.error.is_some();
-            let (title, text) = match (self.job.updating().is_some(), failed) {
-                (false, false) => ("Instalando Bloodborne", "Tarda unos minutos. Tu copia original del juego no se modifica."),
-                (false, true) => ("No se pudo completar la instalación", "Nada de tu copia original del juego se ha modificado."),
-                (true, false) => ("Instalando la actualización", "Tus partidas, respaldos y ajustes permanecen intactos."),
-                (true, true) => ("No se pudo completar la actualización", "Tus partidas y la versión anterior siguen intactas."),
+            self.poster_cache.as_ref().and_then(|(_, t)| t.clone())
+        }
+
+        /// Las pantallas de un solo paso (instalando, listo, versión nueva, desinstalar): el arte del juego del jugador a ventana
+        /// completa, con su logo, y debajo, centrado, un título, una frase y los botones. Todas empiezan a la misma altura, así que
+        /// de «instalando» a «listo» solo cambia la barra por los botones (#130).
+        fn poster(&mut self, ctx: &egui::Context, pad_down: u16) {
+            let failed = self.progress.as_ref().is_some_and(|p| p.lock().unwrap().error.is_some());
+            let height = if self.uninstall.is_some() {
+                250.0
+            } else if self.page == Page::Work && (failed || self.details) {
+                345.0
+            } else {
+                206.0
             };
-            ui.add_space(6.0);
-            ui.label(display_title(title, 23.0));
-            ui.label(RichText::new(text).size(13.5).color(MUTED));
-            ui.add_space(20.0);
+            let tex = self.poster_texture(ctx);
+            egui::CentralPanel::default().frame(egui::Frame::none().fill(BG)).show(ctx, |ui| {
+                let rect = ui.max_rect();
+                let top = (rect.bottom() - height).max(rect.top() + 12.0);
+                if let Some(tex) = tex {
+                    let (have, want) = (16.0 / 9.0, rect.width() / rect.height().max(1.0));
+                    let uv = if want >= have {
+                        let v = have / want;
+                        let v0 = (1.0 - v) * 0.3;
+                        Rect::from_min_max(Pos2::new(0.0, v0), Pos2::new(1.0, v0 + v))
+                    } else {
+                        let u = want / have;
+                        Rect::from_min_max(Pos2::new((1.0 - u) * 0.5, 0.0), Pos2::new((1.0 + u) * 0.5, 1.0))
+                    };
+                    ui.painter().image(tex.id(), rect, uv, Color32::WHITE);
+                    let clear = Color32::from_rgba_unmultiplied(13, 13, 17, 0);
+                    let dark = Color32::from_rgba_unmultiplied(13, 13, 17, 232);
+                    let fade = Rect::from_min_max(Pos2::new(rect.left(), (top - 110.0).max(rect.top())), Pos2::new(rect.right(), top + 30.0));
+                    paint_gradient_rect(ui.painter(), fade, clear, clear, dark, dark);
+                    ui.painter().rect_filled(Rect::from_min_max(fade.left_bottom(), rect.max), Rounding::ZERO, dark);
+                }
+                let width = (rect.width() - 56.0).min(520.0);
+                let column = Rect::from_min_max(
+                    Pos2::new(rect.center().x - width * 0.5, top),
+                    Pos2::new(rect.center().x + width * 0.5, rect.bottom() - 12.0),
+                );
+                let layout = egui::Layout::top_down(egui::Align::Center);
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(column).layout(layout), |ui| {
+                    if self.uninstall.is_some() {
+                        return self.poster_uninstall(ui, ctx);
+                    }
+                    match self.page {
+                        Page::Done => self.poster_done(ui, ctx, pad_down),
+                        Page::Offer => self.poster_offer(ui, ctx, pad_down),
+                        _ => self.poster_work(ui, ctx),
+                    }
+                });
+            });
+        }
+
+        fn poster_done(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pad_down: u16) {
+            let text = match (self.desktop, self.start_menu) {
+                (true, true) => "También puedes abrirlo desde el escritorio o el menú Inicio.".to_string(),
+                (true, false) => "También puedes abrirlo desde el escritorio.".into(),
+                (false, true) => "También puedes abrirlo desde el menú Inicio.".into(),
+                (false, false) => format!("También puedes abrir bbnative.exe en {}", self.target),
+            };
+            poster_text(ui, "Listo para jugar", &text);
+            let enter = ctx.memory(|m| m.focused().is_none()) && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+            if primary(ui, true, "Jugar", POSTER_W) || enter || pad_down & (XINPUT_A | XINPUT_START) != 0 {
+                match play(Path::new(&self.target)) {
+                    Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                    Err(e) => self.toast = Some(Toast { text: e, color: BAD }),
+                }
+            }
+            ui.add_space(4.0);
+            button_pair(ui, |ui, w| {
+                if secondary(ui, "Configuración", w) {
+                    self.tab = Tab::Settings;
+                    self.page = Page::Launcher;
+                    ctx.request_repaint();
+                }
+                if secondary(ui, "Cerrar", w) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            if let Some(t) = &self.toast {
+                ui.add(egui::Label::new(RichText::new(&t.text).size(13.0).color(t.color)).wrap());
+            }
+        }
+
+        fn poster_offer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pad_down: u16) {
+            let have = self.installed.as_ref().map_or(VERSION, |(_, v)| v.as_str());
+            poster_text(ui, "Hay una versión nueva", &format!("{have}  →  {}. Tus partidas y ajustes no se tocan.", self.offer));
+            let enter = ctx.memory(|m| m.focused().is_none()) && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+            if primary(ui, true, "Actualizar y jugar", POSTER_W) || enter || pad_down & (XINPUT_A | XINPUT_START) != 0 {
+                self.start_update(Job::Fetch(own_dir()), ctx);
+            }
+            ui.add_space(4.0);
+            if secondary(ui, "Jugar sin actualizar", POSTER_W) && play(&own_dir()).is_ok() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+
+        fn poster_work(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+            let p = self.progress.as_ref().unwrap().lock().unwrap().clone();
+            let failed = p.error.is_some();
+            let (title, text) = match (&self.job, failed) {
+                (Job::Install, false) => ("Instalando", "Tarda unos minutos. Puedes dejar esta ventana en segundo plano."),
+                (Job::Install, true) => ("No se pudo instalar", "Tu copia original del juego no se ha modificado."),
+                (Job::Apply { reopen: false, .. }, false) => ("Actualizando", "Tus partidas y ajustes no se tocan."),
+                (_, false) => ("Actualizando", "El juego se abrirá al terminar. Tus partidas y ajustes no se tocan."),
+                (_, true) => ("No se pudo actualizar", "Tus partidas y la versión anterior siguen intactas."),
+            };
+            poster_text(ui, title, text);
             right_row(ui, 22.0, |ui| {
                 ui.label(RichText::new(format!("{:.0} %", p.fraction * 100.0)).family(semi()).size(14.0).color(ACCENT));
                 let rem = ui.available_width().max(80.0);
                 ui.allocate_ui_with_layout(Vec2::new(rem, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(strong(&p.step, 14.0)).truncate());
+                    ui.add(egui::Label::new(strong(&p.step, 13.5)).truncate());
                 });
             });
-            ui.add_space(5.0);
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 9.0), egui::Sense::hover());
-            ui.painter().rect_filled(rect, Rounding::same(4.5), SURFACE_HI);
+            ui.add_space(3.0);
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::hover());
+            ui.painter().rect_filled(rect, Rounding::same(4.0), SURFACE_HOVER);
             let mut bar = rect;
             bar.set_width(rect.width() * p.fraction.clamp(0.0, 1.0));
-            ui.painter().rect_filled(bar, Rounding::same(4.5), if failed { BAD } else { ACCENT });
+            ui.painter().rect_filled(bar, Rounding::same(4.0), if failed { BAD } else { ACCENT });
+            ui.add_space(8.0);
             if let Some(e) = &p.error {
-                ui.add_space(12.0);
-                egui::Frame::none()
-                    .fill(CRIMSON.linear_multiply(0.22))
-                    .stroke(stroke(1.0, BAD.linear_multiply(0.5)))
-                    .rounding(Rounding::same(8.0))
-                    .inner_margin(egui::Margin::same(12.0))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.add(egui::Label::new(RichText::new(e).size(13.0).color(BAD)).wrap());
+                ui.add(egui::Label::new(RichText::new(e).size(13.0).color(BAD)).wrap());
+                ui.add_space(6.0);
+                if let Some(dir) = self.job.updating().map(Path::to_path_buf) {
+                    button_pair(ui, |ui, w| {
+                        if primary(ui, true, "Reintentar", w) {
+                            self.start_update(self.job.clone(), ctx);
+                        }
+                        if dir.join("bbnative.exe").exists() && secondary(ui, "Jugar sin actualizar", w) && play(&dir).is_ok() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
                     });
-            }
-            ui.add_space(14.0);
-            let open = failed || self.details;
-            if ui
-                .add(egui::Label::new(RichText::new(if open { "Ocultar detalles" } else { "Ver detalles" }).size(12.5).color(MUTED)).sense(egui::Sense::click()))
+                } else if primary(ui, true, "Volver", POSTER_W) {
+                    self.page = Page::Setup;
+                    ctx.request_repaint();
+                }
+                ui.add_space(6.0);
+            } else if ui
+                .add(
+                    egui::Label::new(RichText::new(if self.details { "Ocultar detalles" } else { "Ver detalles" }).size(12.5).color(MUTED))
+                        .sense(egui::Sense::click()),
+                )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
             {
                 self.details = !self.details;
+                ctx.request_repaint();
             }
-            if open {
+            if failed || self.details {
                 ui.add_space(4.0);
-                egui::Frame::none()
-                    .fill(SURFACE)
-                    .stroke(stroke(1.0, LINE))
-                    .rounding(Rounding::same(8.0))
-                    .inner_margin(egui::Margin::same(12.0))
-                    .show(ui, |ui| {
+                let room = (ui.available_height() - 26.0).max(40.0);
+                egui::Frame::none().fill(SURFACE).stroke(stroke(1.0, LINE)).rounding(Rounding::same(8.0)).inner_margin(egui::Margin::same(12.0)).show(
+                    ui,
+                    |ui| {
                         ui.set_width(ui.available_width());
-                        egui::ScrollArea::vertical().max_height(200.0).stick_to_bottom(true).show(ui, |ui| {
-                            for l in &p.log {
-                                ui.label(RichText::new(l).size(12.0).color(MUTED).monospace());
-                            }
+                        ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                            egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).stick_to_bottom(true).show(ui, |ui| {
+                                for l in &p.log {
+                                    ui.label(RichText::new(l).size(12.0).color(MUTED).monospace());
+                                }
+                            });
                         });
-                    });
+                    },
+                );
             }
             if !p.done {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
             }
         }
 
-        fn work_footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-            let failed = self.progress.as_ref().is_some_and(|p| {
-                let g = p.lock().unwrap();
-                g.done && g.error.is_some()
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if failed {
-                    if let Some(dir) = self.job.updating().map(Path::to_path_buf) {
-                        if primary(ui, true, "Reintentar", 140.0) {
-                            self.start_update(self.job.clone(), ctx);
-                        }
-                        if dir.join("bbnative.exe").exists() && secondary(ui, "Jugar sin actualizar", 160.0) && play(&dir).is_ok() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                    } else if secondary(ui, "Volver", 104.0) {
-                        self.page = Page::Setup;
-                    }
-                }
-                let hint = match &self.job {
-                    _ if failed => "",
-                    Job::Install | Job::Apply { reopen: false, .. } => "Puedes dejar esta ventana en segundo plano.",
-                    _ => "Bloodborne se abrirá automáticamente al terminar.",
-                };
-                let rem = ui.available_width().max(80.0);
-                ui.allocate_ui_with_layout(Vec2::new(rem, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(hint).size(12.5).color(MUTED)).truncate());
-                });
-            });
-        }
-
-        fn uninstall_page(&mut self, ui: &mut egui::Ui) {
+        fn poster_uninstall(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
             let u = self.uninstall.as_mut().unwrap();
-            let line = |ui: &mut egui::Ui, text: String, color: Color32| {
-                ui.add(egui::Label::new(RichText::new(text).size(13.5).color(color)).wrap());
+            let line = |ui: &mut egui::Ui, text: &str, color: Color32| {
+                ui.add(egui::Label::new(RichText::new(text).size(13.0).color(color)).wrap());
             };
-            ui.add_space(6.0);
+            let mut back = false;
             match &u.result {
                 None => {
-                    ui.label(display_title(format!("Desinstalar {APP}"), 23.0));
-                    ui.add_space(4.0);
-                    line(
-                        ui,
-                        format!(
-                            "Se eliminarán los ejecutables, shaders y accesos directos de {}. Tu copia original de Bloodborne y tus DLC no se tocan.",
-                            u.dir.display()
-                        ),
-                        MUTED,
-                    );
-                    ui.add_space(16.0);
-                    egui::Frame::none()
-                        .fill(SURFACE)
-                        .stroke(stroke(1.0, if u.keep { LINE } else { WARN }))
-                        .rounding(Rounding::same(8.0))
-                        .inner_margin(egui::Margin::symmetric(14.0, 12.0))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.checkbox(&mut u.keep, "Conservar mis partidas guardadas, respaldos y ajustes");
-                            if !u.keep {
-                                ui.add_space(4.0);
-                                line(ui, "Atención: tus partidas (user\\) y copias de seguridad (backups\\) se borrarán para siempre.".into(), WARN);
-                            }
-                        });
+                    poster_text(ui, "Desinstalar", &format!("Se borra lo instalado en {}. Tu copia original del juego no se toca.", u.dir.display()));
+                    ui.checkbox(&mut u.keep, "Conservar mis partidas, respaldos y ajustes");
+                    ui.add_space(2.0);
+                    line(ui, if u.keep { " " } else { "Tus partidas y sus copias de seguridad se borrarán para siempre." }, WARN);
+                    ui.add_space(6.0);
+                    button_pair(ui, |ui, w| {
+                        back = secondary(ui, "Cancelar", w);
+                        if secondary(ui, "Desinstalar", w) {
+                            u.run();
+                            ctx.request_repaint();
+                        }
+                    });
                 }
                 Some(Ok(r)) => {
-                    ui.label(display_title("Moon Presence se ha desinstalado", 23.0));
-                    ui.add_space(6.0);
-                    if u.keep {
-                        line(
-                            ui,
-                            format!(
-                                "Tus partidas, respaldos y ajustes siguen a salvo en {}. Si vuelves a instalar ahí, los recuperarás.",
-                                u.dir.display()
-                            ),
-                            MUTED,
-                        );
-                    }
-                    let other: Vec<&str> = r
-                        .left
-                        .iter()
-                        .map(String::as_str)
-                        .filter(|n| !(u.keep && uninstall::KEPT.contains(n)))
-                        .collect();
+                    let text = if u.keep {
+                        format!("Tus partidas y ajustes siguen en {}. Si vuelves a instalar ahí, los recuperas.", u.dir.display())
+                    } else {
+                        "Tu copia original del juego no se ha tocado.".into()
+                    };
+                    poster_text(ui, "Desinstalado", &text);
+                    let other: Vec<&str> = r.left.iter().map(String::as_str).filter(|n| !(u.keep && uninstall::KEPT.contains(n))).collect();
                     if !other.is_empty() {
-                        ui.add_space(12.0);
-                        line(ui, format!("En la carpeta solo queda lo que no creó el instalador: {}", other.join(", ")), MUTED);
+                        line(ui, &format!("En la carpeta queda lo que no creó el instalador: {}", other.join(", ")), MUTED);
+                        ui.add_space(6.0);
                     }
-                }
-                Some(Err(failed)) => {
-                    ui.label(display_title("No se pudo completar la desinstalación", 23.0));
-                    ui.add_space(12.0);
-                    for f in failed {
-                        line(ui, format!("✖  {f}"), BAD);
-                    }
-                }
-            }
-        }
-
-        fn uninstall_footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-            let u = self.uninstall.as_mut().unwrap();
-            let mut back = false;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if matches!(u.result, Some(Ok(_))) {
-                    if primary(ui, true, "Cerrar", 140.0) {
+                    if primary(ui, true, "Cerrar", POSTER_W) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
-                    return;
                 }
-                if primary(ui, true, if u.result.is_some() { "Reintentar" } else { "Desinstalar" }, 144.0) {
-                    u.run();
+                Some(Err(errors)) => {
+                    poster_text(ui, "No se pudo desinstalar todo", "Cierra el juego si está abierto y vuelve a intentarlo.");
+                    egui::ScrollArea::vertical().max_height(64.0).show(ui, |ui| {
+                        for f in errors {
+                            line(ui, f, BAD);
+                        }
+                    });
+                    ui.add_space(6.0);
+                    button_pair(ui, |ui, w| {
+                        back = secondary(ui, "Cancelar", w);
+                        if secondary(ui, "Reintentar", w) {
+                            u.run();
+                            ctx.request_repaint();
+                        }
+                    });
                 }
-                back = secondary(ui, "Cancelar", 104.0);
-            });
+            }
             if back {
                 self.uninstall = None;
                 if self.installed.is_none() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
+                ctx.request_repaint();
             }
         }
 
@@ -2048,6 +2102,7 @@ mod win {
     impl eframe::App for App {
         fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
             self.dropped(ctx);
+            self.finish_work(ctx);
 
             let snap = *self.pad_state.lock().unwrap();
             let pad_down = snap.buttons & !self.prev_pad_buttons;
@@ -2061,6 +2116,10 @@ mod win {
                 }
             }
 
+            if self.uninstall.is_some() || matches!(self.page, Page::Work | Page::Done | Page::Offer) {
+                return self.poster(ctx, pad_down);
+            }
+
             let hero_frame = egui::Frame::none().fill(SURFACE).inner_margin(egui::Margin::ZERO);
             egui::TopBottomPanel::top("hero").frame(hero_frame).show(ctx, |ui| {
                 self.draw_hero(ui, ctx, snap.connected);
@@ -2071,15 +2130,10 @@ mod win {
                 .inner_margin(egui::Margin::symmetric(28.0, 12.0))
                 .stroke(stroke(1.0, LINE));
             egui::TopBottomPanel::bottom("footer").frame(footer).show(ctx, |ui| {
-                if self.uninstall.is_some() {
-                    return self.uninstall_footer(ui, ctx);
-                }
-                match self.page {
-                    Page::Setup => self.setup_footer(ui),
-                    Page::Done => self.done_footer(ui),
-                    Page::Launcher => self.launcher_footer(ui, ctx, snap.connected),
-                    Page::Offer => self.offer_footer(ui, ctx, pad_down),
-                    Page::Work => self.work_footer(ui, ctx),
+                if self.page == Page::Launcher {
+                    self.launcher_footer(ui, ctx, snap.connected);
+                } else {
+                    self.setup_footer(ui);
                 }
             });
 
@@ -2087,15 +2141,10 @@ mod win {
                 .fill(BG)
                 .inner_margin(egui::Margin { left: 28.0, right: 28.0, top: 14.0, bottom: 10.0 });
             egui::CentralPanel::default().frame(body).show(ctx, |ui| {
-                if self.uninstall.is_some() {
-                    return self.uninstall_page(ui);
-                }
-                match self.page {
-                    Page::Setup => self.setup_page(ui),
-                    Page::Done => self.done_page(ui, ctx, pad_down),
-                    Page::Launcher => self.launcher_page(ui, ctx, snap.connected),
-                    Page::Offer => self.offer_page(ui),
-                    Page::Work => self.work_page(ui, ctx),
+                if self.page == Page::Launcher {
+                    self.launcher_page(ui, ctx, snap.connected);
+                } else {
+                    self.setup_page(ui);
                 }
             });
 
@@ -2450,7 +2499,7 @@ mod win {
         }
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
-                .with_title(format!("{APP} {VERSION}"))
+                .with_title(APP)
                 .with_inner_size([880.0, 660.0])
                 .with_min_inner_size([720.0, 500.0])
                 .with_resizable(true)
