@@ -801,7 +801,7 @@ mod win {
             std::fs::copy(&me, &dest).map_err(|e| format!("Setup.exe: {e}"))?;
         }
         icon(plan);
-        Ok(())
+        uninstall_link(plan)
     }
 
     /// Lo instalado según «Agregar o quitar programas», si sigue ahí: carpeta y versión.
@@ -898,6 +898,7 @@ mod win {
     /// Repone los accesos directos que falten de los que se crearon y pone la versión nueva en «Agregar o quitar programas»,
     /// si lo registrado es esta carpeta y no otra.
     fn repair(plan: &Plan, p: &Shared) -> Result<(), String> {
+        if let Err(e) = uninstall_link(plan) { p.lock().unwrap().log.push(format!("  {e}")); }
         for l in std::fs::read_to_string(plan.target.join("shortcuts.txt")).unwrap_or_default().lines().map(Path::new).filter(|l| !l.as_os_str().is_empty()) {
             if l.exists() {
                 continue;
@@ -949,6 +950,15 @@ mod win {
             l.set_icon_location(Some(plan.target.join("thd.ico").display().to_string()));
         }
         l.create_lnk(at).map_err(|e| format!("{}: {e}", at.display()))
+    }
+
+    /// «Uninstall» en la carpeta del juego: nadie adivina que se desinstala con Setup.exe (#126).
+    fn uninstall_link(plan: &Plan) -> Result<(), String> {
+        let at = plan.target.join(uninstall::LINK);
+        let mut l = mslnk::ShellLink::new(plan.target.join("Setup.exe")).map_err(|e| e.to_string())?;
+        l.set_arguments(Some("--uninstall".into()));
+        l.set_name(Some(format!("Desinstalar {APP}")));
+        l.create_lnk(&at).map_err(|e| format!("{}: {e}", at.display()))
     }
 
     fn shortcuts(plan: &Plan, p: &Shared) -> Result<(), String> {
