@@ -879,7 +879,7 @@ mod win {
                         match self.page {
                             Page::Setup => "Instala Bloodborne en PC a partir de tu copia volcada de PS4",
                             Page::Offer => "Actualización automática",
-                            Page::Work => "Preparando archivos y shaders de Direct3D 11",
+                            Page::Work => "",
                             Page::Launcher => "",
                         }
                     };
@@ -1570,7 +1570,7 @@ mod win {
                     ui.add(
                         egui::Label::new(
                             RichText::new(
-                                "Se descarga desde GitHub, actualiza Moon Presence y abre Bloodborne automáticamente al terminar. Tus partidas, respaldos y ajustes no se tocan.",
+                                "Se descarga desde GitHub y el juego se abre solo al terminar. Tus partidas, respaldos y ajustes no se tocan.",
                             )
                             .size(14.0)
                             .color(MUTED),
@@ -1772,7 +1772,7 @@ mod win {
 
         fn setup_footer(&mut self, ui: &mut egui::Ui) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if primary(ui, self.ready(), "Instalar Moon Presence", 190.0) {
+                if primary(ui, self.ready(), "Instalar Bloodborne", 190.0) {
                     self.start_install();
                 }
                 let game_usable = self.game_check.as_ref().is_some_and(|g| g.ok() && matches!(g.eboot, Eboot::Ok109 | Eboot::OtherVersion(_)));
@@ -1808,9 +1808,9 @@ mod win {
             }
             let failed = p.done && p.error.is_some();
             let (title, text) = match (self.job.updating().is_some(), failed) {
-                (false, false) => ("Instalando Moon Presence", "Empaqueta el código del juego y compila sus shaders para tu tarjeta gráfica."),
+                (false, false) => ("Instalando Bloodborne", "Tarda unos minutos. Tu copia original del juego no se modifica."),
                 (false, true) => ("No se pudo completar la instalación", "Nada de tu copia original del juego se ha modificado."),
-                (true, false) => ("Actualizando Moon Presence", "Tus partidas, respaldos y ajustes permanecen intactos."),
+                (true, false) => ("Instalando la actualización", "Tus partidas, respaldos y ajustes permanecen intactos."),
                 (true, true) => ("No se pudo completar la actualización", "Tus partidas y la versión anterior siguen intactas."),
             };
             ui.add_space(6.0);
@@ -2154,7 +2154,7 @@ mod win {
                 update::wait_free(&[dir.join("bbnative.exe")], std::time::Duration::from_secs(60))?;
                 return play(dir).map(|_| true);
             }
-            say(format!("Descargando Moon Presence {}", r.version), 0.05);
+            say(format!("Descargando la versión {}", r.version), 0.05);
             let data = update::get(&r.url, r.size, &mut |n| p.lock().unwrap().fraction = 0.05 + 0.9 * n as f32 / r.size.max(1) as f32)?;
             update::verify(&data, &r)?;
             data
