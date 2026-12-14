@@ -384,7 +384,7 @@ mod win {
             ui.add(egui::Label::new(RichText::new(why).size(14.0).color(DIM)).wrap());
             if !update::shaders_current(dir) {
                 ui.add_space(8.0);
-                ui.add(egui::Label::new(RichText::new("Esta vez también hay que compilar los shaders para tu tarjeta gráfica: unos 15 minutos.").size(14.0).color(WARN)).wrap());
+                ui.add(egui::Label::new(RichText::new("Esta vez también hay que compilar los shaders para tu tarjeta gráfica: unos minutos.").size(14.0).color(WARN)).wrap());
             }
         }
 
@@ -549,7 +549,7 @@ mod win {
                 } else if self.target.trim().is_empty() {
                     "Falta la carpeta donde instalar"
                 } else {
-                    "La primera vez tarda unos 15 minutos"
+                    "La primera vez tarda unos minutos"
                 };
                 ui.label(RichText::new(hint).size(13.0).color(DIM));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1064,7 +1064,7 @@ fn shaders_step(plan: &thd::install::Plan, p: &thd::install::Shared) -> Result<(
     thd::install::shaders(plan, p, &|dir, pak, progress| bbfxc_run(&bbfxc, dir, pak, progress))
 }
 
-/// bbfxc.exe CARPETA SALIDA.pak, sin ventana. Escribe «N de M, S s» cada 500 shaders y al final un resumen.
+/// bbfxc.exe CARPETA SALIDA.pak, sin ventana. Escribe «N de M, S s» cada 100 shaders y al final un resumen.
 #[cfg(windows)]
 fn bbfxc_run(exe: &std::path::Path, dir: &std::path::Path, pak: &std::path::Path, progress: &mut dyn FnMut(f32)) -> Result<String, String> {
     use std::io::BufRead;
