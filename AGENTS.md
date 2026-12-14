@@ -24,7 +24,7 @@ Al empezar: `docs/STATUS.md` y los issues con la etiqueta `siguiente`. No rehace
 
 ## Dónde juega el usuario
 
-- Juega desde **su instalación de Windows**, la de `Setup.exe`: `C:\Steam\steamapps\common\Moon Presence`. No abre `~/bb-work/host`. El registro de sus partidas está en `out\run.log` de esa carpeta.
+- Juega desde **su instalación de Windows**, la de `Setup.exe`. La carpeta cambia si reinstala: está en `InstallLocation`, en `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\MoonPresence`. No abre `~/bb-work/host`. El registro de sus partidas está en `out\run.log` de esa carpeta.
 - Los arreglos le llegan con una release: el juego le avisa, le da a descargar y ya (actualizador, #120). Nunca se le pide desinstalar, reinstalar ni copiar archivos a mano.
 - Un arreglo fusionado o probado **no** está en su juego. No se dice «instalado» ni «ya lo tienes» sin comprobar el `bbnative.exe` de esa carpeta.
 - Esa carpeta no se toca sin preguntarle.

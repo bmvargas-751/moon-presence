@@ -248,7 +248,6 @@ mod win {
         dlc_found: Option<(Vec<check::Dlc>, Vec<String>)>,
         target: String,
         desktop: bool,
-        start_menu: bool,
         progress: Option<Shared>,
         uninstall: Option<Uninstall>,
         notice: Option<String>,
@@ -544,7 +543,6 @@ mod win {
                 dlc_found: None,
                 target: default_target(),
                 desktop: true,
-                start_menu: true,
                 progress: None,
                 uninstall,
                 notice: None,
@@ -808,7 +806,7 @@ mod win {
                 dlc: self.dlc_found.as_ref().filter(|d| !d.0.is_empty()).map(|_| PathBuf::from(&self.dlc)),
                 target: PathBuf::from(&self.target),
                 desktop: self.desktop,
-                start_menu: self.start_menu,
+                start_menu: true,  // siempre, como cualquier programa; no es una opción porque parecía que lo anclaba (#130)
             }
         }
 
@@ -1618,6 +1616,9 @@ mod win {
                         Err(e) => self.toast = Some(Toast { text: e, color: BAD }),
                     }
                 }
+                if secondary(ui, "Cerrar", 104.0) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
 
                 let hint = if pad_on {
                     "Mando activo  ·  LB/RB: pestaña  ·  ↑↓←→: cambiar ajuste  ·  Start: jugar"
@@ -1804,8 +1805,6 @@ mod win {
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut self.desktop, "Accesos directos en el Escritorio (Bloodborne y Moon Presence)");
-                ui.add_space(12.0);
-                ui.checkbox(&mut self.start_menu, "En el menú Inicio");
             });
         }
 
@@ -1904,13 +1903,8 @@ mod win {
         }
 
         fn poster_done(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pad_down: u16) {
-            let text = match (self.desktop, self.start_menu) {
-                (true, true) => "También puedes abrirlo desde el escritorio o el menú Inicio.".to_string(),
-                (true, false) => "También puedes abrirlo desde el escritorio.".into(),
-                (false, true) => "También puedes abrirlo desde el menú Inicio.".into(),
-                (false, false) => format!("También puedes abrir bbnative.exe en {}", self.target),
-            };
-            poster_text(ui, "Listo para jugar", &text);
+            let text = if self.desktop { "También está en el escritorio y en Inicio, buscando «Bloodborne»." } else { "También está en Inicio, buscando «Bloodborne»." };
+            poster_text(ui, "Listo para jugar", text);
             let enter = ctx.memory(|m| m.focused().is_none()) && ctx.input(|i| i.key_pressed(egui::Key::Enter));
             if primary(ui, true, "Jugar", POSTER_W) || enter || pad_down & (XINPUT_A | XINPUT_START) != 0 {
                 match play(Path::new(&self.target)) {
