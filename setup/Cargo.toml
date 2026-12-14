@@ -1,6 +1,6 @@
 [package]
 name = "thd-setup"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 description = "Instalador de The Hunter's Dream: prepara Bloodborne para PC desde la copia propia del jugador"
 license = "MIT"
