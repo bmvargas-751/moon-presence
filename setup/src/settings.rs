@@ -221,4 +221,19 @@ mod tests {
         assert_eq!(s.anisotropy, 16);
         assert!(!s.motion_blur);
     }
+
+    /// El menú del juego (F1) y el lanzador llaman igual a cada ajuste y a cada opción (#130): quien cambie uno, cambia el otro.
+    #[test]
+    fn same_names_as_the_game_menu() {
+        let (game, launcher) = (include_str!("../../host/src/menu.cpp"), include_str!("main.rs"));
+        for name in [
+            "Resolución", "1920×1080", "2560×1440", "3840×2160", "FPS", "30 FPS", "60 FPS", "Modo de pantalla", "Sin bordes", "Ventana",
+            "Escalado", "Estándar", "Nítido", "Calidad", "Original (PS4)", "Alta", "Personalizada", "Filtro anisotrópico", "4x", "8x", "16x",
+            "Desenfoque de movimiento", "Activado", "Desactivado", "Aberración cromática", "Activada", "Desactivada", "Iconos del mando",
+            "Automático", "Xbox", "PlayStation", "Monitor", "Sonido en segundo plano", "Buscar actualizaciones al iniciar",
+        ] {
+            assert!(game.contains(&format!("L\"{name}\"")), "el menú del juego no dice «{name}»");
+            assert!(launcher.contains(&format!("\"{name}\"")), "el lanzador no dice «{name}»");
+        }
+    }
 }

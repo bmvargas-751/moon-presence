@@ -24,5 +24,5 @@ for p in $pids; do wait "$p"; done
 for o in "$out"/obj/*.o; do case " $objs " in *" $o "*) ;; *) rm -f "$o"; echo "quitado $(basename "$o"): ya no tiene fuente" ;; esac; done
 # Sin ASLR de alta entropía: Windows pone sus pilas y montones por debajo de las zonas fijas del juego.
 "$tool/bin/x86_64-w64-mingw32-clang++" -municode -static -g -Wl,--disable-high-entropy-va -Wl,--disable-dynamicbase \
-    $objs -o "$out/bbnative.exe" -lsynchronization -lwinmm -ld3d11 -ld2d1 -ldwrite -ldxgi -ldxguid -luser32 -lole32 -lmfplat -lmfreadwrite -lmfuuid -lwinhttp
+    $objs -o "$out/bbnative.exe" -lsynchronization -lwinmm -ld3d11 -ld2d1 -ldwrite -ldxgi -ldxguid -luser32 -lgdi32 -lole32 -lmfplat -lmfreadwrite -lmfuuid -lwinhttp
 echo "$out/bbnative.exe"
