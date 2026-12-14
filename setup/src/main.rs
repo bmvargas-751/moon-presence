@@ -605,6 +605,11 @@ mod win {
                         app.tab = Tab::Files;
                         app.page = Page::Launcher;
                     }
+                    Some("uninstall") => app.uninstall = Some(Uninstall::new(PathBuf::from(&app.target))),
+                    Some("uninstalled") => {
+                        let removed = uninstall::Removed { left: Vec::new(), me_left: false };
+                        app.uninstall = Some(Uninstall { result: Some(Ok(removed)), ..Uninstall::new(PathBuf::from(&app.target)) });
+                    }
                     Some("offer") => {
                         app.offer = "0.4.0".into();
                         app.page = Page::Offer;
@@ -729,7 +734,7 @@ mod win {
                 let steps: [(&str, f32, &dyn Fn(&Plan, &Shared) -> Result<(), String>); 4] = [
                     ("Copiando el programa y los iconos", 1.0, &copy_program),
                     ("Preparando los shaders para tu tarjeta gráfica", 20.0, &crate::shaders_step),
-                    ("Creando los accesos directos (Bloodborne y Moon Presence)", 0.5, &shortcuts),
+                    ("Creando los accesos directos", 0.5, &shortcuts),
                     ("Registrando la instalación en Windows", 0.5, &register),
                 ];
                 let r = install::run(&plan, &shared, &steps).and_then(|_| {
@@ -802,8 +807,48 @@ mod win {
             self.hero_cache.as_ref().and_then(|(_, t)| t.clone())
         }
 
+        /// Título y frase de la cabecera. Cada pantalla dice aquí lo suyo, una vez: «Moon Presence» ya está en la barra de la
+        /// ventana, y el cuerpo no repite ni el nombre ni el título (#130).
+        fn heading(&self) -> (String, String) {
+            let h = |t: &str, s: &str| (t.to_string(), s.to_string());
+            if let Some(u) = &self.uninstall {
+                return match &u.result {
+                    None => h("Desinstalar", "Tu copia original del juego y tus DLC no se tocan."),
+                    Some(Ok(_)) => h("Desinstalación completada", "Tu copia original del juego y tus DLC no se han tocado."),
+                    Some(Err(_)) => h("No se pudo desinstalar todo", "Cierra el juego si está abierto y vuelve a intentarlo."),
+                };
+            }
+            match self.page {
+                Page::Launcher => h(APP, ""),
+                Page::Setup => h("Instalar Bloodborne", "A partir de tu copia volcada de PS4."),
+                Page::Offer => (
+                    "Hay una versión nueva".into(),
+                    format!("{}  →  {}", self.installed.as_ref().map_or(VERSION, |(_, v)| v.as_str()), self.offer),
+                ),
+                Page::Done => {
+                    let places = match (self.desktop, self.start_menu) {
+                        (true, true) => "en el escritorio o en el menú Inicio",
+                        (true, false) => "en el escritorio",
+                        (false, true) => "en el menú Inicio",
+                        (false, false) => return ("Bloodborne está listo".into(), format!("Para jugar cuando quieras, abre bbnative.exe en {}", self.target)),
+                    };
+                    ("Bloodborne está listo".into(), format!("Para jugar cuando quieras, abre «Bloodborne» {places}."))
+                }
+                Page::Work => {
+                    let failed = self.progress.as_ref().is_some_and(|p| p.lock().unwrap().error.is_some());
+                    match (self.job.updating().is_some(), failed) {
+                        (false, false) => h("Instalando Bloodborne", "Tarda unos minutos. Tu copia original del juego no se modifica."),
+                        (false, true) => h("No se pudo completar la instalación", "Nada de tu copia original del juego se ha modificado."),
+                        (true, false) => h("Instalando la actualización", "Tus partidas, respaldos y ajustes permanecen intactos."),
+                        (true, true) => h("No se pudo completar la actualización", "Tus partidas y la versión anterior siguen intactas."),
+                    }
+                }
+            }
+        }
+
         fn draw_hero(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pad_connected: bool) {
             let is_launcher = self.page == Page::Launcher && self.uninstall.is_none();
+            let (title, sub) = self.heading();
             let height = if is_launcher { 128.0 } else { 90.0 };
             let width = ui.available_width();
             let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
@@ -847,13 +892,15 @@ mod win {
             );
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(top_rect), |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(display_title(APP, 27.0));
-                    ui.add_space(6.0);
-                    let ver = match &self.installed {
-                        Some((_, v)) if v != VERSION => format!("v{v} (instalador v{VERSION})"),
-                        _ => format!("v{VERSION}"),
-                    };
-                    ui.label(RichText::new(ver).size(12.5).color(SUBTLE));
+                    ui.label(display_title(title.as_str(), 27.0));
+                    if is_launcher {
+                        ui.add_space(6.0);
+                        let ver = match &self.installed {
+                            Some((_, v)) if v != VERSION => format!("v{v} (instalador v{VERSION})"),
+                            _ => format!("v{VERSION}"),
+                        };
+                        ui.label(RichText::new(ver).size(12.5).color(SUBTLE));
+                    }
                 });
 
                 if is_launcher {
@@ -875,16 +922,7 @@ mod win {
                         }
                     });
                 } else {
-                    let sub = if self.uninstall.is_some() {
-                        "Desinstalación de ejecutables y accesos directos"
-                    } else {
-                        match self.page {
-                            Page::Setup => "Instala Bloodborne en PC a partir de tu copia volcada de PS4",
-                            Page::Offer => "Actualización automática",
-                            Page::Work | Page::Done | Page::Launcher => "",
-                        }
-                    };
-                    ui.label(RichText::new(sub).size(13.0).color(MUTED));
+                    ui.add(egui::Label::new(RichText::new(sub.as_str()).size(13.5).color(MUTED)).truncate());
                 }
             });
 
@@ -1542,22 +1580,7 @@ mod win {
 
         /// Recién instalado (#130): jugar, configurar o cerrar. Los ajustes no salen hasta que se piden.
         fn done_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pad_down: u16) {
-            let places = match (self.desktop, self.start_menu) {
-                (true, true) => "en el escritorio o en el menú Inicio",
-                (true, false) => "en el escritorio",
-                (false, true) => "en el menú Inicio",
-                (false, false) => "",
-            };
-            let text = if places.is_empty() {
-                format!("Para jugar cuando quieras, abre bbnative.exe en {}", self.target)
-            } else {
-                format!("Para jugar cuando quieras, abre «Bloodborne» {places}.")
-            };
-            ui.add_space(6.0);
-            ui.label(display_title("Bloodborne está listo", 23.0));
-            ui.add(egui::Label::new(RichText::new(text).size(13.5).color(MUTED)).wrap());
-            ui.add_space(22.0);
-
+            ui.add_space(10.0);
             const WIDTH: f32 = 260.0;
             let enter = ctx.memory(|m| m.focused().is_none()) && ctx.input(|i| i.key_pressed(egui::Key::Enter));
             ui.allocate_ui_with_layout(Vec2::new(WIDTH, 130.0), egui::Layout::top_down(egui::Align::Center), |ui| {
@@ -1601,10 +1624,6 @@ mod win {
                 .inner_margin(egui::Margin::symmetric(22.0, 20.0))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(display_title("Hay una versión nueva disponible", 24.0));
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(format!("Versión {VERSION}  →  {}", self.offer)).family(semi()).size(16.5).color(ACCENT));
-                    ui.add_space(10.0);
                     ui.add(
                         egui::Label::new(
                             RichText::new(
@@ -1810,7 +1829,7 @@ mod win {
 
         fn setup_footer(&mut self, ui: &mut egui::Ui) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if primary(ui, self.ready(), "Instalar Bloodborne", 190.0) {
+                if primary(ui, self.ready(), "Instalar", 150.0) {
                     self.start_install();
                 }
                 let game_usable = self.game_check.as_ref().is_some_and(|g| g.ok() && matches!(g.eboot, Eboot::Ok109 | Eboot::OtherVersion(_)));
@@ -1841,21 +1860,12 @@ mod win {
                 if matches!(self.job, Job::Install) {
                     self.page = Page::Done;
                 } else {
-                    self.toast = Some(Toast { text: format!("✔ {APP} está al día (v{VERSION})."), color: OK });
+                    self.toast = Some(Toast { text: format!("✔ Todo al día: versión {VERSION}."), color: OK });
                 }
                 return;
             }
             let failed = p.done && p.error.is_some();
-            let (title, text) = match (self.job.updating().is_some(), failed) {
-                (false, false) => ("Instalando Bloodborne", "Tarda unos minutos. Tu copia original del juego no se modifica."),
-                (false, true) => ("No se pudo completar la instalación", "Nada de tu copia original del juego se ha modificado."),
-                (true, false) => ("Instalando la actualización", "Tus partidas, respaldos y ajustes permanecen intactos."),
-                (true, true) => ("No se pudo completar la actualización", "Tus partidas y la versión anterior siguen intactas."),
-            };
-            ui.add_space(6.0);
-            ui.label(display_title(title, 23.0));
-            ui.label(RichText::new(text).size(13.5).color(MUTED));
-            ui.add_space(20.0);
+            ui.add_space(10.0);
             right_row(ui, 22.0, |ui| {
                 ui.label(RichText::new(format!("{:.0} %", p.fraction * 100.0)).family(semi()).size(14.0).color(ACCENT));
                 let rem = ui.available_width().max(80.0);
@@ -1949,12 +1959,10 @@ mod win {
             ui.add_space(6.0);
             match &u.result {
                 None => {
-                    ui.label(display_title(format!("Desinstalar {APP}"), 23.0));
-                    ui.add_space(4.0);
                     line(
                         ui,
                         format!(
-                            "Se eliminarán los ejecutables, shaders y accesos directos de {}. Tu copia original de Bloodborne y tus DLC no se tocan.",
+                            "Se eliminarán los ejecutables, shaders y accesos directos de {}.",
                             u.dir.display()
                         ),
                         MUTED,
@@ -1975,8 +1983,6 @@ mod win {
                         });
                 }
                 Some(Ok(r)) => {
-                    ui.label(display_title("Moon Presence se ha desinstalado", 23.0));
-                    ui.add_space(6.0);
                     if u.keep {
                         line(
                             ui,
@@ -1999,8 +2005,6 @@ mod win {
                     }
                 }
                 Some(Err(failed)) => {
-                    ui.label(display_title("No se pudo completar la desinstalación", 23.0));
-                    ui.add_space(12.0);
                     for f in failed {
                         line(ui, format!("✖  {f}"), BAD);
                     }
@@ -2450,7 +2454,7 @@ mod win {
         }
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
-                .with_title(format!("{APP} {VERSION}"))
+                .with_title(APP)
                 .with_inner_size([880.0, 660.0])
                 .with_min_inner_size([720.0, 500.0])
                 .with_resizable(true)
