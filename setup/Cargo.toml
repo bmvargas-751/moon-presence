@@ -1,6 +1,6 @@
 [package]
 name = "thd-setup"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "Instalador y lanzador de Moon Presence: prepara y configura Bloodborne para PC desde la copia propia del jugador"
 license = "MIT"
