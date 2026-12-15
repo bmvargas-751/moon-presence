@@ -2385,7 +2385,7 @@ HOOK(Swap_Present) {
         shot_later(back, "live", true);
         if (scaled && swap) shot_later(swap, "live-out", false);  // la imagen escalada, tal cual sale (#44)
     }
-    if (back && n % 300 == 0 && !g_opt.play) shot_later(back, "shot" + std::to_string(n / 300), false);
+    if (back && g_opt.shots && n % 300 == 0) shot_later(back, "shot" + std::to_string(n / 300), false);
     static bool bursting;
     if (back && g_live_burst) {  // pad.sh … burst: cada fotograma de la orden, numerado desde el arranque
         if (!bursting) CreateDirectoryW(out_path("burst").c_str(), nullptr);  // en cada orden: la carpeta se puede borrar entre dos
