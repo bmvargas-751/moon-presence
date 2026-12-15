@@ -123,6 +123,7 @@ host/run.sh --trace-flags …         # cada indicador de evento que escribe el 
 host/run.sh --hitches …             # en cada fotograma de más de 60 ms, una línea «tirón:» en el registro: dónde estaban los hilos, dibujos, tiempo
                                     # dentro de los ganchos del host (los que más) y una captura out/slow-T.bmp con su brillo medio; cada 10 s, el host
                                     # por fotograma; y una miniatura por segundo en out/timeline
+host/run.sh --shots …               # una captura entera cada 300 fotogramas, a out/shotN.bmp; apagada por defecto porque llena el disco (a 4K, 32 MB cada una)
 host/run.sh --flip-mode 2 …         # el modo de volcado del juego (Game.FlipMode): 2 = 60 fps; sin la opción, el 4 (30 fps)
 host/run.sh --overlay 2 …           # capa de depuración (#73), como «Depuración» en el menú: 1, fps; 2, además tiempos de fotograma, dibujos y memoria
 host/run.sh --settings RUTA …       # los ajustes del menú del host (Back + Start o F1); con --play, el settings.ini junto al ejecutable. La línea de órdenes manda

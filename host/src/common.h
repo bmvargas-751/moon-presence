@@ -81,6 +81,7 @@ struct Options {
     bool counts = false;       // depuración: valor de cada contador de partículas en cada paso, a out/counts.txt
     bool twins = false;        // depuración: al cerrar, los gemelos vivos a out/twins.tsv
     bool census = false;       // depuración: cada 60 s, la memoria del host por tamaños a out/census-N.tsv
+    bool shots = false;        // depuración: una captura entera cada 300 fotogramas, a out/shotN.bmp (a 4K, 32 MB cada una)
     bool hitches = false;      // depuración: en cada fotograma de más de 60 ms, dónde estaba el hilo que presenta
     bool record_route = false; // #112: el camino del jugador a OUT\route-rec.tsv desde el arranque (también en el menú de depuración)
     std::string cheats;        // pruebas: interruptores del menú de depuración desde el arranque, «nodead,noattack» (debug.cpp)
@@ -97,7 +98,7 @@ struct Options {
     bool profile = false;      // depuración: cada 10 ms, dónde están los hilos del juego que no esperan, a out/profile.tsv; y en los tirones, todos (profile-slow.tsv)
     bool gpu_marks = false;    // depuración: una señal de la GPU tras cada dibujo; si se cae, dice por dónde iba
     bool debug_layer = false;  // capa de depuración de D3D11, si está instalada
-    bool play = false;      // para jugar: pantalla completa, en primer plano y sin capturas periódicas
+    bool play = false;      // para jugar: pantalla completa, en primer plano
     bool live = false;      // mando por out\pad.txt (host/pad.sh)
     bool mute = false;      // sin sonido por los altavoces
     bool wav = false;       // guarda lo que suena en out\audio.wav
