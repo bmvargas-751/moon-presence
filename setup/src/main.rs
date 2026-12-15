@@ -95,7 +95,7 @@ mod win {
         }
     }
 
-    #[derive(PartialEq, Clone, Copy)]
+    #[derive(Debug, PartialEq, Clone, Copy)]
     enum Slot {
         Game,
         Patch,
@@ -205,27 +205,118 @@ mod win {
         dir: PathBuf,
         keep: bool,
         result: Option<Result<uninstall::Removed, Vec<String>>>,
+        /// Borrando, en otro hilo: la ventana sigue viva y lo dice (#138).
+        busy: Option<Arc<Mutex<Option<Result<uninstall::Removed, Vec<String>>>>>>,
     }
 
     impl Uninstall {
         fn new(dir: PathBuf) -> Self {
-            Uninstall { dir, keep: true, result: None }
+            Uninstall { dir, keep: true, result: None, busy: None }
         }
 
-        fn run(&mut self) {
+        fn remove(dir: &Path, keep: bool) -> Result<uninstall::Removed, Vec<String>> {
             let me = std::env::current_exe().unwrap_or_default();
-            let r = uninstall::remove(&self.dir, &me, self.keep, &|dir| {
+            let r = uninstall::remove(dir, &me, keep, &|dir| {
                 let _ = uninstall::unregister(LEGACY_REG_KEY, dir);
                 uninstall::unregister(REG_KEY, dir)
             });
             if r.as_ref().is_ok_and(|r| r.me_left) {
                 *ERASE.lock().unwrap() = Some(me);
             }
-            self.result = Some(r);
+            r
+        }
+
+        /// `Setup.exe --uninstall --quiet`: sin ventana, aquí mismo.
+        fn run(&mut self) {
+            self.result = Some(Self::remove(&self.dir, self.keep));
+        }
+
+        /// Desde la ventana: borra en otro hilo y la despierta al acabar.
+        fn start(&mut self, ctx: &egui::Context) {
+            let slot = Arc::new(Mutex::new(None));
+            self.busy = Some(slot.clone());
+            self.result = None;
+            let (dir, keep, ctx) = (self.dir.clone(), self.keep, ctx.clone());
+            diag::log(&format!("Desinstalar {dir:?} (conservar partidas: {keep})"));
+            std::thread::spawn(move || {
+                let r = Self::remove(&dir, keep);
+                diag::log(&format!("desinstalado: {:?}", r.as_ref().map(|r| r.left.len())));
+                *slot.lock().unwrap() = Some(r);
+                ctx.request_repaint();
+            });
+        }
+
+        /// Recoge el resultado si el hilo ya acabó. Devuelve si sigue borrando.
+        fn poll(&mut self) -> bool {
+            let Some(slot) = &self.busy else { return false };
+            let done = slot.lock().unwrap().take();
+            match done {
+                Some(r) => {
+                    self.result = Some(r);
+                    self.busy = None;
+                    false
+                }
+                None => true,
+            }
         }
     }
 
     static ERASE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+    /// Registro de la ventana en %TEMP%\moon-presence-setup.log: qué se eligió, qué se pulsó y, con el vigía, cuándo y en qué
+    /// paso se para la ventana. Una instalación que se congela no deja nada en su carpeta; esto sí (#138).
+    mod diag {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::Mutex;
+        use std::time::Instant;
+
+        static START: Mutex<Option<Instant>> = Mutex::new(None);
+        static BEAT: AtomicU64 = AtomicU64::new(0);
+        pub static PAGE: Mutex<&'static str> = Mutex::new("");
+        pub static WORK: Mutex<Option<thd::install::Shared>> = Mutex::new(None);
+
+        fn ms() -> u64 {
+            START.lock().unwrap().get_or_insert_with(Instant::now).elapsed().as_millis() as u64
+        }
+
+        pub fn log(msg: &str) {
+            let path = std::env::temp_dir().join("moon-presence-setup.log");
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                let _ = writeln!(f, "{:>8.1} s  {msg}", ms() as f64 / 1000.0);
+            }
+        }
+
+        /// Cada cuadro de la ventana.
+        pub fn beat() {
+            BEAT.store(ms(), Ordering::Relaxed);
+        }
+
+        fn step() -> String {
+            WORK.lock().unwrap().as_ref().map(|p| p.lock().map(|g| format!("{} ({:.0} %)", g.step, g.fraction * 100.0)).unwrap_or_default()).unwrap_or_default()
+        }
+
+        /// Mira cada 0,5 s si la ventana sigue dibujando: si lleva más de 2 s sin hacerlo, lo anota, y otra vez al volver.
+        pub fn watch() {
+            let _ = std::fs::remove_file(std::env::temp_dir().join("moon-presence-setup.log"));
+            log(&format!("{} {}", super::APP, super::VERSION));
+            beat();
+            std::thread::spawn(|| {
+                let mut stalled = false;
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    let late = ms().saturating_sub(BEAT.load(Ordering::Relaxed));
+                    if late > 2000 && !stalled {
+                        stalled = true;
+                        log(&format!("VENTANA PARADA en «{}»; trabajo: {}", PAGE.lock().unwrap(), step()));
+                    } else if late <= 2000 && stalled {
+                        stalled = false;
+                        log(&format!("la ventana vuelve; trabajo: {}", step()));
+                    }
+                }
+            });
+        }
+    }
 
     struct Status {
         text: String,
@@ -495,6 +586,7 @@ mod win {
 
     impl App {
         fn new(cc: &eframe::CreationContext) -> Self {
+            diag::watch();
             fonts(&cc.egui_ctx);
             let mut style = (*cc.egui_ctx.style()).clone();
             let mut v = egui::Visuals::dark();
@@ -640,6 +732,18 @@ mod win {
                             g.done = true;
                         });
                     }
+                    // Una instalación de verdad en la carpeta args[5], sin accesos ni registro de Windows: para medir la ventana (#138).
+                    Some("install") if args.len() > 5 => {
+                        TRIAL.store(true, std::sync::atomic::Ordering::Relaxed);
+                        app.target = args[5].clone();
+                        app.start_install();
+                    }
+                    // Como pulsar Desinstalar en la carpeta args[5]: para medir que la ventana no se para mientras borra (#138).
+                    Some("uninstall-now") if args.len() > 5 => {
+                        let mut u = Uninstall::new(PathBuf::from(&args[5]));
+                        u.start(&cc.egui_ctx);
+                        app.uninstall = Some(u);
+                    }
                     Some("failed") => {
                         app.progress = Some(Arc::new(Mutex::new(Progress {
                             fraction: 0.42,
@@ -763,6 +867,8 @@ mod win {
 
         fn set(&mut self, slot: Slot, path: String) {
             let p = Path::new(&path);
+            let name = match slot { Slot::Game => "juego", Slot::Patch => "1.09", Slot::Dlc => "DLC" };
+            diag::log(&format!("elegido {name}: {path:?}"));
             match slot {
                 Slot::Game => self.game_check = Some(check::check_game(p)),
                 Slot::Patch => {
@@ -824,6 +930,8 @@ mod win {
             self.progress = Some(shared.clone());
             self.job = Job::Install;
             let plan = self.plan();
+            *diag::WORK.lock().unwrap() = Some(shared.clone());
+            diag::log(&format!("Instalar: destino {:?}, juego {:?}, 1.09 {:?}, DLC {:?}", plan.target, plan.game, plan.patch, plan.dlc));
             let initial_settings = self.settings.clone();
             std::thread::spawn(move || {
                 let steps: [(&str, f32, &dyn Fn(&Plan, &Shared) -> Result<(), String>); 4] = [
@@ -839,6 +947,7 @@ mod win {
                     }
                     Ok(())
                 });
+                diag::log(&format!("instalación terminada: {:?}", r));
                 let mut g = shared.lock().unwrap();
                 g.done = true;
                 if let Err(e) = r {
@@ -1806,6 +1915,7 @@ mod win {
                 if secondary(ui, "Cambiar…", 88.0) {
                     if let Some(p) = pick_folder(&self.target) {
                         self.target = own_folder(&p);
+                        diag::log(&format!("destino elegido: {:?}", self.target));
                     }
                 }
                 ui.add(egui::TextEdit::singleline(&mut self.target).desired_width(ui.available_width()).margin(egui::vec2(8.0, 5.0)));
@@ -2029,6 +2139,13 @@ mod win {
             let line = |ui: &mut egui::Ui, text: &str, color: Color32| {
                 ui.add(egui::Label::new(RichText::new(text).size(13.0).color(color)).wrap());
             };
+            if u.poll() {
+                poster_text(ui, "Desinstalando", &format!("Borrando lo instalado en {}. Puede tardar un poco.", u.dir.display()));
+                ui.add_space(6.0);
+                ui.add(egui::Spinner::new().size(22.0).color(ACCENT));
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                return;
+            }
             let mut back = false;
             match &u.result {
                 None => {
@@ -2040,7 +2157,7 @@ mod win {
                     button_pair(ui, |ui, w| {
                         back = secondary(ui, "Cancelar", w);
                         if secondary(ui, "Desinstalar", w) {
-                            u.run();
+                            u.start(ctx);
                             ctx.request_repaint();
                         }
                     });
@@ -2072,7 +2189,7 @@ mod win {
                     button_pair(ui, |ui, w| {
                         back = secondary(ui, "Cancelar", w);
                         if secondary(ui, "Reintentar", w) {
-                            u.run();
+                            u.start(ctx);
                             ctx.request_repaint();
                         }
                     });
@@ -2135,6 +2252,7 @@ mod win {
                 return;
             }
             for f in files {
+                diag::log(&format!("soltado {:?} en instalar: {:?}", f, classify(&f, !self.game.is_empty())));
                 match classify(&f, !self.game.is_empty()) {
                     Some((slot, dir)) => self.set(slot, dir.display().to_string()),
                     None => self.notice = Some(format!("{}: no es una carpeta de Bloodborne, actualización 1.09 ni DLC (.pkg)", f.display())),
@@ -2145,6 +2263,19 @@ mod win {
 
     impl eframe::App for App {
         fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+            diag::beat();
+            let page = match (self.uninstall.is_some(), self.page) {
+                (true, _) => "desinstalar",
+                (_, Page::Setup) => "instalar",
+                (_, Page::Work) => "trabajando",
+                (_, Page::Done) => "listo",
+                (_, Page::Launcher) => "lanzador",
+                (_, Page::Offer) => "versión nueva",
+            };
+            if *diag::PAGE.lock().unwrap() != page {
+                *diag::PAGE.lock().unwrap() = page;
+                diag::log(&format!("pantalla: {page}"));
+            }
             self.dropped(ctx);
             self.finish_work(ctx);
 
@@ -2562,7 +2693,13 @@ mod win {
         )
     }
 
+    /// `--preview … install CARPETA`: instala sin crear accesos ni registrarse en Windows.
+    static TRIAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
     fn shortcuts(plan: &Plan, p: &Shared) -> Result<(), String> {
+        if TRIAL.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
         let mut list = Vec::new();
         for dir in shortcut_dirs(plan) {
             for at in create_shortcut_pair(plan, &dir)? {
@@ -2574,6 +2711,9 @@ mod win {
     }
 
     fn register(plan: &Plan, _: &Shared) -> Result<(), String> {
+        if TRIAL.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
         let _ = uninstall::unregister(LEGACY_REG_KEY, &plan.target);
         let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
         let (k, _) = hkcu.create_subkey(REG_KEY).map_err(|e| e.to_string())?;
