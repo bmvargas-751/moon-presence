@@ -37,6 +37,7 @@ struct Twin {
     u16 named[16]{};                // Shader: muestreador del motor que declara From en cada ranura (named_samplers)
     u64 sent = 0, lost = 0;         // Query: dibujos del contexto, mandados y no, en el Begin
     u32 ended = 0;                  // Query: fotograma del último End, más uno; 0, ninguno
+    bool group = false;             // Query: la abrió el grupo de objetos que decide si se dibuja (#143)
     bool doubt = false;             // Query: algún dibujo de dentro no llegó a D3D11
     // Rodeo del #54 (fog_depth): lo que crea el host vive en el gemelo y se suelta con obj. En DS3 PC la copia de la profundidad
     // también tiene un solo dueño, el contexto de escena (+0xFD0, ef5e07c5…498c). En mapas aparte no se soltaba nunca (#16).
@@ -126,6 +127,8 @@ void debug_tick(float dt);               // en el hilo principal del juego (h_ta
 void debug_draw(ID3D11Texture2D* back);
 void debug_release();
 void debug_overlay_info(DebugOverlayInfo& out);
+void detail_install();               // detail.cpp: detalle a distancia (#143) y logos (#142)
+void detail_report(double frames);
 void flags_install();  // flags.cpp: --trace-flags (#70)
 
 typedef GUEST u64 (*Fn)(u64, u64, u64, u64, u64, u64, u64, u64, u64, u64);

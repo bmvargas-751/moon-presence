@@ -1800,9 +1800,20 @@ HOOK(Dev_CreateQuery) {  // salida, descripción (clase, opciones)
     put(*PTR(u64, a1), Kind::Query, q, false);
     return r;
 }
+// #143: entre que un grupo vuelve a verse y el motor se entera pasan unos fotogramas (pide, espera la respuesta y decide), y lo
+// que había detrás de una esquina sale de golpe. Con el detalle a distancia subido, los grupos se dibujan aunque estén tapados:
+// en el #4 se midió en un 3 a un 5 % más de dibujos. Las consultas de otros sitios (brillos) siguen contestando la cuenta.
+static thread_local bool t_groups;
+static Fn o_group_queries;
+static GUEST u64 h_group_queries(ARGS) {
+    t_groups = true;
+    const u64 r = o_group_queries(PASS);
+    t_groups = false;
+    return r;
+}
 HOOK(Ctx_Begin) {  // estado, consulta
     CALL(Ctx_Begin);
-    if (Twin* t = occlusion(a2)) c->d3d->Begin(static_cast<ID3D11Query*>(t->obj)), t->sent = c->sent, t->lost = c->lost, TRACE("Begin consulta %llx", a2);
+    if (Twin* t = occlusion(a2)) c->d3d->Begin(static_cast<ID3D11Query*>(t->obj)), t->sent = c->sent, t->lost = c->lost, t->group = t_groups, TRACE("Begin consulta %llx", a2);
     return r;
 }
 HOOK(Ctx_End) {
@@ -1823,7 +1834,7 @@ HOOK(Ctx_GetData) {  // estado, consulta, salida, tamaño, vaciar
         if (a3 && u32(a4) >= sizeof(u64)) *PTR(u64, a3) = kVisible;
         return u64(0);
     };
-    if (!t->ended || t->doubt || g_opt.all_visible) return visible();
+    if (!t->ended || t->doubt || g_opt.all_visible || (t->group && g_opt.detail > 1)) return visible();
     u64 n = 0;
     HRESULT hr;
     {
@@ -2702,6 +2713,8 @@ void cg2_install() {
     chr_trace_install();  // --chr-trace (#74)
     menu_install();    // los interruptores del posproceso (#44)
     debug_install();   // menú de depuración e indicadores (#76), antes de flags_install para encadenar con hook_spy
+    o_group_queries = reinterpret_cast<Fn>(hook_function(0x2285E10, reinterpret_cast<void*>(h_group_queries)));
+    detail_install();  // detalle a distancia (#143) y logos del arranque (#142)
     flags_install();   // --trace-flags (#70)
     rewrite_install();  // --rewrite y --rewrite-diff (#92)
     direct_install();  // detrás de los demás: cuenta y sigue con el gancho que haya
@@ -2835,6 +2848,7 @@ void cg2_report(double frames) {
          skipped / std::max(frames, 1.0), size_t(g_live), g_missing.load(), g_dev->GetDeviceRemovedReason());
     logf("D3D: visibilidad: %.1f respuestas por fotograma, %.1f tapadas, %u tardías", g_answered.exchange(0) / std::max(frames, 1.0),
          g_hidden.exchange(0) / std::max(frames, 1.0), g_late.exchange(0));
+    detail_report(frames);
     if (u32 sky = g_sky_dropped.exchange(0)) logf("D3D: cielo quitado del reflejo plano (#54): %.1f dibujos por fotograma", sky / std::max(frames, 1.0));
     if (u32 lists = g_ring_lists.exchange(0)) logf("D3D: anillos en listas diferidas (#54): %.1f por fotograma, %.1f sin descartar al empezar%s", lists / std::max(frames, 1.0),
                                                   g_ring_cold.exchange(0) / std::max(frames, 1.0), g_opt.ring_discard ? " (--ring-discard: descartados)" : "");

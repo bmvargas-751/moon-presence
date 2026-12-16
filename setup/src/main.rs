@@ -1155,7 +1155,7 @@ mod win {
             }
             let has_multi_mon = self.monitors.max(self.settings.monitor) > 1;
             let row_count = match self.tab {
-                Tab::Settings => if has_multi_mon { 10 } else { 9 },
+                Tab::Settings => if has_multi_mon { 11 } else { 10 },
                 Tab::Files => 1,
             };
             if down & XINPUT_UP != 0 {
@@ -1176,18 +1176,19 @@ mod win {
             match (self.tab, self.pad_row) {
                 (Tab::Settings, 0) => self.settings.resolution = cycle(self.settings.resolution, &[1080, 1440, 2160]),
                 (Tab::Settings, 1) => self.settings.fps = cycle(self.settings.fps, &[30, 60]),
-                (Tab::Settings, 2) => self.settings.window = cycle(self.settings.window, &[0, 1]),
-                (Tab::Settings, 3) => self.settings.scaling = cycle(self.settings.scaling, &[0, 1]),
-                (Tab::Settings, 4) => {
+                (Tab::Settings, 3) => self.settings.window = cycle(self.settings.window, &[0, 1]),
+                (Tab::Settings, 2) => self.settings.scaling = cycle(self.settings.scaling, &[0, 1]),
+                (Tab::Settings, 5) => {
                     let next = match self.settings.preset() {
                         VisualPreset::Original => VisualPreset::Enhanced,
                         _ => VisualPreset::Original,
                     };
                     self.settings.apply_preset(next);
                 }
-                (Tab::Settings, 5) => self.settings.anisotropy = cycle(self.settings.anisotropy, &[0, 8, 16]),
-                (Tab::Settings, 6) => self.settings.motion_blur = !self.settings.motion_blur,
-                (Tab::Settings, 7) => self.settings.aberration = !self.settings.aberration,
+                (Tab::Settings, 7) => self.settings.detail = cycle(self.settings.detail, &[1, 4, 8]),
+                (Tab::Settings, 4) => self.settings.anisotropy = cycle(self.settings.anisotropy, &[0, 8, 16]),
+                (Tab::Settings, 9) => self.settings.motion_blur = !self.settings.motion_blur,
+                (Tab::Settings, 6) => self.settings.aberration = !self.settings.aberration,
                 (Tab::Settings, 8) => {
                     self.settings.buttons = match (self.settings.buttons, dir >= 0) {
                         (Buttons::Auto, true) => Buttons::Xbox,
@@ -1198,7 +1199,7 @@ mod win {
                         (Buttons::Ps4, false) => Buttons::Xbox,
                     };
                 }
-                (Tab::Settings, 9) => {
+                (Tab::Settings, 10) => {
                     let total = self.monitors.max(self.settings.monitor);
                     let list: Vec<i32> = (1..=total).collect();
                     self.settings.monitor = cycle(self.settings.monitor, &list);
@@ -1346,14 +1347,14 @@ mod win {
                     "Modo de pantalla",
                     self.settings.window,
                     &[(0, "Sin bordes"), (1, "Ventana")],
-                    pad_on && self.pad_row == 2,
+                    pad_on && self.pad_row == 3,
                 ) {
                     self.settings.window = v;
                     changed = true;
                 }
                 left.add_space(6.0);
 
-                if let Some(p) = option_group(left, "Calidad", preset, preset_opts, pad_on && self.pad_row == 4) {
+                if let Some(p) = option_group(left, "Calidad", preset, preset_opts, pad_on && self.pad_row == 5) {
                     if p != VisualPreset::Custom {
                         self.settings.apply_preset(p);
                         changed = true;
@@ -1363,51 +1364,56 @@ mod win {
 
                 if let Some(v) = option_group(
                     left,
-                    "Desenfoque de movimiento",
-                    self.settings.motion_blur,
-                    &[(true, "Activado"), (false, "Desactivado")],
-                    pad_on && self.pad_row == 6,
+                    "Detalle a distancia",
+                    if self.settings.detail == 2 { 4 } else { self.settings.detail },
+                    &[(1, "Original"), (4, "Alto"), (8, "Máximo")],
+                    pad_on && self.pad_row == 7,
                 ) {
-                    self.settings.motion_blur = v;
+                    self.settings.detail = v;
                     changed = true;
                 }
                 left.add_space(6.0);
 
                 if let Some(v) = option_group(
                     left,
-                    "Iconos del mando",
-                    self.settings.buttons,
-                    &[(Buttons::Auto, "Automático"), (Buttons::Xbox, "Xbox"), (Buttons::Ps4, "PlayStation")],
-                    pad_on && self.pad_row == 8,
+                    "Desenfoque de movimiento",
+                    self.settings.motion_blur,
+                    &[(true, "Activado"), (false, "Desactivado")],
+                    pad_on && self.pad_row == 9,
                 ) {
-                    self.settings.buttons = v;
+                    self.settings.motion_blur = v;
                     changed = true;
                 }
 
                 // Columna derecha
                 let right = &mut cols[1];
-                if let Some(v) = option_group(
-                    right,
-                    "FPS",
-                    self.settings.fps,
-                    &[(30, "30 FPS"), (60, "60 FPS")],
-                    pad_on && self.pad_row == 1,
-                ) {
-                    self.settings.fps = v;
-                    changed = true;
-                }
-                right.add_space(6.0);
-
-                if let Some(v) = option_group(
-                    right,
-                    "Escalado",
-                    self.settings.scaling,
-                    &[(0, "Estándar"), (1, "Nítido")],
-                    pad_on && self.pad_row == 3,
-                ) {
-                    self.settings.scaling = v;
-                    changed = true;
-                }
+                right.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        if let Some(v) = option_group(
+                            ui,
+                            "FPS",
+                            self.settings.fps,
+                            &[(30, "30 FPS"), (60, "60 FPS")],
+                            pad_on && self.pad_row == 1,
+                        ) {
+                            self.settings.fps = v;
+                            changed = true;
+                        }
+                    });
+                    ui.add_space(16.0);
+                    ui.vertical(|ui| {
+                        if let Some(v) = option_group(
+                            ui,
+                            "Escalado",
+                            self.settings.scaling,
+                            &[(0, "Estándar"), (1, "Nítido")],
+                            pad_on && self.pad_row == 2,
+                        ) {
+                            self.settings.scaling = v;
+                            changed = true;
+                        }
+                    });
+                });
                 right.add_space(6.0);
 
                 if let Some(v) = option_group(
@@ -1415,7 +1421,7 @@ mod win {
                     "Filtro anisotrópico",
                     aniso_cur,
                     &[(0, "4x"), (8, "8x"), (16, "16x")],
-                    pad_on && self.pad_row == 5,
+                    pad_on && self.pad_row == 4,
                 ) {
                     self.settings.anisotropy = v;
                     changed = true;
@@ -1427,9 +1433,21 @@ mod win {
                     "Aberración cromática",
                     self.settings.aberration,
                     &[(true, "Activada"), (false, "Desactivada")],
-                    pad_on && self.pad_row == 7,
+                    pad_on && self.pad_row == 6,
                 ) {
                     self.settings.aberration = v;
+                    changed = true;
+                }
+                right.add_space(6.0);
+
+                if let Some(v) = option_group(
+                    right,
+                    "Iconos del mando",
+                    self.settings.buttons,
+                    &[(Buttons::Auto, "Automático"), (Buttons::Xbox, "Xbox"), (Buttons::Ps4, "PlayStation")],
+                    pad_on && self.pad_row == 8,
+                ) {
+                    self.settings.buttons = v;
                     changed = true;
                 }
 
@@ -1439,7 +1457,7 @@ mod win {
                         .map(|i| (i, if i == 1 { "Monitor 1".into() } else { format!("Monitor {i}") }))
                         .collect();
                     let refs: Vec<(i32, &str)> = labels.iter().map(|(i, s)| (*i, s.as_str())).collect();
-                    if let Some(v) = option_group(right, "Monitor", self.settings.monitor, &refs, pad_on && self.pad_row == 9) {
+                    if let Some(v) = option_group(right, "Monitor", self.settings.monitor, &refs, pad_on && self.pad_row == 10) {
                         self.settings.monitor = v;
                         changed = true;
                     }
@@ -1455,6 +1473,9 @@ mod win {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 22.0;
                 if ui.checkbox(&mut self.settings.background_sound, "Sonido en segundo plano").changed() {
+                    changed = true;
+                }
+                if ui.checkbox(&mut self.settings.skip_logos, "Saltar los logos del inicio").changed() {
                     changed = true;
                 }
                 if ui.checkbox(&mut self.settings.updates, "Buscar actualizaciones al iniciar").changed() {

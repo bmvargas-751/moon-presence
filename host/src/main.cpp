@@ -156,6 +156,11 @@ static const Option kOptions[] = {
      }},
     {L"--video-heap", Arg::Int, "MB", "memoria de más en cada montón de la GPU del juego, sobre la que pide la resolución (pruebas, #16)", [](auto& v) { g_opt.video_heap = whole(v); }},
     {L"--flip-mode", Arg::Int, "N", "modo de volcado del juego (Game.FlipMode): 2 = 60 fps; sin la opción, 4 (30 fps)", [](auto& v) { g_opt.flip_mode = whole(v); }},
+    {L"--detail", Arg::Int, "N", "detalle a distancia (#143): 1, como en PS4; 2, 4 u 8, los modelos y sus texturas cambian N veces más lejos", [](auto& v) {
+         g_opt.detail = whole(v) == 1 || whole(v) == 2 || whole(v) == 4 || whole(v) == 8 ? whole(v) : (fatal("--detail: 1, 2, 4 u 8"), 1);
+     }},
+    {L"--skip-logos", Arg::Flag, nullptr, "sin los logos del arranque (#142)", [](auto&) { g_opt.skip_logos = true; }},
+    {L"--lod-log", Arg::Flag, nullptr, "cada 10 s, cuántos modelos cambian de nivel de detalle (#143)", [](auto&) { g_opt.lod_log = true; }},
     {L"--overlay", Arg::Int, "N", "panel de depuración (#73, #88): 0, no; 1, fps; 2, completo (izq.); 3, completo (der.)", [](auto& v) {
          g_opt.overlay = whole(v) >= 0 && whole(v) <= 3 ? whole(v) : (fatal("--overlay: 0, 1, 2 o 3"), 0);
      }},
@@ -365,8 +370,10 @@ int wmain(int argc, wchar_t** argv) {
     // segundo unos 16; a 1080p, peleando con la bestia de la clínica, al segundo le quedan 108 MB. Se agrandan en 360 y 48
     // por píxel por encima de 1080p (con margen), y la memoria directa con ellos. Con 194 y sin el segundo (#48), a 4K se
     // acababan al llegar a la clínica y la pintura de sangre caía (0x802260670).
-    if (u64 px = u64(g_opt.width) * u64(g_opt.height); px > 1920 * 1080 || g_opt.video_heap > 0) {
-        const u64 more = px > 1920 * 1080 ? px - 1920 * 1080 : 0, mb = u64(std::max(g_opt.video_heap, 0)) << 20, round = 0x1FFFFF;
+    // #143: 512 MB más en cada uno, siempre, porque el detalle a distancia se cambia sin reiniciar: en una partida larga a 1440p,
+    // aún con el detalle original, llegaron a quedar 307 y 37 MB.
+    {
+        const u64 px = u64(g_opt.width) * u64(g_opt.height), more = px > 1920 * 1080 ? px - 1920 * 1080 : 0, mb = u64(512 + std::max(g_opt.video_heap, 0)) << 20, round = 0x1FFFFF;
         const struct { u64 rva, table; u64 per_px; const char* name; } heaps[] = {{0x4736DD8, 0x8EF00000, 360, "GFX_GraphicsPrivate"}, {0x4736DE0, 0x37600000, 48, "GFX_GraphicsPrivateB"}};
         for (const auto& h : heaps) {
             u64 extra = (more * h.per_px + mb + round) & ~round, grown = h.table + extra;

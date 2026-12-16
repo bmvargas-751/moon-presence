@@ -15,7 +15,7 @@ Actualizado: 2026-12-14. Se juega del título al Sueño del Cazador, también co
 | 8 — Frecuencia de imagen | **En curso**: `60` fps con la misma velocidad de juego (#18), la misma cámara (#46) y sin tirones de los enemigos (#74); falta jugarlo |
 | 9 — Reescritura | **Empezada** (#92): banco de pruebas diferencial (`--rewrite-diff`); falta perfilar y elegir la primera función |
 | 10 — DLC y actualizaciones | En marcha (#65): el juego ve los DLC y da el regalo de los mensajeros; falta jugar la zona de The Old Hunters |
-| 11 — Online | Inventario hecho (#66): 194 funciones de red y 37 llamadas al servidor de From, por HTTP; lo último |
+| 11 — Online | Inventario hecho (#66): 194 funciones de red y 37 llamadas al servidor de From, por HTTP. La dirección del servidor se cambia con `Game.Network.SsInfoUrl`; falta elegir el camino |
 
 Lo pendiente está en los [issues](https://github.com/bmvargas-751/moon-presence/issues), agrupado por fase en los [milestones](https://github.com/bmvargas-751/moon-presence/milestones). Lo siguiente lleva la etiqueta `siguiente`. Aquí no se repite.
 
