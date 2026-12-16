@@ -1,10 +1,12 @@
 """El mismo camino de ida y vuelta en varias zonas, a pasos de 1,5 m, para contar los saltos de detalle (#143); lo llama
 routes/popping.sh. Uso: popping.py LÁMPARAS.tsv LÁMPARA,LÁMPARA…
 El destino es el enemigo más lejano a entre 25 y 60 m de camino: siempre el mismo. Cada paso es el salto del menú de depuración,
-así que dos pruebas pasan por los mismos puntos. Capturas cada 6 pasos de la primera ida, en OUT/popping/LÁMPARA-PASO.png."""
+así que dos pruebas pasan por los mismos puntos. BURST=9,52: esos saltos, contados desde 0, se graban fotograma a fotograma, en
+OUT/burst. Capturas cada 6 pasos de la primera ida, en OUT/popping/LÁMPARA-PASO.png."""
 import math
 import os
 import sys
+import threading
 import time
 
 import marathon as m
@@ -29,14 +31,19 @@ def shot(name):
     Image.open(m.OUT + "/live.bmp").convert("RGB").resize((1280, 720)).save(f"{m.OUT}/popping/{name}.png")
 
 
-def moves(since):  # cambios de nivel desde ese segundo, sin 2-0: ahí están los modelos recién creados, que nacen en el nivel 2
+def order(text):
+    with open(m.OUT + "/debug-cmd.txt", "w") as f:
+        f.write(text)
+
+
+def moves(since):  # cambios de nivel a la vista desde ese segundo; los modelos que acaban de aparecer van aparte en el registro
     total = {}
     for line in open(m.OUT + "/run.log", encoding="utf-8", errors="replace"):
         if "cambios de nivel:" in line and float(line.split()[0]) > since:
-            for pair in line.split("nivel:")[1].split(","):
+            for pair in line.split("nivel:")[1].split(";")[0].split(","):
                 kind, n = pair.split()
                 total[kind] = total.get(kind, 0) + int(n)
-    return sum(n for kind, n in total.items() if kind != "2-0"), total
+    return sum(total.values()), total
 
 
 def main(table, wanted):
@@ -59,14 +66,22 @@ def main(table, wanted):
         for a, b in zip(out, out[1:]):
             k = max(1, round(math.dist(a, b) / 1.5))
             steps += [tuple(a[j] + (b[j] - a[j]) * i / k for j in range(3)) for i in range(k)]
+        count_step, burst = 0, {int(x) for x in os.environ.get("BURST", "").split(",") if x}
         for lap in range(4):
             way = steps[::-1] if lap % 2 else steps
             for i, p in enumerate(way[:-1]):
                 yaw = math.degrees(math.atan2(steps[min(i + 3, len(steps) - 1)][0] - steps[i][0], steps[min(i + 3, len(steps) - 1)][2] - steps[i][2])) if lap == 0 else last
                 last = yaw
-                with open(m.OUT + "/debug-cmd.txt", "w") as f2:
-                    f2.write(f"warp {p[0]:.2f} {p[1] + 0.1:.2f} {p[2]:.2f} {yaw:.0f}\n")
-                time.sleep(0.45)
+                jump = f"warp {p[0]:.2f} {p[1] + 0.1:.2f} {p[2]:.2f} {yaw:.0f}\n"
+                if count_step in burst:
+                    m.pad("-", "-", 1500)
+                    threading.Timer(0.4, order, [jump]).start()
+                    print(f"grabado {count_step}", flush=True)
+                    m.pad("-", "burst", 2200)
+                else:
+                    order(jump)
+                    time.sleep(0.45)
+                count_step += 1
                 if lap == 0 and i % 6 == 0:
                     m.pad("-", "-", 2500)
                     shot(f"{n}-{i:02d}")
