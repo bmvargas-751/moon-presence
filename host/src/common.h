@@ -81,6 +81,7 @@ struct Options {
     bool counts = false;       // depuración: valor de cada contador de partículas en cada paso, a out/counts.txt
     bool twins = false;        // depuración: al cerrar, los gemelos vivos a out/twins.tsv
     bool census = false;       // depuración: cada 60 s, la memoria del host por tamaños a out/census-N.tsv
+    bool lod_log = false;      // depuración: cuántos modelos cambian de nivel de detalle, en el registro cada 10 s (#143)
     bool shots = false;        // depuración: una captura entera cada 300 fotogramas, a out/shotN.bmp (a 4K, 32 MB cada una)
     bool hitches = false;      // depuración: en cada fotograma de más de 60 ms, dónde estaba el hilo que presenta
     bool record_route = false; // #112: el camino del jugador a OUT\route-rec.tsv desde el arranque (también en el menú de depuración)
@@ -119,6 +120,8 @@ struct Options {
     int buttons = 0;                // iconos de botones (#64): 0, según el mando (auto); 1, Xbox; 2, PS4
     int overlay = 0;                // capa de depuración (#73): 0, no; 1, fps; 2, fps, tiempos de fotograma, dibujos y memoria
     bool installed = false;         // abierto desde lo instalado con Setup.exe (thd.ini): sin --game
+    int detail = 1;                 // detalle a distancia (#143): por cuánto se alejan los cambios de nivel de los modelos; 1, como en PS4
+    bool skip_logos = false;        // sin los logos del arranque (#142)
     bool updates = true;            // avisar de versiones nuevas (#93)
     std::string version = THD_VERSION;  // de setup/Cargo.toml; --version-as la cambia para probar el aviso
     int next_height = 0;            // la resolución elegida en el menú, sin confirmar: al confirmarla, el juego se reinicia con ella (#77)

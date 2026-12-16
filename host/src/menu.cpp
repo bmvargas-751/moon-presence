@@ -27,7 +27,7 @@ constexpr u32 kHoldMask = kOptChord | kDbgChord;
 constexpr u32 kMark = kTouch | kL1;           // Back + LB: «aquí hay un fallo» (#58)
 
 // ---- Lo que se guarda: settings.ini, «clave = valor» por línea (se mantiene compatible)
-enum { kWindow, kMonitor, kFps, kAniso, kBlur, kAberration, kSound, kRes, kScale, kButtons, kOverlay, kUpdates, kSaved };
+enum { kWindow, kMonitor, kFps, kAniso, kBlur, kAberration, kSound, kRes, kScale, kButtons, kOverlay, kUpdates, kDetail, kLogos, kSaved };
 struct Setting { const char* key; const char* note; };
 const Setting kSettings[kSaved] = {
     {"window", "0: pantalla completa sin bordes; 1: en ventana"},
@@ -42,6 +42,8 @@ const Setting kSettings[kSaved] = {
     {"buttons", "iconos de botones: auto (según el mando), xbox o ps4"},
     {"overlay", "panel de depuración: 0, oculto; 1, solo FPS; 2, completo (izquierda); 3, completo (derecha)"},
     {"updates", "avisar en el menú principal si hay una versión nueva: 1 o 0"},
+    {"detail", "detalle a distancia: 1, original; 4 u 8, los modelos y las texturas cambian ese número de veces más lejos"},
+    {"skip_logos", "sin los logos del arranque: 1 o 0"},
 };
 const char* const kButtonNames[3] = {"auto", "xbox", "ps4"};
 int g_val[kSaved];
@@ -51,22 +53,25 @@ void from_opt() {
     g_val[kAniso] = g_opt.anisotropy, g_val[kBlur] = g_opt.motion_blur, g_val[kAberration] = g_opt.aberration, g_val[kSound] = g_opt.background_sound;
     g_val[kRes] = g_opt.next_height ? g_opt.next_height : g_opt.height;
     g_val[kScale] = g_opt.scaling, g_val[kButtons] = g_opt.buttons, g_val[kOverlay] = g_opt.overlay, g_val[kUpdates] = g_opt.updates;
+    g_val[kDetail] = g_opt.detail, g_val[kLogos] = g_opt.skip_logos;
 }
 void to_opt() {
     g_opt.window = g_val[kWindow], g_opt.monitor = g_val[kMonitor];
     g_opt.flip_mode = g_val[kFps] == 60 ? 2 : g_opt.flip_mode == 2 ? -1 : g_opt.flip_mode;
     g_opt.anisotropy = g_val[kAniso], g_opt.motion_blur = g_val[kBlur], g_opt.aberration = g_val[kAberration], g_opt.background_sound = g_val[kSound];
     g_opt.scaling = g_val[kScale], g_opt.buttons = g_val[kButtons], g_opt.overlay = g_val[kOverlay], g_opt.updates = g_val[kUpdates], g_opt.next_height = g_val[kRes];
+    g_opt.detail = g_val[kDetail], g_opt.skip_logos = g_val[kLogos];
 }
 bool valid(int i, int v) {
     switch (i) {
-    case kWindow: case kBlur: case kAberration: case kSound: case kScale: case kUpdates: return v == 0 || v == 1;
+    case kWindow: case kBlur: case kAberration: case kSound: case kScale: case kUpdates: case kLogos: return v == 0 || v == 1;
     case kMonitor: return v >= 1 && v <= 16;
     case kFps: return v == 30 || v == 60;
     case kAniso: return v == 0 || v == 2 || v == 4 || v == 8 || v == 16;
     case kRes: return v == 1080 || v == 1440 || v == 2160;
     case kButtons: return v >= 0 && v <= 2;
     case kOverlay: return v >= 0 && v <= 3;
+    case kDetail: return v == 1 || v == 2 || v == 4 || v == 8;
     }
     return false;
 }
@@ -123,8 +128,8 @@ void release_rt_unlocked() {
 
 enum { kPreset = kSaved, kExit, kApply, kUpdate };
 struct Preset { int setting, value; };
-const std::vector<Preset> kOriginal = {{kFps, 30}, {kAniso, 0}, {kBlur, 1}, {kAberration, 1}, {kRes, 1080}, {kScale, 0}};
-const std::vector<Preset> kHigh = {{kAniso, 16}, {kScale, 1}};
+const std::vector<Preset> kOriginal = {{kFps, 30}, {kAniso, 0}, {kBlur, 1}, {kAberration, 1}, {kRes, 1080}, {kScale, 0}, {kDetail, 1}};
+const std::vector<Preset> kHigh = {{kAniso, 16}, {kScale, 1}, {kDetail, 8}};
 bool matches(const std::vector<Preset>& p) { return std::all_of(p.begin(), p.end(), [](const Preset& x) { return g_val[x.setting] == x.value; }); }
 
 void build() {
@@ -145,6 +150,7 @@ void build() {
         {0, L"Aplicar y reiniciar", kApply, {}, {}},  // solo con una resolución nueva sin aplicar
         // Pestaña 1: Imagen (nombres claros sin jerga de motor)
         {1, L"Calidad", kPreset, {0, 1}, {L"Original (PS4)", L"Alta"}},
+        {1, L"Detalle a distancia", kDetail, {1, 4, 8}, {L"Original", L"Alto", L"Máximo"}},
         {1, L"Filtro anisotrópico", kAniso, {0, 8, 16}, {L"4x", L"8x", L"16x"}},
         {1, L"Desenfoque de movimiento", kBlur, {1, 0}, {L"Activado", L"Desactivado"}},
         {1, L"Aberración cromática", kAberration, {1, 0}, {L"Activada", L"Desactivada"}},
@@ -152,6 +158,7 @@ void build() {
         {2, L"Actualizar el juego", kUpdate, {}, {}},  // solo si hay una versión nueva (#93)
         {2, L"Iconos del mando", kButtons, {0, 1, 2}, {L"Automático", L"Xbox", L"PlayStation"}},
         {2, L"Sonido en segundo plano", kSound, {1, 0}, {L"Activado", L"Desactivado"}},
+        {2, L"Saltar los logos del inicio", kLogos, {1, 0}, {L"Activado", L"Desactivado"}},
         {2, L"Panel de depuración", kOverlay, {0, 1, 2, 3}, {L"Oculto", L"Solo FPS", L"Completo (izquierda)", L"Completo (derecha)"}},
         {2, L"Buscar actualizaciones al iniciar", kUpdates, {1, 0}, {L"Activado", L"Desactivado"}},
         {2, L"Salir al escritorio", kExit, {}, {}},
@@ -233,7 +240,13 @@ Look look(const Row& r, int at) {
                      (scaler == 1 ? L" con el estirado estándar de Windows." : L" con el filtro nítido del port.") + now;
         break;
     case kPreset:
-        o.help = L"Original deja la imagen tal como se veía en PS4. Alta sube al máximo la nitidez del suelo lejano y el ajuste de pantalla.";
+        o.help = L"Original deja la imagen tal como se veía en PS4. Alta sube al máximo el detalle a distancia, la nitidez del suelo lejano y el ajuste de pantalla.";
+        break;
+    case kDetail:
+        o.help = L"En PS4, los objetos y sus texturas cambian de golpe a pocos metros. Alto lo lleva 4 veces más lejos, y Máximo, 8: se ven muchos menos saltos." + now;
+        break;
+    case kLogos:
+        o.help = L"Al abrir el juego, va directo al título sin esperar a los logos de Sony y FromSoftware. Se nota la próxima vez que lo abras.";
         break;
     case kAniso:
         o.help = L"Evita que el pavimento, los tejados y las paredes vistas en ángulo se vean borrosos a media distancia. No reduce los FPS." + now;
@@ -385,6 +398,7 @@ void settings_load() {
     if (g_opt.settings.empty()) return;
     FILE* f = _wfopen(g_opt.settings.c_str(), L"rb");
     if (!f) return;
+    g_val[kDetail] = 0;
     char line[256];
     while (fgets(line, sizeof line, f)) {
         char key[64], val[64];
@@ -401,6 +415,8 @@ void settings_load() {
         }
     }
     fclose(f);
+    // Un archivo de antes de esta opción (#143): quien tiene el filtro al máximo quiere también el detalle. Igual en settings.rs.
+    if (!g_val[kDetail]) g_val[kDetail] = g_val[kAniso] == 16 ? 8 : 1;
     to_opt();
     g_opt.height = g_val[kRes], g_opt.width = g_val[kRes] * 16 / 9, g_opt.next_height = 0;
 }
@@ -587,7 +603,7 @@ void menu_draw(ID3D11Texture2D* back) {
         }
 
         // Tarjeta de alto fijo (6 filas máximas, con «Aplicar y reiniciar») para que al cambiar de sección con LB/RB no salte la ventana.
-        const float w = 1020, line_h = 56, max_rows = 6, help_h = 84;
+        const float w = 1020, line_h = 56, max_rows = 7, help_h = 84;
         const float h = 166 + line_h * max_rows + 24 + help_h + 64;
         const float l = (1920 - w) / 2, t = (1080 - h) / 2;
         const D2D1::ColorF gold(0.60f, 0.53f, 0.39f), dim(0.64f, 0.61f, 0.56f), white(0.95f, 0.94f, 0.90f);

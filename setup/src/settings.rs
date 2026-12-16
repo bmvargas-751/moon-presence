@@ -53,6 +53,8 @@ pub struct Settings {
     pub buttons: Buttons,
     pub overlay: i32,
     pub updates: bool,
+    pub detail: i32,
+    pub skip_logos: bool,
 }
 
 impl Default for Settings {
@@ -70,6 +72,8 @@ impl Default for Settings {
             buttons: Buttons::Auto,
             overlay: 0,
             updates: true,
+            detail: 1,
+            skip_logos: false,
         }
     }
 }
@@ -84,6 +88,7 @@ impl Settings {
 
     pub fn from_ini(text: &str) -> Self {
         let mut s = Self::default();
+        let mut detail = None;
         for raw in text.lines() {
             let line = raw.split('#').next().unwrap_or("").trim();
             let Some((k, v)) = line.split_once('=') else { continue };
@@ -108,9 +113,13 @@ impl Settings {
                 }
                 "overlay" if matches!(num, Some(0..=3)) => s.overlay = num.unwrap(),
                 "updates" if matches!(num, Some(0 | 1)) => s.updates = num == Some(1),
+                "detail" if matches!(num, Some(1 | 2 | 4 | 8)) => detail = num,
+                "skip_logos" if matches!(num, Some(0 | 1)) => s.skip_logos = num == Some(1),
                 _ => {}
             }
         }
+        // Un archivo de antes de esta opción (#143): quien tiene el filtro al máximo quiere también el detalle. Igual en menu.cpp.
+        s.detail = detail.unwrap_or(if s.anisotropy == 16 { 8 } else { 1 });
         s
     }
 
@@ -129,7 +138,9 @@ impl Settings {
              scaling = {}    # ajuste al estirar la ventana: 0, estándar de Windows; 1, nítido del port\n\
              buttons = {}    # iconos de botones: auto (según el mando), xbox o ps4\n\
              overlay = {}    # panel de depuración: 0, oculto; 1, solo FPS; 2, completo (izquierda); 3, completo (derecha)\n\
-             updates = {}    # avisar en el menú principal si hay una versión nueva: 1 o 0\n",
+             updates = {}    # avisar en el menú principal si hay una versión nueva: 1 o 0\n\
+             detail = {}    # detalle a distancia: 1, original; 4 u 8, los modelos y las texturas cambian ese número de veces más lejos\n\
+             skip_logos = {}    # sin los logos del arranque: 1 o 0\n",
             self.window,
             self.monitor,
             self.fps,
@@ -142,6 +153,8 @@ impl Settings {
             self.buttons.as_str(),
             self.overlay,
             b(self.updates),
+            self.detail,
+            b(self.skip_logos),
         )
     }
 
@@ -159,9 +172,9 @@ impl Settings {
 
     /// Coincide con kOriginal y kHigh de host/src/menu.cpp.
     pub fn preset(&self) -> VisualPreset {
-        if self.fps == 30 && self.anisotropy == 0 && self.motion_blur && self.aberration && self.resolution == 1080 && self.scaling == 0 {
+        if self.fps == 30 && self.anisotropy == 0 && self.motion_blur && self.aberration && self.resolution == 1080 && self.scaling == 0 && self.detail == 1 {
             VisualPreset::Original
-        } else if self.anisotropy == 16 && self.scaling == 1 {
+        } else if self.anisotropy == 16 && self.scaling == 1 && self.detail == 8 {
             VisualPreset::Enhanced
         } else {
             VisualPreset::Custom
@@ -177,10 +190,12 @@ impl Settings {
                 self.aberration = true;
                 self.resolution = 1080;
                 self.scaling = 0;
+                self.detail = 1;
             }
             VisualPreset::Enhanced => {
                 self.anisotropy = 16;
                 self.scaling = 1;
+                self.detail = 8;
             }
             VisualPreset::Custom => {}
         }
@@ -201,6 +216,7 @@ mod tests {
         s.buttons = Buttons::Ps4;
         s.motion_blur = false;
         s.overlay = 1;
+        s.skip_logos = true;
         assert_eq!(s.preset(), VisualPreset::Enhanced);
 
         let dir = std::env::temp_dir().join(format!("mp-settings-{}", std::process::id()));
@@ -222,13 +238,21 @@ mod tests {
         assert!(!s.motion_blur);
     }
 
+    #[test]
+    fn detail_in_files_from_before() {
+        assert_eq!(Settings::from_ini("anisotropy = 16\n").detail, 8);
+        assert_eq!(Settings::from_ini("anisotropy = 8\n").detail, 1);
+        assert_eq!(Settings::from_ini("detail = 1\nanisotropy = 16\n").detail, 1);
+        assert_eq!(Settings::from_ini("detail = 3\n").detail, 1);
+    }
+
     /// El menú del juego (F1) y el lanzador llaman igual a cada ajuste y a cada opción (#130): quien cambie uno, cambia el otro.
     #[test]
     fn same_names_as_the_game_menu() {
         let (game, launcher) = (include_str!("../../host/src/menu.cpp"), include_str!("main.rs"));
         for name in [
             "Resolución", "1920×1080", "2560×1440", "3840×2160", "FPS", "30 FPS", "60 FPS", "Modo de pantalla", "Sin bordes", "Ventana",
-            "Escalado", "Estándar", "Nítido", "Calidad", "Original (PS4)", "Alta", "Personalizada", "Filtro anisotrópico", "4x", "8x", "16x",
+            "Escalado", "Estándar", "Nítido", "Calidad", "Original (PS4)", "Alta", "Personalizada", "Detalle a distancia", "Original", "Alto", "Máximo", "Saltar los logos del inicio", "Filtro anisotrópico", "4x", "8x", "16x",
             "Desenfoque de movimiento", "Activado", "Desactivado", "Aberración cromática", "Activada", "Desactivada", "Iconos del mando",
             "Automático", "Xbox", "PlayStation", "Monitor", "Sonido en segundo plano", "Buscar actualizaciones al iniciar",
         ] {
