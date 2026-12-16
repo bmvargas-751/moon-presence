@@ -167,6 +167,8 @@ static const Option kOptions[] = {
     {L"--buttons", Arg::Text, "auto|xbox|ps4", "iconos de botones (#64): auto (según el mando), xbox o ps4", [](auto& v) {
          g_opt.buttons = v == L"auto" ? 0 : v == L"xbox" ? 1 : v == L"ps4" ? 2 : (fatal("--buttons: auto, xbox o ps4"), 0);
      }},
+    {L"--online", Arg::Text, "URL|trace", "modo en línea experimental (#66): «trace» o «http://host:puerto» para <gameurl> y api_*", [](auto& v) { g_opt.online = narrow(v); }},
+    {L"--online-name", Arg::Text, "NOMBRE", "nombre local de jugador para sceNpGetOnlineId con --online (#66)", [](auto& v) { g_opt.online_name = narrow(v); }},
     {L"--monitor", Arg::Int, "N", "dónde se abre la ventana: 1, el principal; 2…, los demás de izquierda a derecha", [](auto& v) { g_opt.monitor = whole(v); }},
     {L"--mute", Arg::Flag, nullptr, "sin sonido por los altavoces", [](auto&) { g_opt.mute = true; }},
     {L"--wav", Arg::Flag, nullptr, "guarda lo que suena en OUT\\audio.wav", [](auto&) { g_opt.wav = true; }},

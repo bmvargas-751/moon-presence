@@ -282,6 +282,64 @@ static void rewrites() {  // fase 9 (#92): la comparación de la prueba diferenc
     check(r.calls == 3 && r.differ == 1 && v == 7, "reescrituras: cuenta llamadas y diferencias, y rw_time devuelve el valor");
 }
 
+static void online_hle() {  // fase 11 (#66): sin --online todo sigue desconectado; con --online trace responde HTTP y NP en 40 bits
+    std::string saved_online = g_opt.online, saved_name = g_opt.online_name;
+    g_opt.online.clear();
+    int net_state = -1, np_state = -1;
+    check(call("sceNetCtlGetState", &net_state) == 0 && net_state == 0, "online (apagado): sceNetCtlGetState sigue en 0");
+    check(call("sceNetCtlGetInfo", 14, U(0)) == int(0x80412108), "online (apagado): sceNetCtlGetInfo devuelve sin conexión");
+    check(call("sceNpGetState", 1, &np_state) == 0 && np_state == 1, "online (apagado): sceNpGetState sigue en sesión cerrada");
+    check(call("sceNpCheckNpAvailability", 1, U(0)) == int(0x80550006), "online (apagado): sceNpCheckNpAvailability devuelve 0x80550006");
+
+    g_opt.online = "trace";
+    g_opt.online_name = "CazadorTest";
+    char ip[16] = {};
+    u8 online_id[20] = {};
+    u64 account_id = 0;
+    check(call("sceNetCtlGetState", &net_state) == 0 && net_state == 3, "online (trace): sceNetCtlGetState = 3 (IP obtenida)");
+    check(call("sceNetCtlGetInfo", 14, ip) == 0 && !strcmp(ip, "127.0.0.1"), "online (trace): sceNetCtlGetInfo devuelve IP");
+    check(call("sceNpGetState", 1, &np_state) == 0 && np_state == 2, "online (trace): sceNpGetState = 2 (sesión iniciada)");
+    check(call("sceNpGetOnlineId", 1, online_id) == 0 && !strcmp(reinterpret_cast<char*>(online_id), "CazadorTest"), "online (trace): sceNpGetOnlineId");
+    check(call("sceNpGetAccountId", 1, &account_id) == 0 && account_id != 0, "online (trace): sceNpGetAccountId persistente");
+
+    int http = call("sceHttpInit", 1, 1, U(0x10000));
+    int tmpl = call("sceHttpCreateTemplate", http, "BB/1.09", 1, 0);
+    int conn = call("sceHttpCreateConnectionWithURL", tmpl, "http://status.example.invalid/info.xml", 1);
+    int req = call("sceHttpCreateRequest", conn, 0, "/info.xml", U(0));
+    u64 ep = 0;
+    call("sceHttpCreateEpoll", http, &ep);
+    call("sceHttpSetEpoll", req, ep, reinterpret_cast<void*>(0x1234));
+    int sent = call("sceHttpSendRequest", req, U(0), U(0));
+    int code = 0, len_res = -1;
+    u64 clen = 0, hlen = 0;
+    char* hdrs = nullptr;
+    call("sceHttpGetStatusCode", req, &code);
+    call("sceHttpGetResponseContentLength", req, &len_res, &clen);
+    call("sceHttpGetAllResponseHeaders", req, &hdrs, &hlen);
+    const char* ctype = nullptr;
+    u64 ctype_len = 0;
+    int parsed = call("sceHttpParseResponseHeader", hdrs, hlen, "content-type", &ctype, &ctype_len);
+    char body[512] = {};
+    int got = call("sceHttpReadData", req, body, 511);
+    struct NbEv { u32 ev, det; int id; u32 pad; void* arg; } nbev{};
+    int waited = call("sceHttpWaitRequest", ep, &nbev, 1, 0);
+    check(sent == 0 && code == 200 && len_res == 0 && clen > 40 && got == int(clen) && strstr(body, "<gameurl0>") != nullptr,
+          "online (trace): libSceHttp entrega XML con <gameurl0>");
+    check(hdrs && U(hdrs) < (1ull << 40) && parsed == 0 && ctype_len > 0,
+          "online (trace): sceHttpGetAllResponseHeaders en memoria de 40 bits (< 1 TB)");
+    check(waited == 1 && nbev.id == req && U(nbev.arg) == 0x1234,
+          "online (trace): sceHttpWaitRequest notifica petición lista en epoll");
+
+    call("sceHttpDeleteRequest", req);
+    call("sceHttpDeleteConnection", conn);
+    call("sceHttpDeleteTemplate", tmpl);
+    call("sceHttpDestroyEpoll", http, ep);
+    call("sceHttpTerm", http);
+    DeleteFileW((g_opt.user + L"\\online_id.txt").c_str());
+    g_opt.online = saved_online;
+    g_opt.online_name = saved_name;
+}
+
 int run_selftest() {
     pad();
     icons();
@@ -292,6 +350,7 @@ int run_selftest() {
     memory();
     files();
     debug_and_save();
+    online_hle();
     time();
     logf("%d comprobaciones, %d mal", g_total, g_bad);
     return g_bad ? 1 : 0;
