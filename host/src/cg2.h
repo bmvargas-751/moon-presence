@@ -10,6 +10,7 @@
 
 // Cada objeto que crea el juego tiene un gemelo de D3D11, por dirección.
 enum class Kind : u8 { None, Buffer, Texture, View, State, Shader, Layout, List, Query };
+struct EndedQuery { u64 guest = 0, serial = 0, gen = 0; };
 struct Twin {
     u64 serial = 0;                 // no se repite, al contrario que la dirección
     Kind kind = Kind::None;
@@ -36,7 +37,11 @@ struct Twin {
     u32 counted = 0;                // List: dibujos con el PS de --count-ps
     u16 named[16]{};                // Shader: muestreador del motor que declara From en cada ranura (named_samplers)
     u64 sent = 0, lost = 0;         // Query: dibujos del contexto, mandados y no, en el Begin
-    u32 ended = 0;                  // Query: fotograma del último End, más uno; 0, ninguno
+    std::atomic<u32> begun{0};      // Query: fotograma del último Begin, más uno; 0, ninguno (#143)
+    std::atomic<u32> ended{0};      // Query: fotograma del último envío a g_imm, más uno; 0, ninguno (#143)
+    std::atomic<u64> query_gen{0};  // Query: generación del último Begin (#143)
+    std::atomic<u64> submitted_gen{0};  // Query: última generación enviada con ExecuteCommandList en g_imm (#143)
+    std::vector<EndedQuery> queries;    // List: consultas cerradas en esta lista diferida (#143)
     bool group = false;             // Query: la abrió el grupo de objetos que decide si se dibuja (#143)
     bool doubt = false;             // Query: algún dibujo de dentro no llegó a D3D11
     // Rodeo del #54 (fog_depth): lo que crea el host vive en el gemelo y se suelta con obj. En DS3 PC la copia de la profundidad

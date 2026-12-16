@@ -298,7 +298,8 @@ enum RowId {
     // Pestaña 2: Eventos
     rFlagEdit, rFlagToggle, rFlagCapture, rFlagClear, rFlagRecent0,
     // Pestaña 3: Gráficos y partida
-    rSaveFreeze = 100, rOverlay, rWaterBias, rReflectSky, rFogDepth, rIdleTargets, rAllVis, rMarkFault, rDumpFrame
+    rSaveFreeze = 100, rOverlay, rWaterBias, rReflectSky, rFogDepth, rIdleTargets, rAllVis,
+    rQuerySync, rRingColdFix, rFogClearFix, rMipSmooth, rMarkFault, rDumpFrame
 };
 
 std::vector<int> rows_for_tab(int tab, size_t recent_count) {
@@ -311,7 +312,8 @@ std::vector<int> rows_for_tab(int tab, size_t recent_count) {
         for (size_t i = 0; i < show; i++) v.push_back(rFlagRecent0 + int(i));
         return v;
     }
-    case 3: return {rSaveFreeze, rOverlay, rWaterBias, rReflectSky, rFogDepth, rIdleTargets, rAllVis, rMarkFault, rDumpFrame};
+    case 3: return {rSaveFreeze, rOverlay, rWaterBias, rReflectSky, rFogDepth, rIdleTargets, rAllVis,
+                    rQuerySync, rRingColdFix, rFogClearFix, rMipSmooth, rMarkFault, rDumpFrame};
     }
     return {};
 }
@@ -449,6 +451,22 @@ void activate_row(int rid, int step) {  // step: -1 izquierda, +1 derecha, 0 ace
     case rAllVis:
         g_opt.all_visible = !g_opt.all_visible;
         logf("debug: all_visible = %d", int(g_opt.all_visible));
+        break;
+    case rQuerySync:
+        g_opt.query_sync = !g_opt.query_sync;
+        logf("debug: query_sync = %d", int(g_opt.query_sync));
+        break;
+    case rRingColdFix:
+        g_opt.ring_cold_fix = !g_opt.ring_cold_fix;
+        logf("debug: ring_cold_fix = %d", int(g_opt.ring_cold_fix));
+        break;
+    case rFogClearFix:
+        g_opt.fog_clear_fix = !g_opt.fog_clear_fix;
+        logf("debug: fog_clear_fix = %d", int(g_opt.fog_clear_fix));
+        break;
+    case rMipSmooth:
+        g_opt.mip_smooth = !g_opt.mip_smooth;
+        logf("debug: mip_smooth = %d", int(g_opt.mip_smooth));
         break;
     case rMarkFault:
         if (!step) {
@@ -1049,6 +1067,22 @@ void debug_draw(ID3D11Texture2D* back) {
                 ln = {L"Consultas de visibilidad", L"", g_opt.all_visible ? L"Todo visible" : L"D3D11 normal",
                       L"Fuerza que todas las consultas de oclusión respondan «visible» para descartar fallos de culling.", g_opt.all_visible ? tWarn : tPlain, true};
                 break;
+            case rQuerySync:
+                ln = {L"Sincronizar consultas diferidas (#143)", L"", g_opt.query_sync ? L"Sí" : L"No",
+                      L"Espera a ExecuteCommandList antes de leer ID3D11Query en g_imm para no ocultar grupos con cuentas viejas.", g_opt.query_sync ? tOn : tWarn, true};
+                break;
+            case rRingColdFix:
+                ln = {L"Anillos diferidos completos (#143)", L"", g_opt.ring_cold_fix ? L"Sí" : L"No",
+                      L"En listas diferidas que abren un anillo sin descarte, descarta copiando [0..to) en vez de fallar con E_INVALIDARG.", g_opt.ring_cold_fix ? tOn : tWarn, true};
+                break;
+            case rFogClearFix:
+                ln = {L"Proteger profundidad tras ClearDSV (#143)", L"", g_opt.fog_clear_fix ? L"Sí" : L"No",
+                      L"Evita que luces diferidas o calcomanías pisen la copia de profundidad de escena con un DSV recién limpiado.", g_opt.fog_clear_fix ? tOn : tWarn, true};
+                break;
+            case rMipSmooth:
+                ln = {L"Suavizado trilineal de mips (#143)", L"", g_opt.mip_smooth ? L"Sí" : L"No",
+                      L"Con anisótropo activo, pasa a trilineal/anisótropo los muestreadores secundarios con mips por punto o sesgo positivo.", g_opt.mip_smooth ? tOn : tWarn, true};
+                break;
             case rMarkFault:
                 ln = {L"Marcar fallo ahora (OUT\\marks)", L"", xbox ? L"Pulsa A" : L"Pulsa ✕",
                       L"Cierra el menú y guarda en el siguiente fotograma captura limpia, últimas 10 miniaturas, cámara y volcado D3D11 (#58).", tAccent, false};
@@ -1117,7 +1151,7 @@ void debug_draw(ID3D11Texture2D* back) {
             return m.widthIncludingTrailingWhitespace;
         };
 
-        const float w = 1240, line_h = 46, max_rows = 11, help_h = 68;
+        const float w = 1240, line_h = 42, max_rows = 13, help_h = 68;
         const float h = 190 + line_h * max_rows + 18 + help_h + 52;
         const float l = (1920 - w) / 2, t = (1080 - h) / 2;
         const D2D1::ColorF cyan(0.38f, 0.72f, 0.84f), gold(0.62f, 0.54f, 0.38f), dim(0.65f, 0.63f, 0.59f), white(0.95f, 0.94f, 0.91f);

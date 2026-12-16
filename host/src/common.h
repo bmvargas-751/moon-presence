@@ -74,6 +74,10 @@ struct Options {
     bool all_visible = false;  // depuración: las consultas de visibilidad siempre dicen «visible»
     bool idle_targets = true;     // sin los destinos a los que el PS no escribe, como GCN (#54, #62); --all-targets los pone
     bool ring_discard = false;    // prueba del #54: descartar cada anillo la primera vez que lo escribe una lista diferida
+    bool ring_cold_fix = true;    // #143: en lista diferida sin descarte previo, descartar copiando [0..to) en vez de fallar en Map
+    bool query_sync = true;       // #143: no leer en g_imm una consulta diferida hasta que ExecuteCommandList la envíe
+    bool fog_clear_fix = true;    // #143: tras ClearDepthStencilView no pisar la copia de profundidad de escena con vacío
+    bool mip_smooth = true;       // #143: con anisótropo > 1, suavizar también muestreadores con cadena de mips por punto o sesgo > 0
     int water_bias = 16;          // rodeo del #54: unidades de profundidad que se adelanta el agua pegada al suelo (de 0 a 127; con 2 aún parpadea)
     bool no_reflect_sky = true;   // rodeo del #54: sin cielo en el reflejo plano del agua; --reflect-sky lo devuelve
     bool fog_depth = true;        // rodeo del #54: la niebla se desvanece también contra el agua; --no-fog-depth lo quita

@@ -221,7 +221,7 @@ Twin* put(u64 p, Kind kind, IUnknown* obj, bool visible) {
         auto [it, fresh] = g_twins.try_emplace(p);
         Twin*& t = it->second;
         if (!fresh && visible) g_generation++;
-        if (!g_opt.keep_destroyed && (kind == Kind::Buffer || kind == Kind::Texture || kind == Kind::View)) visible ? watch_destroy(p) : watch_release(p);
+        if (!g_opt.keep_destroyed && (kind == Kind::Buffer || kind == Kind::Texture || kind == Kind::View || kind == Kind::Query)) visible ? watch_destroy(p) : watch_release(p);
         if (!t) g_live++;
         if (t && t->kind == Kind::List) old_list = std::exchange(t->obj, nullptr);
         if (t) g_kinds[u32(t->kind)]--, g_engine_textures.erase(t), g_layouts.erase(t), g_retired.emplace_back(g_presents, t);
@@ -676,18 +676,23 @@ static ID3D11SamplerState* sampler_state(u64 p) {  // S# de GCN, y desde +0x10 l
         u32 mag = w[2] >> 20 & 3, min = w[2] >> 22 & 3, mip = w[2] >> 26 & 3, func = w[0] >> 12 & 7;
         bool compare = func != 0 && func != 7;
         D3D11_SAMPLER_DESC d{};
-        d.Filter = D3D11_FILTER((mag >= 2 || min >= 2 ? 0x55 : (min & 1) << 4 | (mag & 1) << 2 | (mip == 2)) | (compare ? 0x80 : 0));
-        d.AddressU = D3D11_TEXTURE_ADDRESS_MODE(address[w[0] & 7]), d.AddressV = D3D11_TEXTURE_ADDRESS_MODE(address[w[0] >> 3 & 7]), d.AddressW = D3D11_TEXTURE_ADDRESS_MODE(address[w[0] >> 6 & 7]);
-        d.MaxAnisotropy = std::min(1u << (w[0] >> 9 & 7), 16u);
-        if (g_opt.anisotropy > 1 && (mag >= 2 || min >= 2)) d.MaxAnisotropy = std::max<u32>(d.MaxAnisotropy, g_opt.anisotropy);  // el mundo pide 4x; el menú lo sube (#44)
-        d.ComparisonFunc = compare ? D3D11_COMPARISON_FUNC(func + 1) : D3D11_COMPARISON_NEVER;
         memcpy(&d.MipLODBias, w + 4, 4), memcpy(d.BorderColor, w + 6, 16), memcpy(&d.MinLOD, w + 10, 4), memcpy(&d.MaxLOD, w + 11, 4);
         if (!mip) d.MaxLOD = d.MinLOD;
+        // #143: con anisótropo activo, suavizar también muestreadores secundarios con cadena de mips (calcomanías, sangre, atrezo)
+        // que en PS4 iban con MIP_POINT o sesgo LOD positivo, evitando saltos bruscos de nivel de mip con la distancia.
+        bool smooth = g_opt.anisotropy > 1 && g_opt.mip_smooth && mip != 0 && d.MaxLOD > d.MinLOD && mag >= 1 && min >= 1 && !compare;
+        bool aniso = mag >= 2 || min >= 2 || smooth;
+        d.Filter = D3D11_FILTER((aniso ? 0x55 : (min & 1) << 4 | (mag & 1) << 2 | (mip == 2)) | (compare ? 0x80 : 0));
+        d.AddressU = D3D11_TEXTURE_ADDRESS_MODE(address[w[0] & 7]), d.AddressV = D3D11_TEXTURE_ADDRESS_MODE(address[w[0] >> 3 & 7]), d.AddressW = D3D11_TEXTURE_ADDRESS_MODE(address[w[0] >> 6 & 7]);
+        d.MaxAnisotropy = std::min(1u << (w[0] >> 9 & 7), 16u);
+        if (g_opt.anisotropy > 1 && aniso) d.MaxAnisotropy = std::max<u32>(d.MaxAnisotropy, g_opt.anisotropy);  // el mundo pide 4x; el menú lo sube (#44, #143)
+        if (smooth && d.MipLODBias > 0.0f) d.MipLODBias = 0.0f;
+        d.ComparisonFunc = compare ? D3D11_COMPARISON_FUNC(func + 1) : D3D11_COMPARISON_NEVER;
         ID3D11SamplerState* o = nullptr;
         HRESULT hr = g_dev->CreateSamplerState(&d, &o);
         if (FAILED(hr)) complain("CreateSamplerState %08x %08x %08x %08x: %08lx", w[0], w[1], w[2], w[3], hr);
         return o;
-    }, char(g_opt.anisotropy));
+    }, char((g_opt.anisotropy & 0x3F) | (g_opt.mip_smooth << 6)));
 }
 
 // Shaders: (dispositivo, salida, contenedor, tamaño).
@@ -898,6 +903,8 @@ struct Ctx {
     std::unordered_map<const Twin*, const u8*> ring_base;  // --snap-ps: dónde escribe el juego cada anillo en este contexto
     std::unordered_set<const Twin*> ring_open;  // anillos ya escritos en la lista que se graba (#54)
     std::vector<u64> fog_fresh;  // --fog-depth: texturas (serial) cuya copia del host ya está al día en esta lista, desde que se escribió profundidad (#54)
+    std::vector<u64> fog_cleared;  // #143: profundidades (serial) recién limpiadas con ClearDSV y aún sin geometría opaca nueva
+    std::vector<EndedQuery> queries;  // #143: consultas de visibilidad cerradas en esta lista diferida, pendientes de ExecuteCommandList
     u8 kept = 0xFF;            // destinos que dejó puestos el último dibujo (written_targets)
     bool dropped = false;      // y si quitó alguno del juego
     u32 draws = 0, skipped = 0;
@@ -1010,7 +1017,7 @@ static void update(Ctx* c, Twin* t, u32 sub, const D3D11_BOX* box, const void* s
     if (g_opt.live && t->kind == Kind::Buffer && t->buf.BindFlags & 4 && t->buf.ByteWidth == 864) read_camera(static_cast<const float*>(src));
 }
 static std::atomic<u32> g_targets_dropped;  // #54: dibujos con algún destino del juego quitado (el PS no escribe en él)
-static std::atomic<u32> g_ring_lists, g_ring_cold;  // #54: listas que escriben en un anillo, y las que empiezan sin descartar
+static std::atomic<u32> g_ring_lists, g_ring_cold, g_ring_rescued, g_map3_rescued;  // #54, #143: anillos diferidos y Map(3) directos
 static void flush_maps(Ctx* c) {
     for (const Piece& p : c->written) {
         if (!p.t->ring) {
@@ -1019,15 +1026,23 @@ static void flush_maps(Ctx* c) {
         }
         // Como DS3 en PC: descartar al empezar cada vuelta o lista, y añadir sin pisar.
         if (!g_opt.snap_ps.empty()) c->ring_base[p.t] = p.data;
-        // En un contexto diferido, D3D11 pide descartar antes de añadir sin pisar; si no, la memoria que toca no está definida.
+        // En un contexto diferido, D3D11 exige WRITE_DISCARD antes del primer WRITE_NO_OVERWRITE de la lista; sin él devuelve
+        // E_INVALIDARG y se pierde el trozo (#143). Como p.data apunta a la base de la página del anillo en el juego, descartar
+        // copiando [0..p.to) conserva también los trozos anteriores [0..p.from) de esa misma vuelta.
         const bool first = c->d3d != g_imm && c->ring_open.insert(p.t).second;
         if (first) g_ring_lists++, g_ring_cold += !p.discard;
-        const bool discard = p.discard || (first && g_opt.ring_discard);
+        const bool rescue = first && !p.discard && !g_opt.ring_discard && g_opt.ring_cold_fix;
+        const bool discard = p.discard || rescue || (first && g_opt.ring_discard);
+        const u32 copy_from = rescue ? 0u : p.from;
+        if (rescue) g_ring_rescued++;
         ID3D11Buffer* b = buffer(p.t);
         D3D11_MAPPED_SUBRESOURCE m;
         HRESULT hr = b ? c->d3d->Map(b, 0, discard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m) : E_FAIL;
         if (FAILED(hr)) complain("anillo de %u bytes, bind %x, descarte %d: %08lx", p.t->buf.ByteWidth, p.t->buf.BindFlags, p.discard, hr);
-        else memcpy(static_cast<u8*>(m.pData) + p.from, p.data + p.from, p.to - p.from), c->d3d->Unmap(b, 0);
+        else {
+            if (p.to > copy_from) memcpy(static_cast<u8*>(m.pData) + copy_from, p.data + copy_from, p.to - copy_from);
+            c->d3d->Unmap(b, 0);
+        }
     }
     c->written.clear();
 }
@@ -1159,7 +1174,7 @@ static bool water_nudge(const GuestState& w) {
 // profundidad puesta la primera vez en cada lista y tras cada dibujo que la escribe. La del juego no se toca: el agua la lee.
 static std::mutex g_fog_lock;  // para crear las copias y sus vistas
 static std::atomic<bool> g_have_depth_copies;
-static std::atomic<u32> g_fog_refreshed, g_fog_draws;  // copias del host y dibujos que la leen, desde el último informe
+static std::atomic<u32> g_fog_refreshed, g_fog_draws, g_fog_protected;  // copias del host, dibujos que la leen y protegidos tras ClearDSV (#143)
 // La copia del host sobre la que mira esta vista del juego; si no está, se crea. vt: la vista; t: su textura.
 static std::pair<ID3D11Texture2D*, ID3D11ShaderResourceView*> fog_copy(Twin* vt, Twin* t) {
     std::lock_guard lock(g_fog_lock);
@@ -1189,10 +1204,20 @@ static std::pair<ID3D11Texture2D*, ID3D11ShaderResourceView*> fog_copy(Twin* vt,
 static void fog_depth(Ctx* c, const GuestState& w) {
     D3D11_DEPTH_STENCIL_DESC d{};
     if (auto* o = depth_state(w.depth)) o->GetDesc(&d);
-    if (d.DepthEnable && d.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ALL) return c->fog_fresh.clear();
     Twin* dv = twin(w.dsv);
     Twin* depth = dv && dv->kind == Kind::View ? twin(dv->of) : nullptr;
+    if (d.DepthEnable && d.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ALL) {
+        c->fog_fresh.clear();
+        if (depth) std::erase(c->fog_cleared, depth->serial);
+        return;
+    }
     if (!depth || depth->kind != Kind::Texture || !depth->obj) return;
+    // #143: si ClearDSV acaba de limpiar la profundidad y aún no se ha dibujado geometría nueva, no pisar t->fog con vacío
+    // (afectaba a luces diferidas y calcomanías que leen la copia de profundidad de escena justo tras un ClearDSV).
+    if (g_opt.fog_clear_fix && std::find(c->fog_cleared.begin(), c->fog_cleared.end(), depth->serial) != c->fog_cleared.end()) {
+        g_fog_protected++;
+        return;
+    }
     for (u32 i = 0; i < 16; i++) {
         Twin* vt = w.ps.srvs[i] ? twin(w.ps.srvs[i]) : nullptr;
         Twin* t = vt && vt->kind == Kind::View && vt->obj && vt->of ? twin(vt->of) : nullptr;
@@ -1633,7 +1658,16 @@ static GUEST void h_clear_depth(u64 a0, u64 view10, u64 res18, u32 stencil, floa
     TRACE("ClearDSV %s flags %u z %g s %u", shown(view10 - 0x10).c_str(), flags & 0xFF, depth, stencil);
     Use use(a0);
     Ctx* c = ctx(a0);
-    if (auto* v = view<ID3D11DepthStencilView>(view10 - 0x10)) c->d3d->ClearDepthStencilView(v, flags & 3, depth, u8(stencil)), c->fog_fresh.clear();
+    if (auto* v = view<ID3D11DepthStencilView>(view10 - 0x10)) {
+        c->d3d->ClearDepthStencilView(v, flags & 3, depth, u8(stencil));
+        if (flags & D3D11_CLEAR_DEPTH) {
+            c->fog_fresh.clear();
+            if (Twin* dv = twin(view10 - 0x10); dv && dv->kind == Kind::View)
+                if (Twin* dt = twin(dv->of); dt && dt->kind == Kind::Texture &&
+                    std::find(c->fog_cleared.begin(), c->fog_cleared.end(), dt->serial) == c->fog_cleared.end())
+                    c->fog_cleared.push_back(dt->serial);
+        }
+    }
 }
 HOOK(Ctx_CopyStructureCount) {  // destino, desplazamiento, vista
     CALL(Ctx_CopyStructureCount);
@@ -1649,8 +1683,11 @@ HOOK(Ctx_CopyResource) {
     ID3D11Resource *d = resource(a2), *s = resource(a3);
     if (d && s && g_opt.check) check_copy(d, s);
     if (d && s) c->d3d->CopyResource(d, s), mark(c, ("=CopyResource " + shown(a2)).c_str(), c->now, 0, 0);
-    if (Twin* st = d && s && g_opt.fog_depth ? twin(a3) : nullptr; st && st->kind == Kind::Texture && st->tex.BindFlags & D3D11_BIND_DEPTH_STENCIL)
-        if (Twin* dt = twin(a2); dt && dt->kind == Kind::Texture) dt->fog_of = st->serial, g_have_depth_copies = true;  // rodeo del #54: la profundidad que lee la niebla
+    if (Twin* dt = d && s ? twin(a2) : nullptr; dt && dt->kind == Kind::Texture) {
+        std::erase(c->fog_cleared, dt->serial);
+        if (Twin* st = g_opt.fog_depth ? twin(a3) : nullptr; st && st->kind == Kind::Texture && st->tex.BindFlags & D3D11_BIND_DEPTH_STENCIL)
+            dt->fog_of = st->serial, g_have_depth_copies = true;  // rodeo del #54: la profundidad que lee la niebla
+    }
     return r;
 }
 HOOK(Ctx_CopySubresourceRegion) {  // destino, sub, x, y | z, origen, sub, caja
@@ -1700,14 +1737,17 @@ HOOK(Ctx_ResolveSubresource) {
 // Memoria dinámica. Map con descarte (3) pide sitio nuevo con 0x26D0D30; la cara y algún cuadrado lo piden ahí mismo, sin Map.
 // Unmap no siempre se llama: lo escrito se sube antes del siguiente dibujo.
 static thread_local bool t_ring, t_discard;  // dentro de h_ring, que ya sabe qué trozo es
-static void written(u64 ctx, u64 res, const u8* data) {
+static bool written(u64 ctx, u64 res, const u8* data) {
     Twin* t = twin(res);
-    if (t_ring || !t || t->kind != Kind::Buffer || !data) return;
-    if (t->ring) return complain("anillo escrito sin su reparto");
+    if (t_ring || !t || !data) return false;
+    if (t->kind == Kind::Texture) return complain("textura mapeada en CPU: %s", shown(res).c_str()), false;
+    if (t->kind != Kind::Buffer) return false;
+    if (t->ring) return complain("anillo escrito sin su reparto"), false;
     Use use(ctx);
     for (Piece& p : use.c->written)
-        if (p.t == t) return void(p.data = data);
+        if (p.t == t) return p.data = data, false;
     use.c->written.push_back({t, data, 0, t->buf.ByteWidth, false});
+    return true;
 }
 static Fn o_rename, o_ring;
 static GUEST u64 h_rename(ARGS) {  // (tabla, contexto + 0x10, salida, recurso + 0x18)
@@ -1732,9 +1772,13 @@ HOOK(Ctx_Map) {  // recurso, sub, tipo (leer, escribir, las dos cosas, descartar
     CALL(Ctx_Map);
     if (u32(r)) return r;
     if (u32(a4) == 0 || u32(a4) == 2) complain("el juego lee de la GPU: %s", shown(a2).c_str());
-    if (u32(a4) == 1 || u32(a4) == 2 || u32(a4) == 4) written(a0, a2, *PTR(const u8*, a5));
+    if (u32(a4) >= 1 && u32(a4) <= 4) {
+        bool fresh = written(a0, a2, *PTR(const u8*, a5));
+        if (fresh && u32(a4) == 3) g_map3_rescued++;  // Map(WRITE_DISCARD) reutilizando búfer libre sin pasar por h_rename (#143)
+    }
     return r;
 }
+static std::mutex g_query_lock;
 HOOK(Ctx_FinishCommandList) {
     CALL(Ctx_FinishCommandList);
     TRACE("Finish -> %llx %llx r %llx", a2, a3, r);
@@ -1752,11 +1796,17 @@ HOOK(Ctx_FinishCommandList) {
     c->planes.clear();  // cada lista vuelve a escribir sus constantes; así no queda ningún gemelo ya suelto
     c->ring_open.clear();
     c->fog_fresh.clear();
+    c->fog_cleared.clear();
     if (!c->marks.empty()) {
         std::lock_guard lock(g_mark_lock);
         g_list_marks[l] = std::move(c->marks), c->marks.clear();
     }
-    put(a2, Kind::List, l, false)->counted = std::exchange(c->counted, 0);
+    Twin* lt = put(a2, Kind::List, l, false);
+    lt->counted = std::exchange(c->counted, 0);
+    if (!c->queries.empty()) {
+        std::lock_guard lock(g_query_lock);
+        lt->queries = std::move(c->queries), c->queries.clear();
+    }
     return r;
 }
 static void execute(Ctx* c, u64 list) {
@@ -1765,6 +1815,24 @@ static void execute(Ctx* c, u64 list) {
     if (t && t->kind == Kind::List && t->obj) {
         c->d3d->ExecuteCommandList(static_cast<ID3D11CommandList*>(t->obj), FALSE), c->valid[0] = c->valid[1] = false;
         if (t->counted) c->d3d == g_imm ? void(g_counted += t->counted) : void(c->counted += t->counted);
+        std::vector<EndedQuery> qs;
+        {
+            std::lock_guard lock(g_query_lock);
+            qs = t->queries;
+        }
+        if (!qs.empty()) {
+            if (c->d3d == g_imm) {
+                u32 now = g_presents.load(std::memory_order_relaxed) + 1;
+                for (const EndedQuery& eq : qs)
+                    if (Twin* qt = twin(eq.guest); qt && qt->serial == eq.serial) {
+                        qt->ended.store(now, std::memory_order_release);
+                        u64 cur = qt->submitted_gen.load(std::memory_order_relaxed);
+                        while (cur < eq.gen && !qt->submitted_gen.compare_exchange_weak(cur, eq.gen, std::memory_order_release, std::memory_order_relaxed)) {}
+                    }
+            } else {
+                c->queries.insert(c->queries.end(), qs.begin(), qs.end());
+            }
+        }
         std::lock_guard lock(g_mark_lock);
         if (auto it = g_list_marks.find(t->obj); it != g_list_marks.end()) {
             for (auto& k : it->second) c->marks.push_back(std::move(k));
@@ -1785,7 +1853,7 @@ HOOK(Ctx_ExecuteCommandList) { CALL(Ctx_ExecuteCommandList); flush_maps(c), exec
 static constexpr u32 kOcclusion = 1;  // clase de consulta de CG2; no coincide con D3D11_QUERY a partir de la 5
 static constexpr u32 kPatience = 8;   // fotogramas: después, «visible»
 static constexpr u64 kVisible = 1 << 20;  // píxeles
-static std::atomic<u32> g_answered, g_hidden, g_late;
+static std::atomic<u32> g_answered, g_hidden, g_late, g_unsubmitted;
 static Twin* occlusion(u64 p) {
     Twin* t = twin(p);
     return t && t->kind == Kind::Query && t->obj ? t : nullptr;
@@ -1797,7 +1865,7 @@ HOOK(Dev_CreateQuery) {  // salida, descripción (clase, opciones)
     D3D11_QUERY_DESC d{D3D11_QUERY_OCCLUSION, 0};
     ID3D11Query* q = nullptr;
     if (HRESULT hr = g_dev->CreateQuery(&d, &q); FAILED(hr)) return complain("CreateQuery de visibilidad: %08lx", hr), r;
-    put(*PTR(u64, a1), Kind::Query, q, false);
+    put(*PTR(u64, a1), Kind::Query, q, true);
     return r;
 }
 // #143: entre que un grupo vuelve a verse y el motor se entera pasan unos fotogramas (pide, espera la respuesta y decide), y lo
@@ -1813,7 +1881,12 @@ static GUEST u64 h_group_queries(ARGS) {
 }
 HOOK(Ctx_Begin) {  // estado, consulta
     CALL(Ctx_Begin);
-    if (Twin* t = occlusion(a2)) c->d3d->Begin(static_cast<ID3D11Query*>(t->obj)), t->sent = c->sent, t->lost = c->lost, t->group = t_groups, TRACE("Begin consulta %llx", a2);
+    if (Twin* t = occlusion(a2)) {
+        c->d3d->Begin(static_cast<ID3D11Query*>(t->obj)), t->sent = c->sent, t->lost = c->lost, t->group = t_groups;
+        t->begun.store(g_presents.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+        t->query_gen.fetch_add(1, std::memory_order_acq_rel);
+        TRACE("Begin consulta %llx", a2);
+    }
     return r;
 }
 HOOK(Ctx_End) {
@@ -1821,7 +1894,15 @@ HOOK(Ctx_End) {
     if (Twin* t = occlusion(a2)) {
         c->d3d->End(static_cast<ID3D11Query*>(t->obj));
         t->doubt = g_opt.no_draw || c->lost != t->lost || c->sent == t->sent;
-        t->ended = g_presents + 1;
+        u64 gen = t->query_gen.load(std::memory_order_acquire);
+        // #143: en un contexto diferido, Begin/End no pasan a g_imm hasta ExecuteCommandList; leer antes devolvía S_OK con la
+        // cuenta vieja (a menudo 0 píxeles = tapado) y ocultaba consultas recién grabadas hasta la siguiente vuelta.
+        if (c->d3d == g_imm || !g_opt.query_sync) {
+            t->ended.store(g_presents.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+            t->submitted_gen.store(gen, std::memory_order_release);
+        } else {
+            c->queries.push_back({a2, t->serial, gen});
+        }
         TRACE("End consulta %llx%s", a2, t->doubt ? " dudosa" : "");
     }
     return r;
@@ -1834,7 +1915,17 @@ HOOK(Ctx_GetData) {  // estado, consulta, salida, tamaño, vaciar
         if (a3 && u32(a4) >= sizeof(u64)) *PTR(u64, a3) = kVisible;
         return u64(0);
     };
-    if (!t->ended || t->doubt || g_opt.all_visible || (t->group && g_opt.detail > 1)) return visible();
+    if (t->doubt || g_opt.all_visible || (t->group && g_opt.detail > 1)) return visible();
+    u64 qg = t->query_gen.load(std::memory_order_acquire);
+    if (!qg) return visible();
+    if (g_opt.query_sync && t->submitted_gen.load(std::memory_order_acquire) != qg) {
+        u32 begun = t->begun.load(std::memory_order_acquire);
+        if (begun && g_presents.load(std::memory_order_relaxed) + 1 - begun < kPatience) return g_unsubmitted++, 10;
+        g_late++;
+        return visible();
+    }
+    u32 ended = t->ended.load(std::memory_order_acquire);
+    if (!ended) return visible();
     u64 n = 0;
     HRESULT hr;
     {
@@ -1848,7 +1939,7 @@ HOOK(Ctx_GetData) {  // estado, consulta, salida, tamaño, vaciar
         return 0;
     }
     if (FAILED(hr)) complain("GetData de visibilidad: %08lx", hr);
-    if (g_presents + 1 - t->ended < kPatience) return 10;
+    if (g_presents.load(std::memory_order_relaxed) + 1 - ended < kPatience) return 10;
     g_late++;
     return visible();
 }
@@ -2846,15 +2937,21 @@ void cg2_report(double frames) {
     logf("D3D: memoria de la gráfica: %llu MB de %llu; compartida, %llu MB", local.CurrentUsage >> 20, local.Budget >> 20, shared.CurrentUsage >> 20);
     logf("D3D: %.0f dibujos por fotograma, %.0f saltados; %zu gemelos; %u shaders sin traducir; dispositivo %08lx", draws / std::max(frames, 1.0),
          skipped / std::max(frames, 1.0), size_t(g_live), g_missing.load(), g_dev->GetDeviceRemovedReason());
-    logf("D3D: visibilidad: %.1f respuestas por fotograma, %.1f tapadas, %u tardías", g_answered.exchange(0) / std::max(frames, 1.0),
-         g_hidden.exchange(0) / std::max(frames, 1.0), g_late.exchange(0));
+    logf("D3D: visibilidad: %.1f respuestas por fotograma, %.1f tapadas, %.1f aún en lista, %u tardías", g_answered.exchange(0) / std::max(frames, 1.0),
+         g_hidden.exchange(0) / std::max(frames, 1.0), g_unsubmitted.exchange(0) / std::max(frames, 1.0), g_late.exchange(0));
     detail_report(frames);
     if (u32 sky = g_sky_dropped.exchange(0)) logf("D3D: cielo quitado del reflejo plano (#54): %.1f dibujos por fotograma", sky / std::max(frames, 1.0));
-    if (u32 lists = g_ring_lists.exchange(0)) logf("D3D: anillos en listas diferidas (#54): %.1f por fotograma, %.1f sin descartar al empezar%s", lists / std::max(frames, 1.0),
-                                                  g_ring_cold.exchange(0) / std::max(frames, 1.0), g_opt.ring_discard ? " (--ring-discard: descartados)" : "");
+    if (u32 lists = g_ring_lists.exchange(0))
+        logf("D3D: anillos en listas diferidas (#54, #143): %.1f por fotograma, %.1f sin descartar al empezar, %.1f rescatados%s",
+             lists / std::max(frames, 1.0), g_ring_cold.exchange(0) / std::max(frames, 1.0), g_ring_rescued.exchange(0) / std::max(frames, 1.0),
+             g_opt.ring_discard ? " (--ring-discard: descartados)" : "");
+    if (u32 m3 = g_map3_rescued.exchange(0)) logf("D3D: Map(WRITE_DISCARD) directos sin h_rename (#143): %.1f por fotograma", m3 / std::max(frames, 1.0));
     if (u32 drop = g_targets_dropped.exchange(0)) logf("D3D: destinos sin escribir quitados (#62): %.1f dibujos por fotograma", drop / std::max(frames, 1.0));
     if (u32 water = g_water_nudged.exchange(0)) logf("D3D: agua adelantada %d unidades (#54): %.1f dibujos por fotograma", g_opt.water_bias, water / std::max(frames, 1.0));
-    if (u32 fog = g_fog_draws.exchange(0)) logf("D3D: niebla con la profundidad del agua (#54): %.1f dibujos y %.1f copias por fotograma", fog / std::max(frames, 1.0), g_fog_refreshed.exchange(0) / std::max(frames, 1.0));
+    u32 fog_d = g_fog_draws.exchange(0), fog_p = g_fog_protected.exchange(0);
+    if (fog_d || fog_p)
+        logf("D3D: niebla con la profundidad del agua (#54, #143): %.1f dibujos, %.1f copias y %.1f protegidos tras ClearDSV por fotograma",
+             fog_d / std::max(frames, 1.0), g_fog_refreshed.exchange(0) / std::max(frames, 1.0), fog_p / std::max(frames, 1.0));
     u64 t5 = process_time_us();
     logf("D3D: informe en %.1f ms: lecturas de la GPU %.1f, cuentas %.1f, gemelos %.1f (%zu entradas; candado %.2f seguido como mucho%s), repaso %.1f, resto %.1f",
          (t5 - t0) / 1e3, (t1 - t0) / 1e3, (t2 - t1) / 1e3, (t3 - t2) / 1e3, entries, longest / 1e3, whole ? "" : ", sin terminar", (t4 - t3) / 1e3, (t5 - t4) / 1e3);
