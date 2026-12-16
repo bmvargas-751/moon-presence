@@ -14,6 +14,8 @@
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace {
 constexpr u64 kRendMan = 0x5540298;
@@ -80,7 +82,7 @@ GUEST void spy_state(u64, u64* regs) {
 // Personajes (#143). Cada suelo tiene dos listas de grupos: los que se cargan (+0x38 de la zona) y los que se ven (+0x18). El reparto
 // (0x801915320) cruza la segunda con los del personaje (+0x218) y apunta el resultado en el bit 3 de +0x1E1. Al pisar un suelo que
 // carga a uno pero no lo lista como visible, desaparece de golpe aunque esté delante, y además se actualiza 1 de cada 30 fotogramas.
-// Con el detalle subido, todo lo cargado cuenta como visible. Esa lista se escribe en cada fotograma.
+// Con el detalle subido, lo cargado cuenta como visible hasta kShareFar. Esa lista se escribe en cada fotograma.
 Fn o_chrs;
 struct ChrSeen {
     u32 state;  // estado y, en el bit 8, si se ve
@@ -95,11 +97,48 @@ const float* chr_pos(u64 chr) {  // la misma cadena que sigue el juego al ordena
     return reinterpret_cast<const float*>(p + 0x1E0);
 }
 // 0x8019172b0 corre dentro del reparto, justo antes de usar la lista de los que se ven; más pronto no sirve: se vuelve a escribir.
+// Solo hasta kShareFar: a quien está cargado y más cerca se le suman los grupos visibles del suelo mientras dura el reparto, y
+// 0x80191c7c0, que ordena el resultado y solo se usa ahí, se los quita. Sale a kShareFar y se oculta a kShareOut, para que no parpadee en el límite.
+constexpr float kShareFar = 60, kShareOut = 65;
+struct Shared {
+    u64 chr, groups[4];
+};
+std::vector<Shared> g_shared;
+std::unordered_set<u64> g_near;
 GUEST void spy_share(u64, u64* regs) {
-    const u64 man = regs[0];
-    for (int m = 0; m < at<int>(man, 0x278); m++)
-        if (const u64 zone = at<u64>(man, 0x290 + m * 0x18))
-            for (int k = 0; k < 4; k++) at<u64>(zone, 0x18 + k * 8) |= at<u64>(zone, 0x38 + k * 8);
+    const u64 man = regs[0], player = at<u64>(man, 0x60);
+    const float* me = player ? chr_pos(player) : nullptr;
+    g_shared.clear();
+    if (!me) return;
+    std::unordered_set<u64> near_;
+    for (int m = 0; m < at<int>(man, 0x278); m++) {
+        const u64 list = at<u64>(man, 0x280 + m * 0x18), zone = at<u64>(man, 0x290 + m * 0x18);
+        if (!list || !zone) continue;
+        for (int i = 0; i < at<int>(list, 0); i++) {
+            const u64 chr = at<u64>(at<u64>(list, 8), i * 0x38);
+            if (!chr || chr == player) continue;
+            Shared was{chr, {}};
+            u64 seen = 0, loaded = 0;
+            for (int k = 0; k < 4; k++) {
+                was.groups[k] = at<u64>(chr, 0x218 + k * 8);
+                seen |= was.groups[k] & at<u64>(zone, 0x18 + k * 8), loaded |= was.groups[k] & at<u64>(zone, 0x38 + k * 8);
+            }
+            const float* p = loaded ? chr_pos(chr) : nullptr;
+            if (!p) continue;
+            const float d[3] = {p[0] - me[0], p[1] - me[1], p[2] - me[2]}, limit = g_near.count(chr) ? kShareOut : kShareFar;
+            if (!(d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < limit * limit)) continue;
+            near_.insert(chr);
+            if (seen) continue;
+            g_shared.push_back(was);
+            for (int k = 0; k < 4; k++) at<u64>(chr, 0x218 + k * 8) |= at<u64>(zone, 0x18 + k * 8);
+        }
+    }
+    g_near.swap(near_);
+}
+GUEST void spy_unshare(u64, u64*) {
+    for (const Shared& s : g_shared)
+        for (int k = 0; k < 4; k++) at<u64>(s.chr, 0x218 + k * 8) = s.groups[k];
+    g_shared.clear();
 }
 GUEST u64 h_chrs(ARGS) {
     const u64 r = o_chrs(PASS);
@@ -157,7 +196,7 @@ GUEST void spy_logos(u64, u64*) {
 void detail_install() {
     g_base = u64(module_by_id(1)->base);
     o_update = reinterpret_cast<Fn>(hook_function(0x1D41D60, reinterpret_cast<void*>(h_update)));
-    if (g_opt.detail > 1) hook_spy(0x19172B0, spy_share, 0);
+    if (g_opt.detail > 1) hook_spy(0x19172B0, spy_share, 0), hook_spy(0x191C7C0, spy_unshare, 0);
     if (g_opt.lod_log) {
         o_chrs = reinterpret_cast<Fn>(hook_function(0x19192A0, reinterpret_cast<void*>(h_chrs)));
         o_level = reinterpret_cast<Fn>(hook_function(0x1D42EF0, reinterpret_cast<void*>(h_level)));
