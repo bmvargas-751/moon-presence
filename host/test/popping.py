@@ -29,14 +29,14 @@ def shot(name):
     Image.open(m.OUT + "/live.bmp").convert("RGB").resize((1280, 720)).save(f"{m.OUT}/popping/{name}.png")
 
 
-def moves(since):  # cambios de nivel desde ese segundo, sin 2-0: ahí están los modelos recién creados, que nacen en el nivel 2
+def moves(since):  # cambios de nivel a la vista desde ese segundo; los modelos que acaban de aparecer van aparte en el registro
     total = {}
     for line in open(m.OUT + "/run.log", encoding="utf-8", errors="replace"):
         if "cambios de nivel:" in line and float(line.split()[0]) > since:
-            for pair in line.split("nivel:")[1].split(","):
+            for pair in line.split("nivel:")[1].split(";")[0].split(","):
                 kind, n = pair.split()
                 total[kind] = total.get(kind, 0) + int(n)
-    return sum(n for kind, n in total.items() if kind != "2-0"), total
+    return sum(total.values()), total
 
 
 def main(table, wanted):
