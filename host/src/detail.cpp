@@ -11,8 +11,11 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace {
 constexpr u64 kRendMan = 0x5540298;
@@ -76,6 +79,102 @@ GUEST void spy_state(u64, u64* regs) {
     const u32 state = u32(regs[1]);
     if (state < 4) g_states[state]++;
 }
+// Personajes (#143). Cada suelo tiene dos listas de grupos: los que se cargan (+0x38 de la zona) y los que se ven (+0x18). El reparto
+// (0x801915320) cruza la segunda con los del personaje (+0x218) y apunta el resultado en el bit 3 de +0x1E1. Al pisar un suelo que
+// carga a uno pero no lo lista como visible, desaparece de golpe aunque esté delante, y además se actualiza 1 de cada 30 fotogramas.
+// Con el detalle subido, lo cargado cuenta como visible hasta kShareFar. Esa lista se escribe en cada fotograma.
+Fn o_chrs;
+struct ChrSeen {
+    u32 state;  // estado y, en el bit 8, si se ve
+    u32 at;
+};
+std::unordered_map<u64, ChrSeen> g_chrs;
+template <class T> T& at(u64 p, u64 off) { return *reinterpret_cast<T*>(p + off); }
+const float* chr_pos(u64 chr) {  // la misma cadena que sigue el juego al ordenarlos por distancia
+    u64 p = chr;
+    for (u64 off : {0x58, 0x8, 0x3B0, 0x68})
+        if (!(p = at<u64>(p, off))) return nullptr;
+    return reinterpret_cast<const float*>(p + 0x1E0);
+}
+// 0x8019172b0 corre dentro del reparto, justo antes de usar la lista de los que se ven; más pronto no sirve: se vuelve a escribir.
+// Solo hasta kShareFar: a quien está cargado y más cerca se le suman los grupos visibles del suelo mientras dura el reparto, y
+// 0x80191c7c0, que ordena el resultado y solo se usa ahí, se los quita. Sale a kShareFar y se oculta a kShareOut, para que no parpadee en el límite.
+constexpr float kShareFar = 60, kShareOut = 65;
+struct Shared {
+    u64 chr, groups[4];
+};
+std::vector<Shared> g_shared;
+std::unordered_set<u64> g_near;
+GUEST void spy_share(u64, u64* regs) {
+    const u64 man = regs[0], player = at<u64>(man, 0x60);
+    const float* me = player ? chr_pos(player) : nullptr;
+    g_shared.clear();
+    if (!me) return;
+    std::unordered_set<u64> near_;
+    for (int m = 0; m < at<int>(man, 0x278); m++) {
+        const u64 list = at<u64>(man, 0x280 + m * 0x18), zone = at<u64>(man, 0x290 + m * 0x18);
+        if (!list || !zone) continue;
+        for (int i = 0; i < at<int>(list, 0); i++) {
+            const u64 chr = at<u64>(at<u64>(list, 8), i * 0x38);
+            if (!chr || chr == player) continue;
+            Shared was{chr, {}};
+            u64 seen = 0, loaded = 0;
+            for (int k = 0; k < 4; k++) {
+                was.groups[k] = at<u64>(chr, 0x218 + k * 8);
+                seen |= was.groups[k] & at<u64>(zone, 0x18 + k * 8), loaded |= was.groups[k] & at<u64>(zone, 0x38 + k * 8);
+            }
+            const float* p = loaded ? chr_pos(chr) : nullptr;
+            if (!p) continue;
+            const float d[3] = {p[0] - me[0], p[1] - me[1], p[2] - me[2]}, limit = g_near.count(chr) ? kShareOut : kShareFar;
+            if (!(d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < limit * limit)) continue;
+            near_.insert(chr);
+            if (seen) continue;
+            g_shared.push_back(was);
+            for (int k = 0; k < 4; k++) at<u64>(chr, 0x218 + k * 8) |= at<u64>(zone, 0x18 + k * 8);
+        }
+    }
+    g_near.swap(near_);
+}
+GUEST void spy_unshare(u64, u64*) {
+    for (const Shared& s : g_shared)
+        for (int k = 0; k < 4; k++) at<u64>(s.chr, 0x218 + k * 8) = s.groups[k];
+    g_shared.clear();
+}
+GUEST u64 h_chrs(ARGS) {
+    const u64 r = o_chrs(PASS);
+    static u32 ticks;
+    ticks++;
+    const u64 player = at<u64>(a0, 0x60);
+    const float* me = player ? chr_pos(player) : nullptr;
+    if (!me) return r;
+    static u32 zones[0x30][8];
+    for (int m = 0; m < at<int>(a0, 0x278); m++) {
+        const u64 list = at<u64>(a0, 0x280 + m * 0x18), zone = at<u64>(a0, 0x290 + m * 0x18);
+        if (!list || !zone) continue;
+        u32* zone_was = zones[std::min(m, 0x2F)];
+        if (memcmp(zone_was, reinterpret_cast<void*>(zone + 0x18), 32)) {
+            memcpy(zone_was, reinterpret_cast<void*>(zone + 0x18), 32);
+            char text[160];
+            int n = 0;
+            for (u64 off : {0x18, 0x38, 0x58, 0x78, 0x98})
+                n += snprintf(text + n, sizeof text - n, " +%02llx", (unsigned long long)off), n += snprintf(text + n, sizeof text - n, " %08x.%08x.%08x", at<u32>(zone, off), at<u32>(zone, off + 4), at<u32>(zone, off + 12));
+            logf("zona (mapa %d):%s en %.2f %.2f %.2f", m, text, me[0], me[1], me[2]);
+        }
+        for (int i = 0; i < at<int>(list, 0); i++) {
+            const u64 chr = at<u64>(at<u64>(list, 8), i * 0x38);
+            if (!chr || chr == player) continue;
+            const u32 now = at<u32>(at<u64>(chr, 0x18), 0x14) | (at<u8>(chr, 0x1E1) & 8 ? 0x100 : 0);
+            auto [it, added] = g_chrs.try_emplace(chr, ChrSeen{now, ticks});
+            if (added || it->second.state == now) continue;
+            const float* p = chr_pos(chr);
+            const float d[3] = {p ? p[0] - me[0] : 0, p ? p[1] - me[1] : 0, p ? p[2] - me[2] : 0};
+            logf("personaje %llx (mapa %d, n.º %d): %03x -> %03x, nivel %d, a %.1f m, grupos %08x %08x %08x %08x, en %.1f %.1f %.1f, tras %u", (unsigned long long)chr, m, i, it->second.state, now, at<int>(chr, 0xE4),
+                 std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), at<u32>(chr, 0x218), at<u32>(chr, 0x21C), at<u32>(chr, 0x220), at<u32>(chr, 0x224), p ? p[0] : 0, p ? p[1] : 0, p ? p[2] : 0, ticks - it->second.at);
+            it->second = {now, ticks};
+        }
+    }
+    return r;
+}
 // 0x801587070: cada pieza del mapa guarda en +0x188 qué texturas tiene pedidas; el bit 0, las grandes.
 GUEST void spy_textures(u64, u64* regs) {
     const u32 want = *reinterpret_cast<u32*>(regs[0] + 0x188);
@@ -97,7 +196,9 @@ GUEST void spy_logos(u64, u64*) {
 void detail_install() {
     g_base = u64(module_by_id(1)->base);
     o_update = reinterpret_cast<Fn>(hook_function(0x1D41D60, reinterpret_cast<void*>(h_update)));
+    if (g_opt.detail > 1) hook_spy(0x19172B0, spy_share, 0), hook_spy(0x191C7C0, spy_unshare, 0);
     if (g_opt.lod_log) {
+        o_chrs = reinterpret_cast<Fn>(hook_function(0x19192A0, reinterpret_cast<void*>(h_chrs)));
         o_level = reinterpret_cast<Fn>(hook_function(0x1D42EF0, reinterpret_cast<void*>(h_level)));
         hook_spy(0x1587070, spy_textures, 0);
         hook_spy(0x1587ED0, spy_state, 0);
