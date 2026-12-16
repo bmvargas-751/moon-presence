@@ -127,6 +127,8 @@ struct Options {
     int detail = 1;                 // detalle a distancia (#143): por cuánto se alejan los cambios de nivel de los modelos; 1, como en PS4
     bool skip_logos = false;        // sin los logos del arranque (#142)
     bool updates = true;            // avisar de versiones nuevas (#93)
+    std::string online;             // #66: servidor HTTP para el modo en línea experimental («trace» o «http://host:puerto»); vacío: sin conexión
+    std::string online_name = "Cazador";  // #66: nombre local de jugador para sceNpGetOnlineId
     std::string version = THD_VERSION;  // de setup/Cargo.toml; --version-as la cambia para probar el aviso
     int next_height = 0;            // la resolución elegida en el menú, sin confirmar: al confirmarla, el juego se reinicia con ella (#77)
 };
