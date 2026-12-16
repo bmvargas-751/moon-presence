@@ -81,6 +81,7 @@ struct Options {
     bool counts = false;       // depuración: valor de cada contador de partículas en cada paso, a out/counts.txt
     bool twins = false;        // depuración: al cerrar, los gemelos vivos a out/twins.tsv
     bool census = false;       // depuración: cada 60 s, la memoria del host por tamaños a out/census-N.tsv
+    bool show_loaded = false;       // --show-loaded: enseñar también las piezas del mapa cargadas y ocultas (prueba, #143)
     bool lod_log = false;      // depuración: cuántos modelos cambian de nivel de detalle, en el registro cada 10 s (#143)
     bool shots = false;        // depuración: una captura entera cada 300 fotogramas, a out/shotN.bmp (a 4K, 32 MB cada una)
     bool hitches = false;      // depuración: en cada fotograma de más de 60 ms, dónde estaba el hilo que presenta
