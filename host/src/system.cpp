@@ -6,9 +6,6 @@
 // Funciones que solo tienen que decir «bien».
 static GUEST int ok0() { return 0; }
 #define OK(name) static HostSymbol reg_##name(#name, reinterpret_cast<void*>(&ok0))
-// Servicios en línea: el usuario no ha iniciado sesión en PSN.
-static GUEST int signed_out() { return int(0x80550006); }
-#define OFFLINE(name) static HostSymbol reg_##name(#name, reinterpret_cast<void*>(&signed_out))
 
 // ---- Módulos y mapa del disco
 HLE(int, sceSysmoduleLoadModule, (u32 id)) { logf("módulo del sistema %#x: dado por cargado", id); return 0; }
@@ -305,73 +302,7 @@ HLE(int, sceNpTrophyCreateHandle, (int* h)) { *h = 1; return 0; }
 OK(sceNpTrophyRegisterContext);
 HLE(int, sceNpTrophyUnlockTrophy, (int, int, int id, int* platinum)) { logf("trofeo %d", id); if (platinum) *platinum = -1; return 0; }
 
-// ---- Red y PSN: sin conexión
-static int g_net_errno;
-HLE(int*, sceNetErrnoLoc, ()) { return &g_net_errno; }
-OK(sceNetInit);
-OK(sceNetTerm);
-OK(sceNetPoolDestroy);
-HLE(int, sceNetPoolCreate, (const char*, int, int)) { return 1; }
-HLE(u32, sceNetHtonl, (u32 v)) { return __builtin_bswap32(v); }
-HLE(u16, sceNetHtons, (u16 v)) { return __builtin_bswap16(v); }
-HLE_ALIAS(sceNetNtohl, sceNetHtonl);
-HLE_ALIAS(sceNetNtohs, sceNetHtons);
-HLE(int, sceNetCtlGetState, (int* st)) { *st = 0; return 0; }
-HLE(int, sceNetCtlGetInfo, (int, void*)) { return int(0x80412108); }  // sin conexión
-HLE(int, sceNetCtlGetNatInfo, (void*)) { return int(0x80412108); }
-HLE(int, sceNetCtlRegisterCallback, (void*, void*, int* id)) { if (id) *id = 1; return 0; }
-OK(sceNetCtlUnregisterCallback);
-OK(sceNetCtlCheckCallback);
-HLE(int, sceSslInit, (u64)) { return 1; }
-OK(sceSslTerm);
-HLE(int, sceHttpInit, (int, int, u64)) { return 1; }
-OK(sceHttpTerm);
-HLE(int, sceHttpCreateTemplate, (int, const char*, int, int)) { return 1; }
-OK(sceHttpDeleteTemplate);
-OK(sceHttpsEnableOption);
-OK(sceHttpsDisableOption);
-OK(sceHttpSetNonblock);
-OK(sceHttpSetConnectTimeOut);
-OK(sceNpSetNpTitleId);
-OK(sceNpSetContentRestriction);
-OK(sceNpCheckCallback);
-OK(sceNpRegisterStateCallback);
-OK(sceNpUnregisterStateCallback);
-OK(sceNpRegisterPlusEventCallback);
-OK(sceNpUnregisterPlusEventCallback);
-OK(sceNpRegisterGamePresenceCallback);
-HLE(int, sceNpGetState, (int, int* st)) { *st = 1; return 0; }  // sesión cerrada
-OFFLINE(sceNpGetNpId);
-OFFLINE(sceNpGetOnlineId);
-OFFLINE(sceNpCheckNpAvailability);
-OFFLINE(sceNpCheckPlus);
-OFFLINE(sceNpGetParentalControlInfo);
-OFFLINE(sceNpGetGamePresenceStatus);
-OFFLINE(sceNpCreateAsyncRequest);
-OFFLINE(sceNpScoreCreateNpTitleCtx);
-OFFLINE(sceNpLookupCreateTitleCtx);
-OFFLINE(sceNpAuthCreateAsyncRequest);
-OFFLINE(sceNpWebApiCreateContext);
-OFFLINE(sceNpMatching2CreateContext);
-OFFLINE(sceNpSignalingCreateContext);
-OK(sceNpMatching2Initialize);
-OK(sceNpMatching2Terminate);
-OK(sceNpSignalingInitialize);
-OK(sceNpSignalingTerminate);
-HLE(int, sceNpWebApiInitialize, (int, u64)) { return 1; }
-OK(sceNpWebApiTerminate);
-HLE(int, sceHttpCreateEpoll, (int, u64* h)) { *h = 1; return 0; }
-OK(sceHttpDestroyEpoll);
-OK(sceHttpAddRequestHeader);
-
-// Esperas de red: nunca llega nada. Se respeta el plazo para no dar vueltas en vacío.
-HLE(int, sceHttpWaitRequest, (u64, void*, int, i32 us)) { if (us) sleep_us(us < 0 ? 100000 : std::min(us, 100000)); return 0; }
-OK(sceHttpAbortWaitRequest);
-HLE(int, sceNetEpollCreate, (const char*, int)) { return 1; }
-HLE(int, sceNetEpollWait, (int, void*, int, i32 us)) { if (us) sleep_us(us < 0 ? 100000 : std::min(us, 100000)); return 0; }
-OK(sceNetEpollControl);
-OK(sceNetEpollDestroy);
-OK(sceNetEpollAbort);
+// Red, PSN y HTTP (#66): online.cpp
 // Teclado en pantalla: ime.cpp
 
 // Vídeos: movie.cpp

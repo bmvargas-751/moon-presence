@@ -167,6 +167,8 @@ static const Option kOptions[] = {
     {L"--buttons", Arg::Text, "auto|xbox|ps4", "iconos de botones (#64): auto (según el mando), xbox o ps4", [](auto& v) {
          g_opt.buttons = v == L"auto" ? 0 : v == L"xbox" ? 1 : v == L"ps4" ? 2 : (fatal("--buttons: auto, xbox o ps4"), 0);
      }},
+    {L"--online", Arg::Text, "URL|trace", "modo en línea experimental (#66): «trace» o «http://host:puerto» para <gameurl> y api_*", [](auto& v) { g_opt.online = narrow(v); }},
+    {L"--online-name", Arg::Text, "NOMBRE", "nombre local de jugador para sceNpGetOnlineId con --online (#66)", [](auto& v) { g_opt.online_name = narrow(v); }},
     {L"--monitor", Arg::Int, "N", "dónde se abre la ventana: 1, el principal; 2…, los demás de izquierda a derecha", [](auto& v) { g_opt.monitor = whole(v); }},
     {L"--mute", Arg::Flag, nullptr, "sin sonido por los altavoces", [](auto&) { g_opt.mute = true; }},
     {L"--wav", Arg::Flag, nullptr, "guarda lo que suena en OUT\\audio.wav", [](auto&) { g_opt.wav = true; }},
@@ -217,6 +219,10 @@ static const Option kOptions[] = {
     {L"--water-bias", Arg::Int, "N", "unidades de profundidad que se adelanta el agua pegada al suelo (rodeo del #54; 0 lo quita)", [](auto& v) { g_opt.water_bias = std::clamp(whole(v), 0, 127); }},
     {L"--reflect-sky", Arg::Flag, nullptr, "el cielo vuelve al reflejo plano del agua (sin la opción, no se dibuja: rodeo del #54)", [](auto&) { g_opt.no_reflect_sky = false; }},
     {L"--no-fog-depth", Arg::Flag, nullptr, "la niebla se desvanece contra la copia de la profundidad del juego, sin el agua, y se corta en recto sobre ella (sin la opción, rodeo del #54)", [](auto&) { g_opt.fog_depth = false; }},
+    {L"--no-query-sync", Arg::Flag, nullptr, "lee las consultas de visibilidad antes de ExecuteCommandList, como antes (#143)", [](auto&) { g_opt.query_sync = false; }},
+    {L"--no-ring-cold-fix", Arg::Flag, nullptr, "deja fallar el primer Map sin descarte de un anillo en listas diferidas (#143)", [](auto&) { g_opt.ring_cold_fix = false; }},
+    {L"--no-fog-clear-fix", Arg::Flag, nullptr, "permite que fog_depth copie la profundidad recién limpiada con ClearDSV (#143)", [](auto&) { g_opt.fog_clear_fix = false; }},
+    {L"--no-mip-smooth", Arg::Flag, nullptr, "mantiene mip por punto y sesgo positivo en muestreadores secundarios con anisótropo (#143)", [](auto&) { g_opt.mip_smooth = false; }},
     {L"--yebis-bb", Arg::Flag, nullptr, "posproceso solo con los shaders de BB traducidos (yebis-only.pak), sin los de DS3 PC (#93)", [](auto&) { g_opt.yebis_bb = true; }},
     {L"--version-as", Arg::Text, "X.Y.Z", "pruebas: como si esta fuera esa versión, para ver el aviso de versión nueva (#93)", [](auto& v) { g_opt.version = narrow(v); }},
     {L"--yebis-off", Arg::Text, "RVA:N,…", "pruebas: pone a 0 el argumento N de esas funciones de YEBIS", [](auto& v) { g_opt.yebis_off = v; }},

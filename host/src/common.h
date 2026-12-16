@@ -74,6 +74,10 @@ struct Options {
     bool all_visible = false;  // depuración: las consultas de visibilidad siempre dicen «visible»
     bool idle_targets = true;     // sin los destinos a los que el PS no escribe, como GCN (#54, #62); --all-targets los pone
     bool ring_discard = false;    // prueba del #54: descartar cada anillo la primera vez que lo escribe una lista diferida
+    bool ring_cold_fix = true;    // #143: en lista diferida sin descarte previo, descartar copiando [0..to) en vez de fallar en Map
+    bool query_sync = true;       // #143: no leer en g_imm una consulta diferida hasta que ExecuteCommandList la envíe
+    bool fog_clear_fix = true;    // #143: tras ClearDepthStencilView no pisar la copia de profundidad de escena con vacío
+    bool mip_smooth = true;       // #143: con anisótropo > 1, suavizar también muestreadores con cadena de mips por punto o sesgo > 0
     int water_bias = 16;          // rodeo del #54: unidades de profundidad que se adelanta el agua pegada al suelo (de 0 a 127; con 2 aún parpadea)
     bool no_reflect_sky = true;   // rodeo del #54: sin cielo en el reflejo plano del agua; --reflect-sky lo devuelve
     bool fog_depth = true;        // rodeo del #54: la niebla se desvanece también contra el agua; --no-fog-depth lo quita
@@ -123,6 +127,8 @@ struct Options {
     int detail = 1;                 // detalle a distancia (#143): por cuánto se alejan los cambios de nivel de los modelos; 1, como en PS4
     bool skip_logos = false;        // sin los logos del arranque (#142)
     bool updates = true;            // avisar de versiones nuevas (#93)
+    std::string online;             // #66: servidor HTTP para el modo en línea experimental («trace» o «http://host:puerto»); vacío: sin conexión
+    std::string online_name = "Cazador";  // #66: nombre local de jugador para sceNpGetOnlineId
     std::string version = THD_VERSION;  // de setup/Cargo.toml; --version-as la cambia para probar el aviso
     int next_height = 0;            // la resolución elegida en el menú, sin confirmar: al confirmarla, el juego se reinicia con ella (#77)
 };
