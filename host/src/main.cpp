@@ -160,7 +160,6 @@ static const Option kOptions[] = {
          g_opt.detail = whole(v) == 1 || whole(v) == 2 || whole(v) == 4 || whole(v) == 8 ? whole(v) : (fatal("--detail: 1, 2, 4 u 8"), 1);
      }},
     {L"--skip-logos", Arg::Flag, nullptr, "sin los logos del arranque (#142)", [](auto&) { g_opt.skip_logos = true; }},
-    {L"--show-loaded", Arg::Flag, nullptr, "enseña las piezas del mapa que el juego tiene cargadas y ocultas para la zona siguiente (prueba, #143)", [](auto&) { g_opt.show_loaded = true; }},
     {L"--lod-log", Arg::Flag, nullptr, "cada 10 s, cuántos modelos cambian de nivel de detalle (#143)", [](auto&) { g_opt.lod_log = true; }},
     {L"--overlay", Arg::Int, "N", "panel de depuración (#73, #88): 0, no; 1, fps; 2, completo (izq.); 3, completo (der.)", [](auto& v) {
          g_opt.overlay = whole(v) >= 0 && whole(v) <= 3 ? whole(v) : (fatal("--overlay: 0, 1, 2 o 3"), 0);

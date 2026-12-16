@@ -75,7 +75,6 @@ std::atomic<u32> g_states[4];
 GUEST void spy_state(u64, u64* regs) {
     const u32 state = u32(regs[1]);
     if (state < 4) g_states[state]++;
-    if (state == 1 && g_opt.show_loaded) regs[1] = 2;
 }
 // 0x801587070: cada pieza del mapa guarda en +0x188 qué texturas tiene pedidas; el bit 0, las grandes.
 GUEST void spy_textures(u64, u64* regs) {
@@ -101,8 +100,8 @@ void detail_install() {
     if (g_opt.lod_log) {
         o_level = reinterpret_cast<Fn>(hook_function(0x1D42EF0, reinterpret_cast<void*>(h_level)));
         hook_spy(0x1587070, spy_textures, 0);
+        hook_spy(0x1587ED0, spy_state, 0);
     }
-    if (g_opt.lod_log || g_opt.show_loaded) hook_spy(0x1587ED0, spy_state, 0);
     hook_spy(0x195AAE0, spy_logos, 0);
 }
 void detail_report(double frames) {  // con la salud, cada 10 s
