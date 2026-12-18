@@ -160,7 +160,6 @@ void savedata_exit(const char* why, const std::wstring& run = L"");  // savedata
 void update_start();                   // update.cpp (#93): pregunta una vez, en un hilo, por la última versión
 std::string update_version();          // la nueva que hay; vacía, ninguna
 bool update_offer();                   // antes de cargar el juego: true si hay una nueva y la ofrece Setup.exe, y entonces no se sigue (#124)
-void update_run();                     // cierra el juego y abre Setup.exe --update
 bool savedata_frozen();                // savedata.cpp: true si las escrituras van a una copia temporal en OUT (#76)
 void savedata_set_frozen(bool freeze);
 void savedata_auto_freeze();           // congela al tocar estado en --play, salvo que el usuario lo haya apagado

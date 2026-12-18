@@ -217,6 +217,35 @@ pub fn latest() -> Result<Release, String> {
     release_from(&String::from_utf8_lossy(&body))
 }
 
+/// La versión que ya vio el juego, o la última si no se sabe. `releases/latest` de la API tarda un rato en enterarse de una
+/// versión recién publicada, mientras github.com, al que pregunta el juego, ya la da: con la 0.5.7, el aviso del juego abría
+/// esta ventana, aquí salía «ya tienes la última» y el jugador tenía que volver a pedirla desde el menú. Por eso se pide la
+/// versión exacta por su etiqueta y, si GitHub aún no la da, se vuelve a preguntar unos segundos.
+#[cfg(windows)]
+pub fn release(wanted: Option<&str>, wait: &mut dyn FnMut(u32)) -> Result<Release, String> {
+    let Some(v) = wanted.filter(|v| parse(v).is_some()) else { return latest() };
+    let v = v.trim_start_matches('v');
+    let mut last = String::new();
+    for attempt in 0..8 {
+        if attempt > 0 {
+            wait(attempt);
+            std::thread::sleep(std::time::Duration::from_secs(4));
+        }
+        for repo in [REPO, LEGACY_REPO] {
+            match get(&format!("https://api.github.com/repos/{repo}/releases/tags/{v}"), 4 << 20, &mut |_| ()).and_then(|b| release_from(&String::from_utf8_lossy(&b))) {
+                Ok(r) => return Ok(r),
+                Err(e) => last = e,
+            }
+        }
+        if let Ok(r) = latest() {
+            if !newer(v, &r.version) {
+                return Ok(r);
+            }
+        }
+    }
+    Err(format!("GitHub todavía no da la versión {v} ({last}): prueba en un minuto"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,6 +293,11 @@ mod tests {
         assert_eq!(last, r.size);
         assert!(get(&r.url, r.size - 1, &mut |_| ()).is_err());
         assert!(get(&format!("https://github.com/{REPO}/no-existe"), 1 << 20, &mut |_| ()).unwrap_err().contains("versión"));
+        // la versión exacta que ofreció el juego, por su etiqueta
+        let tagged = release(Some("0.5.7"), &mut |_| panic!("la 0.5.7 ya está publicada")).unwrap();
+        assert_eq!(tagged.version, "0.5.7");
+        assert!(tagged.url.ends_with("/0.5.7/Setup.exe"));
+        assert_eq!(release(None, &mut |_| ()).unwrap().version, r.version);
     }
 
     #[test]

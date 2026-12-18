@@ -1,10 +1,10 @@
 // Versiones nuevas (#93), solo en lo instalado con Setup.exe. El juego pregunta una vez al abrirse cuál es la última
-// publicada. Si hay una, la ofrece antes de cargarse («Setup.exe --offer», #124) y, si se dice que no, queda el aviso del
-// menú («Setup.exe --update»). Descargar, comprobar y cambiar archivos lo hace ese programa (setup/src/update.rs), nunca el juego.
+// publicada. Si hay una, la ofrece antes de cargarse («Setup.exe --offer», #124): ese es el único aviso. Dentro del juego
+// ya no hay otro: repetía la misma pregunta y, al aceptarla, cerraba el juego para volver a abrirlo. Descargar, comprobar
+// y cambiar archivos lo hace ese programa (setup/src/update.rs), nunca el juego.
 #include "common.h"
 
 #include <mutex>
-#include <shellapi.h>
 #include <winhttp.h>
 
 namespace {
@@ -89,7 +89,7 @@ bool update_offer() {
     update_start();
     // MP_NO_OFFER (y THD_NO_OFFER por compatibilidad) la pone el lanzador al abrir el juego: ya se ha preguntado.
     if (!g_asking || GetEnvironmentVariableW(L"MP_NO_OFFER", nullptr, 0) || GetEnvironmentVariableW(L"THD_NO_OFFER", nullptr, 0)) return false;
-    WaitForSingleObject(g_asking, 2500);  // GitHub contesta en unas décimas; si tarda más, se juega y queda el aviso del menú
+    WaitForSingleObject(g_asking, 2500);  // GitHub contesta en unas décimas; si tarda más, se juega y se ofrece la próxima vez
     const std::string v = update_version();
     std::wstring line = setup();
     if (v.empty() || line.empty()) return false;
@@ -106,16 +106,4 @@ bool update_offer() {
 std::string update_version() {
     std::lock_guard lock(g_lock);
     return g_new;
-}
-
-void update_run() {
-    static std::wstring line;
-    line = setup();
-    if (line.empty()) {  // sin él no se puede cambiar nada: que lo baje a mano
-        logf("versión: falta Setup.exe junto al juego; se abre la página de descargas");
-        ShellExecuteW(nullptr, L"open", L"https://github.com" REPO L"/releases/latest", nullptr, nullptr, SW_SHOWNORMAL);
-        return;
-    }
-    line += L" --update";
-    CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { return savedata_exit("actualizar desde el menú", line), 0; }, nullptr, 0, nullptr));
 }
