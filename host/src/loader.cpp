@@ -178,7 +178,8 @@ extern "C" __attribute__((used)) GUEST void* trace_hook(u32 index, const u64* ar
     Thread* t = current_thread();
     DWORD saved = GetLastError();
     bool first = imp.calls.fetch_add(1) == 0;
-    if (first || g_opt.trace == Trace::All) {
+    const bool net = online_watch(imp.lib, imp.name);
+    if (first || net || g_opt.trace == Trace::All) {
         // args va de r9 (0) a rdi (5).
         logf("%s%-3d %s::%s(%#llx, %#llx, %#llx, %#llx) desde %s%s", first ? "" : "  ", thread_id(t), imp.lib.c_str(),
              imp.name.c_str(), args[5], args[4], args[3], args[2], describe(caller).c_str(),
@@ -191,7 +192,7 @@ extern "C" __attribute__((used)) GUEST void* trace_hook(u32 index, const u64* ar
         TerminateProcess(GetCurrentProcess(), 0);
     }
     void* target = imp.target ? imp.target : reinterpret_cast<void*>(&unimplemented);
-    if (g_opt.trace == Trace::First) g_slots[index] = target;
+    if (g_opt.trace == Trace::First && !net) g_slots[index] = target;
     SetLastError(saved);
     return target;
 }

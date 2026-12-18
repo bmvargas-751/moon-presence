@@ -2827,6 +2827,7 @@ void cg2_install() {
     debug_install();   // menú de depuración e indicadores (#76), antes de flags_install para encadenar con hook_spy
     o_group_queries = reinterpret_cast<Fn>(hook_function(0x2285E10, reinterpret_cast<void*>(h_group_queries)));
     detail_install();  // detalle a distancia (#143) y logos del arranque (#142)
+    online_install();  // sondas del modo en línea (#66), solo con --online
     flags_install();   // --trace-flags (#70)
     rewrite_install();  // --rewrite y --rewrite-diff (#92)
     direct_install();  // detrás de los demás: cuenta y sigue con el gancho que haya

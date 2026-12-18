@@ -667,6 +667,8 @@ HLE(int, scePthreadAttrSetaffinity, (Attr** a, u64 mask)) { (*a)->affinity = mas
 HLE(int, scePthreadAttrGetaffinity, (Attr* const* a, u64* mask)) { *mask = (*a)->affinity; return 0; }
 HLE(int, scePthreadAttrGet, (Thread* t, Attr** a)) { **a = t->attr; return 0; }
 
+int guest_thread(GUEST void* (*entry)(void*), void* arg, const char* name) { return create_thread(nullptr, nullptr, entry, arg, name); }
+
 HLE(int, scePthreadCreate, (Thread** out, Attr* const* a, GUEST void* (*fn)(void*), void* arg, const char* name)) {
     return sce_error(create_thread(out, a, fn, arg, name));
 }
