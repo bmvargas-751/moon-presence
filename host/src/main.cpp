@@ -197,7 +197,7 @@ static const Option kOptions[] = {
     {L"--dump-on", Arg::Text, "CLAVE", "el mismo volcado, en el primer fotograma con ese PS (pasado el segundo 45)", [](auto& v) { g_opt.dump_on = ascii(v); }},
     {L"--snap-ps", Arg::Text, "CLAVE,…", "en el volcado, constantes y vértices de cada dibujo con esos PS (separados por comas), tal como están al dibujar", [](auto& v) { g_opt.snap_ps = ascii(v); }},
     {L"--shader-pak", Arg::Text, "RUTA", "los shaders de ese .pak (de bbfxc.exe) sustituyen a los de los módulos (prueba)", [](auto& v) { g_opt.shader_pak = v; }},
-    {L"--count-ps", Arg::Text, "CLAVE", "cuántos dibujos con ese PS ejecuta cada fotograma; una línea cuando cambia", [](auto& v) { g_opt.count_ps = ascii(v); }},
+    {L"--count-ps", Arg::Text, "CLAVE", "cuántos dibujos con ese PS (o esos: claves separadas por comas) ejecuta cada fotograma; una línea cuando cambia", [](auto& v) { g_opt.count_ps = ascii(v); }},
     {L"--null-srv", Arg::Text, "N,M…", "esas ranuras de textura (0 a 63), vacías en todas las etapas (prueba)", [](auto& v) {
          for (const wchar_t *e, *p = v.c_str(); *p; p = *e ? e + 1 : e)
              if (unsigned long n = wcstoul(p, const_cast<wchar_t**>(&e), 10); n < 64 && e != p) g_opt.null_srvs |= 1ull << n;
@@ -221,6 +221,7 @@ static const Option kOptions[] = {
     {L"--no-fog-depth", Arg::Flag, nullptr, "la niebla se desvanece contra la copia de la profundidad del juego, sin el agua, y se corta en recto sobre ella (sin la opción, rodeo del #54)", [](auto&) { g_opt.fog_depth = false; }},
     {L"--no-query-sync", Arg::Flag, nullptr, "lee las consultas de visibilidad antes de ExecuteCommandList, como antes (#143)", [](auto&) { g_opt.query_sync = false; }},
     {L"--no-ring-cold-fix", Arg::Flag, nullptr, "deja fallar el primer Map sin descarte de un anillo en listas diferidas (#143)", [](auto&) { g_opt.ring_cold_fix = false; }},
+    {L"--no-light-hold", Arg::Flag, nullptr, "sin repetir la luz que falta un solo fotograma, como la antorcha al andar (#143)", [](auto&) { g_opt.light_hold = false; }},
     {L"--no-fog-clear-fix", Arg::Flag, nullptr, "permite que fog_depth copie la profundidad recién limpiada con ClearDSV (#143)", [](auto&) { g_opt.fog_clear_fix = false; }},
     {L"--no-mip-smooth", Arg::Flag, nullptr, "mantiene mip por punto y sesgo positivo en muestreadores secundarios con anisótropo (#143)", [](auto&) { g_opt.mip_smooth = false; }},
     {L"--yebis-bb", Arg::Flag, nullptr, "posproceso solo con los shaders de BB traducidos (yebis-only.pak), sin los de DS3 PC (#93)", [](auto&) { g_opt.yebis_bb = true; }},

@@ -105,7 +105,9 @@ host/run.sh --shader-pak RUTA …    # prueba: los shaders de ese .pak (bbfxc.ex
 host/run.sh --null-srv 30,31 …      # esas ranuras de textura, vacías en todas las etapas (prueba)
 host/run.sh --dump-on CLAVE …       # vuelca el primer fotograma en que se dibuja con ese PS, pasado el segundo 45. Con --snap-ps, además, los
                                     # vértices en la memoria del juego al dibujar y al cerrar la lista (líneas «JUEGO vb» de frame.txt)
-host/run.sh --count-ps CLAVE …      # cuántos dibujos con ese PS ejecuta cada fotograma; una línea «cuenta PS» en el registro cuando cambia. «espejo»: los del reflejo plano, con cualquier PS
+host/run.sh --count-ps CLAVE,… …    # cuántos dibujos con ese PS (o esos) ejecuta cada fotograma, y los que llegan sin dibujarse; una línea «cuenta PS» en el registro cuando cambia. Con varias claves, además, «cuenta PS por clave» (n.º de la clave en la lista: dibujos). «espejo»: los del reflejo plano, con cualquier PS
+host/run.sh --no-light-hold …       # sin repetir la luz puntual que falta un solo fotograma (rodeo del #143: la antorcha al andar)
+TAG=x host/test/route.sh light-walk # #143: copia de la partida (zone7), quieto y adelante y atrás fotograma a fotograma; cuenta los apagones de luz
 host/pad.sh - burst 1500            # con --live: cada fotograma de la orden, a 480x270, en out/burst (se junta con host/test/sheet.py); en el registro, «ráfaga N: X ms», lo que duró cada uno
 host/pad.sh w circle,tap,burst 1500 # tap: los botones, solo los primeros 150 ms, y la palanca toda la orden. Así rueda: el juego pide soltar el círculo con la palanca empujada
 python3 -I host/test/flicker.py out-test/burst   # fotogramas sueltos que no se parecen a sus vecinos (A B A), en la mitad de abajo
