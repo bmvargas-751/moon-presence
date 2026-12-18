@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import base64
+import json
+import threading
+import urllib.request
 import os
 import sys
 import xml.etree.ElementTree as ET
@@ -13,11 +16,12 @@ import mock_server as ms
 
 
 def main() -> None:
-    # 1. XML de estado (<gameurl0>)
+    # 1. ss.info
     raw_xml = ms.status_xml("http://127.0.0.1:18080")
-    root = ET.fromstring(raw_xml.decode("utf-8"))
-    assert root.findtext("status") == "0"
-    assert root.findtext("gameurl0") == "http://127.0.0.1:18080/bb"
+    root = ET.fromstring(base64.b64decode(raw_xml).decode("utf-8"))
+    assert root.findtext("ss") == "0"
+    assert root.find("gameurl0").findtext("api_Login") == "http://127.0.0.1:18080/bb"
+    assert len(root.find("gameurl15")) == 37
 
     # 2. Almacén SQLite: login, mensajes, valoraciones, manchas, fantasmas y glifos de cálices
     store = ms.OnlineStore(":memory:")
@@ -34,6 +38,7 @@ def main() -> None:
 
     tok = store.login("1000000000000042", "CazadorUno")
     assert tok.startswith("sess_1000000000000042_")
+    assert store.user_id("1000000000000042") == 1
 
     mid = store.add_message("m24_01_00_00", "1000000000000042", "CazadorUno", b"cuidado_con_la_sangre")
     assert store.rate_message(mid, good=True)
@@ -64,8 +69,18 @@ def main() -> None:
     assert store.delete_message(mid, "1000000000000042") is True
     assert store.list_messages("m24_01_00_00") == []
 
+    # El login de verdad, por HTTP: la ruta que añade el juego y el JSON que lee (BB 1.09, 0x801e7c1d0)
+    server = ms.ThreadingHTTPServer(("127.0.0.1", 0), ms.make_handler(store, "", quiet=True))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/bb" + ms.API_PATHS["Login"]
+    req = urllib.request.Request(url, data=json.dumps({"PlatformAccountId": "1000000000000042", "LanguageId": 1}).encode(), method="POST")
+    with urllib.request.urlopen(req) as res:
+        login = json.loads(res.read())
+    server.shutdown()
+    assert login["ResKind"] == 0 and login["UserId"] == 1 and login["SessionId"].startswith("sess_1000000000000042_")
+
     stats = store.stats()
-    assert stats["wire_captures"] == 1 and stats["sessions"] == 1 and stats["chalice_channels"] == 2
+    assert stats["wire_captures"] == 2 and stats["sessions"] == 1 and stats["chalice_channels"] == 2
     store.close()
     print("todo bien")
 

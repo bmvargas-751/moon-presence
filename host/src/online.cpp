@@ -341,25 +341,52 @@ std::string build_orig_url(const HttpConn& c, std::string_view path_or_url) {
     return scheme + c.host + port + p;
 }
 
+std::string base64(const std::string& in) {
+    static const char kAlpha[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (size_t i = 0; i < in.size(); i += 3) {
+        const u32 n = u32(u8(in[i])) << 16 | (i + 1 < in.size() ? u32(u8(in[i + 1])) << 8 : 0) | (i + 2 < in.size() ? u32(u8(in[i + 2])) : 0);
+        out += kAlpha[n >> 18 & 63];
+        out += kAlpha[n >> 12 & 63];
+        out += i + 1 < in.size() ? kAlpha[n >> 6 & 63] : '=';
+        out += i + 2 < in.size() ? kAlpha[n & 63] : '=';
+    }
+    return out;
+}
+
 void fill_trace_response(const std::string& method, const std::string& orig_url, const void*, u64, int& status, std::string& hdrs, std::vector<u8>& body) {
     status = 200;
     std::string payload;
-    if (orig_url.find("api_") == std::string::npos) {
-        // Respuesta sintética de Server Status Info XML (<gameurl0>) para desbloquear el paso de api_Login en BB 1.09 (0x801ecb390).
-        payload =
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-            "<info>\n"
-            "  <status>0</status>\n"
-            "  <gameurl>http://bb-trace.local/bb</gameurl>\n"
-            "  <gameurl0>http://bb-trace.local/bb</gameurl0>\n"
-            "  <gameurl1>http://bb-trace.local/bb</gameurl1>\n"
-            "</info>\n";
+    const bool ss_info = orig_url.size() >= 7 && orig_url.compare(orig_url.size() - 7, 7, "ss.info") == 0;
+    if (ss_info) {
+        // ss.info como lo lee BB 1.09 (0x801eb65e0, `941f887a…5ae7`), en base64: <ss>0</ss> es «servidor abierto» y deja
+        // SprjNetworkClientMan+0x18 listo para la entrada; <gameurlN> lleva las 37 direcciones de la tabla 0x805350dd0.
+        // N lo elige el juego: van los bloques 0 a 15. Igual que status_xml() de tools/online/mock_server.py.
+        static const char* const kApis[] = {"Login", "ServerTimeGet", "SyncCharaId", "NoticeNormalGet", "NoticeEmergencyGet", "UserAgreementGet", "BloodMessCreate", "BloodMessGetList", "BloodMessEvaluate", "BloodMessGetEvaluate", "BloodMessRemove", "BloodMessSearchAdd", "ChannelUpload", "ChannelShare", "ChannelSearch", "ChannelWordSearch", "ChannelGetDetailsInfo", "ChannelGetInfo", "ChannelRandomJoin", "ChannelAddMaterial", "ChannelAddMaterialCompleteNotify", "MessengerShellUpload", "MultiPlayNetError", "UserPropertiesMoveCount", "UserPropertiesMoveCountCheck", "SummonDataCreate", "SummonDataGetList", "SummonDataRemove", "SummonDataSummon", "ChairMessGetList", "ChairMessRespawnPointNotice", "TombMessCreate", "TombMessGetList", "DeathVisionGet", "TombMessRemove", "WanderingGhostCreate", "WanderingGhostGet"};
+        payload = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<info>\n  <ss>0</ss>\n";
+        for (int n = 0; n < 16; ++n) {
+            payload += "  <gameurl" + std::to_string(n) + ">";
+            for (const char* a : kApis) payload += std::string("<api_") + a + ">http://bb-trace.local/bb</api_" + a + ">";  // el juego añade la ruta
+            payload += "</gameurl" + std::to_string(n) + ">\n";
+        }
+        payload += "</info>\n";
+        payload = base64(payload);  // el juego decodifica el cuerpo de ss.info en base64 antes de leerlo (medido)
         hdrs = "HTTP/1.1 200 OK\r\nContent-Type: text/xml; charset=utf-8\r\nContent-Length: " +
                std::to_string(payload.size()) + "\r\nConnection: keep-alive\r\n\r\n";
     } else {
-        // En modo trace sin servidor externo, contestar 200 limpio tras dejar capturada la petición api_* en out\online.log.
-        payload = "";
-        hdrs = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n";
+        // Sin servidor: el login con lo que lee BB 1.09 (0x801e7c1d0) y el resto en blanco. ResKind 0 = bien (0x801e7f240).
+        if (orig_url.find("/basic_utils/login") != std::string::npos)
+            payload = "{\"ResKind\":0,\"UserId\":1,\"UserStatus\":0,\"LanguageId\":1,\"SessionId\":\"trace\",\"ServerVersion\":0}";
+        else if (orig_url.find("/basic_utils/sync_chara_id") != std::string::npos)
+            payload = "{\"ResKind\":0,\"PublishCharacterIdList\":[{\"PublishCharaId\":1}]}";
+        else if (orig_url.find("_notice") != std::string::npos)
+            payload = "{\"ResKind\":0,\"NoticeList\":[]}";
+        else  // sin datos: todas las listas que leen las respuestas, vacías (las claves que sobran no molestan)
+            payload = "{\"ResKind\":0,\"BloodMessEvaluationList\":[],\"LostBloodMessIdList\":[],\"ChairMessList\":[],\"ChairMessCount\":0,"
+                      "\"WanderingGhostList\":[],\"ChannelInfoList\":[],\"LostChannelIdList\":[],\"ChannelList\":[],\"TombMessList\":[],"
+                      "\"NoticeList\":[]}";
+        hdrs = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: " + std::to_string(payload.size()) +
+               "\r\nConnection: keep-alive\r\n\r\n";
     }
     (void)method;
     body.assign(payload.begin(), payload.end());
@@ -1176,26 +1203,10 @@ HLE(int, sceHttpAbortWaitRequest, (u64 eh)) {
     return 0;
 }
 
-// ---- Sondas (#66, paso 1): por dónde pasa el juego camino del servidor. Solo con --online. BB 1.09 (941f887a…5ae7).
+// ---- Registro del camino del juego hasta el servidor (#66). Solo con --online, a out\online.log. BB 1.09 (941f887a…5ae7).
 #include "hook.h"
 namespace {
 u64 g_eboot;
-std::atomic<u32> g_probe_seen[16];
-GUEST void probe(u64 id, u64*) {
-    static const char* const kNames[] = {"puerta de la sesión (0x801491870)", "entrada al servidor (0x801e8bbe0)", "ss.info (0x801e8aa40)",
-                                         "crea la tarea de la sesión (0x801491370)", "su llamador (0x80148aa60)",
-                                         "step: método 3 (0x8014921b0)", "tarea: método 1 (0x801494270)", "tarea: método 2 (0x8014942b0)",
-                                         "tarea: método 4 (0x8014942f0)", "registro (0x801955cb0)", "step: método 1 (0x801491bb0)"};
-    const u32 n = g_probe_seen[id]++;
-    if (n < 3 || n % 600 == 0) {
-        const u64 client = *reinterpret_cast<u64*>(g_eboot + 0x5540288);  // SprjNetworkClientMan
-        const u64 conn = client ? *reinterpret_cast<u64*>(client + 0x18) : 0;
-        online_log("sonda: %s, vez %u; sin conexión marcada = %u; cliente %#llx, +0x18 = %#llx (+8 = %lld), +0x60 = %#llx, +0x88 = %#llx", kNames[id], n + 1,
-                   unsigned(*reinterpret_cast<u8*>(g_eboot + 0x5551628)), (unsigned long long)client, (unsigned long long)conn,
-                   conn ? (long long)*reinterpret_cast<i32*>(conn + 8) : -1LL, client ? (unsigned long long)*reinterpret_cast<u64*>(client + 0x60) : 0ull,
-                   client ? (unsigned long long)*reinterpret_cast<u64*>(client + 0x88) : 0ull);
-    }
-}
 // FrpgNetSysStep: sus diez estados, en el mismo orden que en DS3 PC (nombres de 0x1427ac348…, ef5e07c5…498c). En BB, tabla en
 // 0x805551578 (la rellena 0x8014937b4) y estado actual en +0xc del step; 0x8014921b0 es el que lo hace avanzar cada fotograma.
 GUEST void net_step(u64, u64* regs) {
@@ -1203,34 +1214,17 @@ GUEST void net_step(u64, u64* regs) {
                                         "ConnectManStepWait", "Update", "OfflineWait", "Finish", "FinishWait"};
     static int last = -100;
     const u64 step = regs[0];  // rdi: el step (Ghidra lo da como segundo por un float en xmm0)
-    const u64 table = *reinterpret_cast<u64*>(step + 0x20);
+    if (*reinterpret_cast<u64*>(step + 0x20) != g_eboot + 0x5551578) return;  // el mismo ejecutor mueve otros steps
     const int now = *reinterpret_cast<int*>(step + 0xc);
-    if (table != g_eboot + 0x5551578) {  // los demás steps: cada cambio, con su tabla y la función del estado (sonda temporal)
-        static std::mutex lock;
-        static std::map<u64, int> seen;
-        static u32 lines;
-        std::lock_guard g(lock);
-        auto [it, fresh] = seen.try_emplace(step, -100);
-        if (it->second == now || lines > 400) return;
-        it->second = now, lines++;
-        const u64 fn = now >= 0 ? *reinterpret_cast<u64*>(table + u64(now) * 16) : 0;
-        online_log("step %#llx (tabla %#llx): estado %d, función %#llx", (unsigned long long)step, (unsigned long long)(table - g_eboot + 0x800000000ull), now,
-                   (unsigned long long)(fn ? fn - g_eboot + 0x800000000ull : 0));
-        return;
-    }
     if (now == last) return;
     last = now;
     online_log("FrpgNetSysStep: STEP_%s (%d)", now >= 0 && now < 10 ? kStep[now] : "?", now);
-    // La entrada al servidor es una tarea del step, en +0xe0, con 0x801491870. STEP_NetworkInit (0x801492d50) solo la mete en el
-    // grupo de tareas 0x18 si la propiedad Game.Network.Test.AutoSignIn es verdadera; en la consola la arranca otro camino. Se
-    // hace aquí la misma llamada, una vez, al pasar a STEP_NetworkWait.
-    static bool signed_in;
-    if (now == 2 && !signed_in) {
-        signed_in = true;
-        const u64 task = step + 0xe0;
-        using Register = GUEST void (*)(u64, u32);
-        reinterpret_cast<Register>(*reinterpret_cast<u64*>(*reinterpret_cast<u64*>(task) + 0x28))(task, 0x18);
-        online_log("FrpgNetSysStep: tarea de entrada al servidor en el grupo 0x18, como con Game.Network.Test.AutoSignIn");
+    if (now == 7) {  // STEP_Update (0x801493360) pasa a OfflineWait si se cumple una de estas
+        using Flag = GUEST u8 (*)();
+        online_log("FrpgNetSysStep: sin conexión porque +0x28 = %u, +0xd4 = %u, +0xd2 = %u (lo pone FrpgNetMan+0xa, la elección del menú), "
+                   "NP 0x800cb4320 = %u, 0x800cb4380 = %u",
+                   *reinterpret_cast<u8*>(step + 0x28), *reinterpret_cast<u8*>(step + 0xd4), *reinterpret_cast<u8*>(step + 0xd2),
+                   reinterpret_cast<Flag>(g_eboot + 0xCB4320)(), reinterpret_cast<Flag>(g_eboot + 0xCB4380)());
     }
 }
 // Los steps que cuelgan de él, con los nombres de DS3 PC: cada uno tiene su ejecutor (método 3 de su tabla de métodos).
@@ -1251,22 +1245,19 @@ GUEST void sub_step(u64 id, u64* regs) {
     const auto& names = kNames[id];
     online_log("%s %#llx: STEP_%s (%d)", kClass[id], (unsigned long long)step, now >= 0 && size_t(now) < names.size() ? names[size_t(now)] : "?", now);
 }
+// El menú que sale al cargar la partida (0x801b39030): «en línea» (texto 401011) o «sin conexión» (401010). Lo elegido acaba en
+// FrpgNetMan+0xa (0x801c3feb0) y en los ajustes de la partida; con «sin conexión», FrpgNetSysStep se va a OfflineWait.
+GUEST void menu_choice(u64 online, u64*) {
+    online_log("menú de red: el jugador elige %s", online ? "EN LÍNEA" : "SIN CONEXIÓN");
+}
 }  // namespace
 
 void online_install() {
     if (!online_active()) return;
     g_eboot = u64(module_by_id(1)->base);
-    hook_spy(0x1491870, probe, 0);
-    hook_spy(0x1E8BBE0, probe, 1);
-    hook_spy(0x1E8AA40, probe, 2);
-    hook_spy(0x1491370, probe, 3);
-    hook_spy(0x148AA60, probe, 4);
     hook_spy(0x14921B0, net_step, 0);
     hook_spy(0x147D6D0, sub_step, 0);  // FrpgNetConnectManStep (tabla de métodos 0x805322440)
     hook_spy(0x14808C0, sub_step, 1);  // FrpgNetConnectStep (0x805322510)
-    hook_spy(0x1494270, probe, 6);
-    hook_spy(0x14942B0, probe, 7);
-    hook_spy(0x14942F0, probe, 8);
-    hook_spy(0x1955CB0, probe, 9);
-    hook_spy(0x1491BB0, probe, 10);
+    hook_spy(0x1B49EB0, menu_choice, 1);
+    hook_spy(0x1B49CD0, menu_choice, 0);
 }
