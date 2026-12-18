@@ -16,6 +16,7 @@
 #include <condition_variable>
 #include <cstdarg>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -26,8 +27,6 @@ namespace {
 
 static GUEST int ok0() { return 0; }
 #define OK(name) static HostSymbol reg_##name(#name, reinterpret_cast<void*>(&ok0))
-static GUEST int signed_out() { return int(0x80550006); }
-#define OFFLINE(name) static HostSymbol reg_##name(#name, reinterpret_cast<void*>(&signed_out))
 
 constexpr int kErrSignedOut = int(0x80550006);
 constexpr int kErrNetNotConnected = int(0x80412108);
@@ -628,15 +627,181 @@ HLE(int, sceNpWebApiCreateContext, (int, int)) { return online_active() ? 1 : kE
 HLE(int, sceNpWebApiCreateContextA, (int, int)) { return online_active() ? 1 : kErrSignedOut; }
 OK(sceNpWebApiDeleteContext);
 
-OFFLINE(sceNpScoreCreateNpTitleCtx);
-OFFLINE(sceNpLookupCreateTitleCtx);
-// Matching2 y Signaling se mantienen cerrados en la etapa 1 (asíncrono HTTP + glifos); se abrirán en la etapa 2 (cooperativo UDP).
-OFFLINE(sceNpMatching2CreateContext);
-OFFLINE(sceNpSignalingCreateContext);
 OK(sceNpMatching2Initialize);
 OK(sceNpMatching2Terminate);
 OK(sceNpSignalingInitialize);
 OK(sceNpSignalingTerminate);
+
+// ---- Matching2, Signaling, Score y Lookup (#66, paso 1)
+// Sin --online, lo de siempre: «sesión cerrada» o, lo que no tenía respuesta, ENOSYS. Con --online, el contexto de Matching2
+// arranca y lo avisa por su callback, como en la consola. Medido en BB 1.09 (941f887a…5ae7): 0x800cbcf70 crea y arranca el
+// contexto; el aviso llega a 0x800cbd310, que lo encola, y 0x800cbe1a0 pasa al estado 2 («arrancado») con el evento 0x6f02.
+// Con 0x6f01 va al estado de error 6, salvo que viniera de reconectar; 0x6f03 es «parado».
+namespace {
+constexpr int kEnosys = sce_error(G_ENOSYS);
+constexpr u16 kEvStarted = 0x6f02, kEvStopped = 0x6f03;
+
+using ContextCb = GUEST void (*)(u16 ctx, u16 event, u8 cause, int error, void* arg);
+std::mutex g_np_lock;
+std::condition_variable g_np_cv;
+std::deque<std::function<void()>> g_np_events;  // se llaman en un hilo del juego, como los de la consola
+ContextCb g_ctx_cb;
+void* g_ctx_arg;
+
+GUEST void* np_event_thread(void*) {
+    for (;;) {
+        std::function<void()> ev;
+        {
+            std::unique_lock lock(g_np_lock);
+            g_np_cv.wait(lock, [] { return !g_np_events.empty(); });
+            ev = std::move(g_np_events.front());
+            g_np_events.pop_front();
+        }
+        ev();
+    }
+    return nullptr;
+}
+
+void np_post(std::function<void()> ev) {
+    static std::once_flag started;
+    std::call_once(started, [] { guest_thread(np_event_thread, nullptr, "MpNpEvents"); });
+    std::lock_guard lock(g_np_lock);
+    g_np_events.push_back(std::move(ev));
+    g_np_cv.notify_one();
+}
+}  // namespace
+
+HLE(int, sceNpMatching2RegisterContextCallback, (ContextCb cb, void* arg)) {
+    if (!online_active()) return kEnosys;
+    std::lock_guard lock(g_np_lock);
+    g_ctx_cb = cb, g_ctx_arg = arg;
+    return 0;
+}
+HLE(int, sceNpMatching2CreateContext, (const void*, u16* ctx)) {
+    if (!online_active()) return kErrSignedOut;
+    if (ctx) *ctx = 1;
+    return 0;
+}
+HLE(int, sceNpMatching2DestroyContext, (u16)) { return online_active() ? 0 : kEnosys; }
+static int context_event(u16 ctx, u16 event) {
+    if (!online_active()) return kEnosys;
+    np_post([ctx, event] {
+        ContextCb cb;
+        void* arg;
+        {
+            std::lock_guard lock(g_np_lock);
+            cb = g_ctx_cb, arg = g_ctx_arg;
+        }
+        online_log("Matching2: contexto %u, evento %#x", ctx, event);
+        if (cb) cb(ctx, event, 0, 0, arg);
+    });
+    return 0;
+}
+HLE(int, sceNpMatching2ContextStart, (u16 ctx, u64)) { return context_event(ctx, kEvStarted); }
+HLE(int, sceNpMatching2ContextStop, (u16 ctx)) { return context_event(ctx, kEvStopped); }
+HLE(int, sceNpMatching2GetServerId, (u16, u16* id)) {
+    if (!online_active()) return kEnosys;
+    if (id) *id = 1;
+    return 0;
+}
+// Lo que solo guarda una opción o un callback: bien, y de momento sin más.
+#define NP_OK(name) \
+    HLE(int, name, ()) { return online_active() ? 0 : kEnosys; }
+NP_OK(sceNpMatching2RegisterRoomEventCallback)
+NP_OK(sceNpMatching2RegisterSignalingCallback)
+NP_OK(sceNpMatching2RegisterLobbyEventCallback)
+NP_OK(sceNpWebApiDeletePushEventFilter)
+NP_OK(sceNpWebApiRegisterPushEventCallback)
+NP_OK(sceNpWebApiUnregisterPushEventCallback)
+NP_OK(sceNpScoreDeleteNpTitleCtx)
+NP_OK(sceNpLookupDeleteTitleCtx)
+NP_OK(sceNpSignalingDeleteContext)
+// Peticiones de Matching2: devuelven un número y la respuesta llega después por el callback de la petición, o por el que se
+// dejó por defecto (0x800cbcf70 lo pone con SetDefaultRequestOptParam: {callback, arg, plazo}). El callback recibe
+// (contexto, petición, evento, error, datos, arg); 0x800cbd4a0 trata el evento 2 (lista de mundos) y 0x106 (buscar salas).
+namespace {
+using RequestCb = GUEST void (*)(u16 ctx, u32 req, u16 event, int error, const void* data, void* arg);
+struct RequestOpt {
+    RequestCb cb;
+    void* arg;
+    u32 timeout;
+    u16 app_id;
+};
+RequestOpt g_default_opt;
+std::atomic<u32> g_next_req{1};
+
+// Una respuesta vive hasta que el juego vuelve del callback: memoria baja (< 1 TB) que se suelta después.
+int matching2_request(u16 ctx, const RequestOpt* opt, u32* req_id, u16 event, std::function<void(u8* base)> build, size_t size) {
+    RequestOpt o;
+    {
+        std::lock_guard lock(g_np_lock);
+        o = opt && opt->cb ? *opt : g_default_opt;
+    }
+    const u32 id = g_next_req++;
+    if (req_id) *req_id = id;
+    np_post([=] {
+        u8* data = size ? static_cast<u8*>(low_alloc(size)) : nullptr;
+        if (data) memset(data, 0, size), build(data);
+        online_log("Matching2: petición %u, evento %#x, %zu bytes de respuesta", id, event, size);
+        if (o.cb) o.cb(ctx, id, event, 0, data, o.arg);
+        if (data) low_free(data, size);
+    });
+    return 0;
+}
+
+// Un solo mundo, el nuestro. SceNpMatching2World ocupa 0x28 bytes: siguiente (+0), id (+8), salas (+0x18), gente en salas (+0x1c).
+constexpr u32 kWorldId = 1;
+}  // namespace
+
+HLE(int, sceNpMatching2SetDefaultRequestOptParam, (u16, const RequestOpt* opt)) {
+    if (!online_active()) return kEnosys;
+    if (opt) {
+        std::lock_guard lock(g_np_lock);
+        g_default_opt = *opt;
+    }
+    return 0;
+}
+HLE(int, sceNpMatching2GetWorldInfoList, (u16 ctx, const void*, const RequestOpt* opt, u32* req)) {
+    if (!online_active()) return kEnosys;
+    return matching2_request(ctx, opt, req, 0x0002, [](u8* base) {
+        u8* world = base + 16;
+        *reinterpret_cast<u8**>(base) = world;  // lista
+        *reinterpret_cast<u64*>(base + 8) = 1;  // cuántos
+        *reinterpret_cast<u32*>(world + 8) = kWorldId;
+    }, 16 + 0x28);
+}
+
+HLE(int, sceNpWebApiCreatePushEventFilter, ()) { return online_active() ? 1 : kEnosys; }
+
+HLE(int, sceNpSignalingCreateContext, (const void*, void*, void*, u32* ctx)) {
+    if (!online_active()) return kErrSignedOut;
+    if (ctx) *ctx = 1;
+    return 0;
+}
+HLE(int, sceNpScoreCreateNpTitleCtx, ()) { return online_active() ? 1 : kErrSignedOut; }
+HLE(int, sceNpLookupCreateTitleCtx, ()) { return online_active() ? 1 : kErrSignedOut; }
+
+// SceNpId empieza por el nombre (16 caracteres y su cero): son el mismo jugador si coincide.
+HLE(int, sceNpCmpNpId, (const SceNpId* a, const SceNpId* b)) {
+    if (!online_active()) return kEnosys;
+    if (!a || !b) return int(0x80550003);
+    return strncmp(a->handle.data, b->handle.data, 16) ? int(0x80550609) : 0;
+}
+HLE(int, sceNpCmpOnlineId, (const SceNpOnlineId* a, const SceNpOnlineId* b)) {
+    if (!online_active()) return kEnosys;
+    if (!a || !b) return int(0x80550003);
+    return strncmp(a->data, b->data, 16) ? int(0x80550609) : 0;
+}
+
+// Con --online, toda llamada de red al registro: sin ellas no se ve qué pide el juego. Lo que se repite sin parar, fuera.
+bool online_watch(const std::string& lib, const std::string& name) {
+    if (!online_active()) return false;
+    if (lib.rfind("libSceNp", 0) && lib.rfind("libSceNet", 0) && lib.rfind("libSceHttp", 0)) return false;
+    if (lib == "libSceNpTrophy") return false;
+    for (const char* noisy : {"Wait", "CheckCallback", "Poll", "GetState", "ErrnoLoc", "Hton", "Ntoh", "GetGamePresenceStatus"})
+        if (name.find(noisy) != std::string::npos) return false;
+    return true;
+}
 
 // ---- Cliente HTTP completo (libSceHttp, 24+ funciones)
 HLE(int, sceHttpInit, (int, int, u64)) { return 1; }
@@ -1009,4 +1174,99 @@ HLE(int, sceHttpAbortWaitRequest, (u64 eh)) {
         g_http_cv.notify_all();
     }
     return 0;
+}
+
+// ---- Sondas (#66, paso 1): por dónde pasa el juego camino del servidor. Solo con --online. BB 1.09 (941f887a…5ae7).
+#include "hook.h"
+namespace {
+u64 g_eboot;
+std::atomic<u32> g_probe_seen[16];
+GUEST void probe(u64 id, u64*) {
+    static const char* const kNames[] = {"puerta de la sesión (0x801491870)", "entrada al servidor (0x801e8bbe0)", "ss.info (0x801e8aa40)",
+                                         "crea la tarea de la sesión (0x801491370)", "su llamador (0x80148aa60)",
+                                         "step: método 3 (0x8014921b0)", "tarea: método 1 (0x801494270)", "tarea: método 2 (0x8014942b0)",
+                                         "tarea: método 4 (0x8014942f0)", "registro (0x801955cb0)", "step: método 1 (0x801491bb0)"};
+    const u32 n = g_probe_seen[id]++;
+    if (n < 3 || n % 600 == 0) {
+        const u64 client = *reinterpret_cast<u64*>(g_eboot + 0x5540288);  // SprjNetworkClientMan
+        const u64 conn = client ? *reinterpret_cast<u64*>(client + 0x18) : 0;
+        online_log("sonda: %s, vez %u; sin conexión marcada = %u; cliente %#llx, +0x18 = %#llx (+8 = %lld), +0x60 = %#llx, +0x88 = %#llx", kNames[id], n + 1,
+                   unsigned(*reinterpret_cast<u8*>(g_eboot + 0x5551628)), (unsigned long long)client, (unsigned long long)conn,
+                   conn ? (long long)*reinterpret_cast<i32*>(conn + 8) : -1LL, client ? (unsigned long long)*reinterpret_cast<u64*>(client + 0x60) : 0ull,
+                   client ? (unsigned long long)*reinterpret_cast<u64*>(client + 0x88) : 0ull);
+    }
+}
+// FrpgNetSysStep: sus diez estados, en el mismo orden que en DS3 PC (nombres de 0x1427ac348…, ef5e07c5…498c). En BB, tabla en
+// 0x805551578 (la rellena 0x8014937b4) y estado actual en +0xc del step; 0x8014921b0 es el que lo hace avanzar cada fotograma.
+GUEST void net_step(u64, u64* regs) {
+    static const char* const kStep[] = {"Init", "NetworkInit", "NetworkWait", "OnlineWait", "ConnectManStepInit",
+                                        "ConnectManStepWait", "Update", "OfflineWait", "Finish", "FinishWait"};
+    static int last = -100;
+    const u64 step = regs[0];  // rdi: el step (Ghidra lo da como segundo por un float en xmm0)
+    const u64 table = *reinterpret_cast<u64*>(step + 0x20);
+    const int now = *reinterpret_cast<int*>(step + 0xc);
+    if (table != g_eboot + 0x5551578) {  // los demás steps: cada cambio, con su tabla y la función del estado (sonda temporal)
+        static std::mutex lock;
+        static std::map<u64, int> seen;
+        static u32 lines;
+        std::lock_guard g(lock);
+        auto [it, fresh] = seen.try_emplace(step, -100);
+        if (it->second == now || lines > 400) return;
+        it->second = now, lines++;
+        const u64 fn = now >= 0 ? *reinterpret_cast<u64*>(table + u64(now) * 16) : 0;
+        online_log("step %#llx (tabla %#llx): estado %d, función %#llx", (unsigned long long)step, (unsigned long long)(table - g_eboot + 0x800000000ull), now,
+                   (unsigned long long)(fn ? fn - g_eboot + 0x800000000ull : 0));
+        return;
+    }
+    if (now == last) return;
+    last = now;
+    online_log("FrpgNetSysStep: STEP_%s (%d)", now >= 0 && now < 10 ? kStep[now] : "?", now);
+    // La entrada al servidor es una tarea del step, en +0xe0, con 0x801491870. STEP_NetworkInit (0x801492d50) solo la mete en el
+    // grupo de tareas 0x18 si la propiedad Game.Network.Test.AutoSignIn es verdadera; en la consola la arranca otro camino. Se
+    // hace aquí la misma llamada, una vez, al pasar a STEP_NetworkWait.
+    static bool signed_in;
+    if (now == 2 && !signed_in) {
+        signed_in = true;
+        const u64 task = step + 0xe0;
+        using Register = GUEST void (*)(u64, u32);
+        reinterpret_cast<Register>(*reinterpret_cast<u64*>(*reinterpret_cast<u64*>(task) + 0x28))(task, 0x18);
+        online_log("FrpgNetSysStep: tarea de entrada al servidor en el grupo 0x18, como con Game.Network.Test.AutoSignIn");
+    }
+}
+// Los steps que cuelgan de él, con los nombres de DS3 PC: cada uno tiene su ejecutor (método 3 de su tabla de métodos).
+GUEST void sub_step(u64 id, u64* regs) {
+    static const std::vector<std::vector<const char*>> kNames = {
+        {"Init", "Update", "Finish"},
+        {"Init", "ConnectRequestWait", "PassiveConnectInit", "PassiveConnectWait", "LobbyConnectInit", "LobbyConnectWait", "SosConnectInit",
+         "SosConnectWait", "ConnectSuccess", "ConnectCheck", "UpdateInit", "Update", "UpdateFinish", "Finish"}};
+    static const char* const kClass[] = {"FrpgNetConnectManStep", "FrpgNetConnectStep"};
+    static std::mutex lock;
+    static std::map<u64, int> seen;
+    const u64 step = regs[0];
+    const int now = *reinterpret_cast<int*>(step + 0xc);
+    std::lock_guard g(lock);
+    auto [it, fresh] = seen.try_emplace(step, -100);
+    if (it->second == now) return;
+    it->second = now;
+    const auto& names = kNames[id];
+    online_log("%s %#llx: STEP_%s (%d)", kClass[id], (unsigned long long)step, now >= 0 && size_t(now) < names.size() ? names[size_t(now)] : "?", now);
+}
+}  // namespace
+
+void online_install() {
+    if (!online_active()) return;
+    g_eboot = u64(module_by_id(1)->base);
+    hook_spy(0x1491870, probe, 0);
+    hook_spy(0x1E8BBE0, probe, 1);
+    hook_spy(0x1E8AA40, probe, 2);
+    hook_spy(0x1491370, probe, 3);
+    hook_spy(0x148AA60, probe, 4);
+    hook_spy(0x14921B0, net_step, 0);
+    hook_spy(0x147D6D0, sub_step, 0);  // FrpgNetConnectManStep (tabla de métodos 0x805322440)
+    hook_spy(0x14808C0, sub_step, 1);  // FrpgNetConnectStep (0x805322510)
+    hook_spy(0x1494270, probe, 6);
+    hook_spy(0x14942B0, probe, 7);
+    hook_spy(0x14942F0, probe, 8);
+    hook_spy(0x1955CB0, probe, 9);
+    hook_spy(0x1491BB0, probe, 10);
 }
