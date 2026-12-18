@@ -175,6 +175,83 @@ GUEST u64 h_chrs(ARGS) {
     }
     return r;
 }
+// Efectos del mapa (#143). WorldSfxMan (0x553B178) guarda por bloque los grupos cargados (+0x18, puestos por 0x8019e8190) y los
+// visibles (+0x38, puestos en cada fotograma por 0x80154a0a0). 0x8015c3290 oculta cualquier efecto cargado cuyo grupo no esté en los
+// visibles del suelo actual, aunque esté delante del jugador (como la niebla del patio de la Clínica de Iosefka al cruzar la verja).
+// Con el detalle subido, los efectos cargados y a menos de kShareFar siguen visibles (salen a kShareOut).
+constexpr u64 kChrMan = 0x553E878;
+Fn o_sfx, o_sfx_one;
+u64 g_sfx_man;
+const float* g_sfx_me;
+std::unordered_set<u64> g_sfx_near, g_sfx_near_next;
+const float* sfx_pos(u64 man, u64 sfx, int* id_out = nullptr) {
+    const u32 f0 = at<u32>(sfx, 0x20), f1 = at<u32>(sfx, 0x24);
+    const u32 blk = (f0 >> 20) & 0xFF, type = f1 & 0xF, idx = (f1 >> 4) & 0xFFFF;
+    if (type != 2 && type != 0xD) return nullptr;
+    const u64 info = man ? at<u64>(man, 8) : 0;
+    if (!info || int(blk) >= at<int>(info, 0x18)) return nullptr;
+    const u64 blocks = at<u64>(info, 0x20);
+    const u64 msb = blocks ? at<u64>(blocks + u64(blk) * 0xA0, 0x38) : 0;
+    if (!msb || int(idx) >= at<int>(msb, 0x128 + u64(type) * 0x10)) return nullptr;
+    const u64 list = at<u64>(msb, 0x130 + u64(type) * 0x10);
+    const u64 entry = list ? at<u64>(list, u64(idx) * 8) : 0;
+    const u64 hdr = entry ? at<u64>(entry, 0x18) : 0;
+    if (!hdr) return nullptr;
+    if (id_out) {
+        const u64 data = at<u64>(entry, 0x20);
+        *id_out = data ? at<int>(data, 0) : -1;
+    }
+    const int pt_i = at<int>(hdr, 4);
+    const u64 pts = at<u64>(msb, 0x80);
+    if (!pts || pt_i < 0 || pt_i >= at<int>(pts, 4) - 1) return nullptr;
+    const u64 pt = at<u64>(pts, 0x10 + u64(pt_i) * 8);
+    return pt ? reinterpret_cast<const float*>(pt + 0x14) : nullptr;
+}
+GUEST u64 h_sfx(ARGS) {
+    g_sfx_man = a0;
+    const u64 chr_man = *reinterpret_cast<u64*>(g_base + kChrMan);
+    const u64 player = chr_man ? at<u64>(chr_man, 0x60) : 0;
+    g_sfx_me = player ? chr_pos(player) : nullptr;
+    g_sfx_near_next.clear();
+    const u64 r = o_sfx(PASS);
+    g_sfx_near.swap(g_sfx_near_next);
+    g_sfx_me = nullptr;
+    return r;
+}
+GUEST u64 h_sfx_one(ARGS) {
+    const u32 f1 = at<u32>(a0, 0x24);
+    const u64 orig_draw = a2;
+    if (g_opt.detail > 1 && g_sfx_me && (f1 & 0x08000000)) {
+        u64 loaded = 0, seen = 0;
+        for (int k = 0; k < 4; k++) {
+            const u64 g = at<u64>(a0, k * 8);
+            loaded |= g & at<u64>(a1, k * 8), seen |= g & at<u64>(a2, k * 8);
+        }
+        if (loaded) {
+            if (const float* p = sfx_pos(g_sfx_man, a0)) {
+                const float d[3] = {p[0] - g_sfx_me[0], p[1] - g_sfx_me[1], p[2] - g_sfx_me[2]};
+                const float limit = g_sfx_near.count(a0) ? kShareOut : kShareFar;
+                if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < limit * limit) {
+                    g_sfx_near_next.insert(a0);
+                    if (!seen) a2 = a1;
+                }
+            }
+        }
+    }
+    const u32 was = (f1 >> 25) & 3;
+    const u64 r = o_sfx_one(PASS);
+    if (g_opt.lod_log) {
+        const u32 now = (at<u32>(a0, 0x24) >> 25) & 3;
+        if (was != now) {
+            int sfx_id = -1;
+            const float* p = sfx_pos(g_sfx_man, a0, &sfx_id);
+            const float d[3] = {p && g_sfx_me ? p[0] - g_sfx_me[0] : 0, p && g_sfx_me ? p[1] - g_sfx_me[1] : 0, p && g_sfx_me ? p[2] - g_sfx_me[2] : 0};
+            logf("sfx %llx (id %d): %u -> %u, a %.1f m, grupos %08x.%08x, carga %08x.%08x, ve %08x.%08x, en %.1f %.1f %.1f", (unsigned long long)a0, sfx_id, was, now,
+                 std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), at<u32>(a0, 0), at<u32>(a0, 4), at<u32>(a1, 0), at<u32>(a1, 4), at<u32>(orig_draw, 0), at<u32>(orig_draw, 4), p ? p[0] : 0, p ? p[1] : 0, p ? p[2] : 0);
+        }
+    }
+    return r;
+}
 // 0x801587070: cada pieza del mapa guarda en +0x188 qué texturas tiene pedidas; el bit 0, las grandes.
 GUEST void spy_textures(u64, u64* regs) {
     const u32 want = *reinterpret_cast<u32*>(regs[0] + 0x188);
@@ -197,6 +274,10 @@ void detail_install() {
     g_base = u64(module_by_id(1)->base);
     o_update = reinterpret_cast<Fn>(hook_function(0x1D41D60, reinterpret_cast<void*>(h_update)));
     if (g_opt.detail > 1) hook_spy(0x19172B0, spy_share, 0), hook_spy(0x191C7C0, spy_unshare, 0);
+    if (g_opt.detail > 1 || g_opt.lod_log) {
+        o_sfx = reinterpret_cast<Fn>(hook_function(0x15C5B60, reinterpret_cast<void*>(h_sfx)));
+        o_sfx_one = reinterpret_cast<Fn>(hook_function(0x15C3290, reinterpret_cast<void*>(h_sfx_one)));
+    }
     if (g_opt.lod_log) {
         o_chrs = reinterpret_cast<Fn>(hook_function(0x19192A0, reinterpret_cast<void*>(h_chrs)));
         o_level = reinterpret_cast<Fn>(hook_function(0x1D42EF0, reinterpret_cast<void*>(h_level)));
