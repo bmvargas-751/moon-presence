@@ -191,6 +191,63 @@ GUEST void spy_logos(u64, u64*) {
     *reinterpret_cast<u8*>(g_base + 0x5580F90) = 1;  // «ya leído»
     logf("logos del arranque: sin espera (#142)");
 }
+// #143: luces que faltan un fotograma. Medido con la antorcha del personaje (tipo 0x6a, radio ~5,2 m), en la copia de la partida
+// del usuario: al andar, una vez por pasada, el recorrido de la escena no la visita (ni se llama a su método 0x802249560), aunque
+// el objeto es el mismo antes y después; el fotograma sale sin su luz y la sala se ve oscura. Rodeo: en 0x8022a0a30, antes de
+// ordenar la lista de luces que se manda a dibujar ([rbp-0xc08], cuántas en [rbp-0xc00], 0x8022a5c0f), la que estaba en el
+// fotograma anterior y ahora no (mismo tipo, a menos de 1 m en el mundo, +0x80) se repite una vez con lo que tenía. El juego
+// vuelve a leer la lista y el número de la pila después, así que basta con darle una lista propia, sin escribir en su memoria.
+struct alignas(16) LightCopy {
+    u8 b[0xC0];  // lo que reserva 0x802249560 para cada luz puntual (0x800ea0610: tipo 0x65, o 0x6a si +0xac de la luz vale 1).
+                 // Las demás (con sombra, focos…) son más grandes y llevan punteros a datos del fotograma: no se copian.
+    const float* f() const { return reinterpret_cast<const float*>(b); }
+    u32 type() const { return reinterpret_cast<const u32*>(b)[5]; }
+};
+std::atomic<u32> g_held, g_lights_seen;
+GUEST void hold_lights(u64, u64* regs) {
+    constexpr int kRing = 8;  // las listas se dibujan uno o dos fotogramas después: las propias duran 8
+    struct Frame {
+        std::vector<u64> list;
+        std::vector<LightCopy> copies;
+    };
+    static Frame ring[kRing];
+    static u32 at;
+    static std::vector<LightCopy> was;
+    static std::vector<bool> was_held;
+    static std::mutex lock_;
+    std::lock_guard hold(lock_);
+    const u64 rbp = *reinterpret_cast<u64*>(regs[6] - 8);  // el del juego, guardado justo debajo del rsp de entrada
+    u64*& list = *reinterpret_cast<u64**>(rbp - 0xC08);
+    u32& n = *reinterpret_cast<u32*>(rbp - 0xC00);
+    auto point = [](u64 p) { const u32 t = reinterpret_cast<const u32*>(p)[5]; return t == 0x65 || t == 0x6A; };
+    std::vector<LightCopy> now(n);
+    for (u32 i = 0; i < n; i++)
+        if (point(list[i])) memcpy(now[i].b, reinterpret_cast<const void*>(list[i]), sizeof(LightCopy));
+        else memset(now[i].b, 0, sizeof(LightCopy));  // tipo 0: no se empareja ni se repite
+    g_lights_seen += n;
+    Frame& fr = ring[at++ % kRing];
+    fr.copies.clear();
+    std::vector<bool> used(n);
+    for (size_t k = 0; k < was.size(); k++) {
+        if (was_held[k] || !was[k].type()) continue;  // solo un fotograma, y solo las puntuales
+        const float* d = was[k].f();
+        bool kept = false;
+        for (u32 i = 0; i < n && !kept; i++) {
+            const float* e = now[i].f();
+            const float x = d[32] - e[32], y = d[33] - e[33], z = d[34] - e[34];
+            if (!used[i] && now[i].type() == was[k].type() && x * x + y * y + z * z < 1) kept = used[i] = true;
+        }
+        if (!kept) fr.copies.push_back(was[k]);
+    }
+    std::vector<bool> held(n, false);
+    if (!fr.copies.empty()) {
+        fr.list.assign(list, list + n);
+        for (const LightCopy& c : fr.copies) fr.list.push_back(u64(c.b)), now.push_back(c), held.push_back(true);
+        g_held += u32(fr.copies.size());
+        list = fr.list.data(), n = u32(fr.list.size());
+    }
+    was.swap(now), was_held.swap(held);
+}
 }  // namespace
 
 void detail_install() {
@@ -204,8 +261,13 @@ void detail_install() {
         hook_spy(0x1587ED0, spy_state, 0);
     }
     hook_spy(0x195AAE0, spy_logos, 0);
+    if (g_opt.light_hold) hook_spy(0x22A5C0F, hold_lights, 0);
 }
 void detail_report(double frames) {  // con la salud, cada 10 s
+    if (g_opt.light_hold) {
+        const u32 held = g_held.exchange(0), seen = g_lights_seen.exchange(0);
+        logf("luces diferidas (#143): %.1f por fotograma; %u repetidas un fotograma", seen / std::max(frames, 1.0), held);
+    }
     if (!g_opt.lod_log) return;
     u32 m[3][3];
     for (int i = 0; i < 3; i++)
