@@ -359,10 +359,18 @@ std::string shader_key(u64 p) {
 static u8 watched_code(const std::vector<u8>* code) {
     if (!code || (g_opt.dump_on.empty() && g_opt.count_ps.empty())) return 0;
     std::string k = code_key(code);
-    return u8((!g_opt.dump_on.empty() && k.starts_with(g_opt.dump_on)) | (!g_opt.count_ps.empty() && k.starts_with(g_opt.count_ps)) << 1);
+    u32 count = 0;  // --count-ps a,b,c: cualquiera de esas claves (#143: todas las luces diferidas a la vez); en los bits 2 a 7, cuál
+    for (size_t at = 0, i = 1; !count && at < g_opt.count_ps.size(); i++) {
+        size_t end = std::min(g_opt.count_ps.find(',', at), g_opt.count_ps.size());
+        if (end > at && k.starts_with(std::string_view(g_opt.count_ps).substr(at, end - at))) count = 2 | u32(std::min<size_t>(i, 63)) << 2;
+        at = end + 1;
+    }
+    return u8((!g_opt.dump_on.empty() && k.starts_with(g_opt.dump_on)) | count);
 }
 static std::atomic<bool> g_dump_armed{true};
 static std::atomic<u32> g_counted;  // --count-ps: dibujos ejecutados desde el último Present
+static std::atomic<u32> g_counted_by[64];  // --count-ps con varias claves: los grabados de cada una, en orden
+static std::atomic<u32> g_counted_lost;  // --count-ps: dibujos con esos PS que se saltan (sin shader), al grabarlos
 
 // ---- Formatos.
 static DXGI_FORMAT depth_base(u32 f) {
@@ -1307,10 +1315,11 @@ static bool ready(Ctx* c, u64 st) {  // antes de dibujar
     if (ok && nudge) g_water_nudged++;
     if (ok && g_opt.fog_depth && w.dsv && g_have_depth_copies) fog_depth(c, w);
     if (ok) g_all_draws.fetch_add(1, std::memory_order_relaxed);
+    if (!ok && w.ps.shader && twin(w.ps.shader)->watched & 2) g_counted_lost++;  // --count-ps: los que llegan y no se dibujan
     if (u8 seen = ok && w.ps.shader ? twin(w.ps.shader)->watched : 0) {
         if (seen & 1 && !g_tracing && process_time_us() > 45000000 && g_dump_armed.exchange(false))
             logf("volcado: aparece el PS %s", g_opt.dump_on.c_str()), g_live_dump = true;
-        if (seen & 2) c->d3d == g_imm ? void(g_counted++) : void(c->counted++);
+        if (seen & 2) c->d3d == g_imm ? void(g_counted++) : void(c->counted++), g_counted_by[seen >> 2]++;
     }
     static const bool mirror = g_opt.count_ps == "espejo";  // --count-ps espejo: los dibujos del reflejo plano, con cualquier PS
     if (ok && mirror && in_mirror(c, w)) c->d3d == g_imm ? void(g_counted++) : void(c->counted++);
@@ -2463,8 +2472,20 @@ HOOK(Swap_Present) {
     }
     if (!g_opt.count_ps.empty()) {  // una línea cuando cambia, con el número de Present
         static u32 last = ~0u, lines;
-        u32 n = g_counted.exchange(0);
-        if (n != last && lines < 20000) lines++, logf("cuenta PS %s: %u dibujos (Present %u)", g_opt.count_ps.c_str(), n, g_presents.load());
+        u32 n = g_counted.exchange(0), lost = g_counted_lost.exchange(0);
+        static const std::string what = g_opt.count_ps.find(',') == std::string::npos ? g_opt.count_ps : "(varias claves)";
+        if ((n != last || lost) && lines < 20000) lines++, logf("cuenta PS %s: %u dibujos, %u saltados (Present %u)", what.c_str(), n, lost, g_presents.load());
+        if (what != g_opt.count_ps) {  // varias claves: los grabados de cada una, cuando cambian
+            static u32 was[64];
+            std::string by;
+            bool changed = false;
+            for (u32 k = 1; k < 64; k++) {
+                const u32 v = g_counted_by[k].exchange(0);
+                changed |= v != was[k], was[k] = v;
+                if (v) by += " " + std::to_string(k) + ":" + std::to_string(v);
+            }
+            if (changed && lines < 20000) lines++, logf("cuenta PS por clave (Present %u):%s", g_presents.load(), by.c_str());
+        }
         last = n;
     }
     u64 r = o_Swap_Present(PASS);
