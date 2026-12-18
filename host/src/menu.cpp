@@ -126,7 +126,7 @@ void release_rt_unlocked() {
     g_rt_tex = nullptr;
 }
 
-enum { kPreset = kSaved, kExit, kApply, kUpdate };
+enum { kPreset = kSaved, kExit, kApply };
 struct Preset { int setting, value; };
 const std::vector<Preset> kOriginal = {{kFps, 30}, {kAniso, 0}, {kBlur, 1}, {kAberration, 1}, {kRes, 1080}, {kScale, 0}, {kDetail, 1}};
 const std::vector<Preset> kHigh = {{kAniso, 16}, {kScale, 1}, {kDetail, 8}};
@@ -155,7 +155,6 @@ void build() {
         {1, L"Desenfoque de movimiento", kBlur, {1, 0}, {L"Activado", L"Desactivado"}},
         {1, L"Aberración cromática", kAberration, {1, 0}, {L"Activada", L"Desactivada"}},
         // Pestaña 2: Mando y juego
-        {2, L"Actualizar el juego", kUpdate, {}, {}},  // solo si hay una versión nueva (#93)
         {2, L"Iconos del mando", kButtons, {0, 1, 2}, {L"Automático", L"Xbox", L"PlayStation"}},
         {2, L"Sonido en segundo plano", kSound, {1, 0}, {L"Activado", L"Desactivado"}},
         {2, L"Saltar los logos del inicio", kLogos, {1, 0}, {L"Activado", L"Desactivado"}},
@@ -167,9 +166,9 @@ void build() {
 
 std::vector<int> tab_indices(int tab) {
     std::vector<int> idx;
-    const bool pending = g_val[kRes] != g_opt.height && !in_game(), fresh = !update_version().empty();
+    const bool pending = g_val[kRes] != g_opt.height && !in_game();
     for (size_t i = 0; i < g_all_rows.size(); i++)
-        if (g_all_rows[i].tab == tab && (g_all_rows[i].setting != kApply || pending) && (g_all_rows[i].setting != kUpdate || fresh)) idx.push_back(int(i));
+        if (g_all_rows[i].tab == tab && (g_all_rows[i].setting != kApply || pending)) idx.push_back(int(i));
     return idx;
 }
 
@@ -212,15 +211,6 @@ Look look(const Row& r, int at) {
     case kApply:
         o.tone = kPending, o.value = icons_use_xbox() ? L"Pulsa A" : L"Pulsa ✕";
         o.help = L"Reinicia el juego a " + size_text(u32(g_val[kRes] * 16 / 9), u32(g_val[kRes])) + L". Lo demás ya está guardado.";
-        break;
-    case kUpdate:
-        o.value = widen(update_version());
-        if (in_game())
-            o.tag = L"solo en el menú principal", o.tone = kIdle,
-            o.help = L"Actualizar cierra el juego, así que solo se puede desde el menú principal.";
-        else
-            o.value += icons_use_xbox() ? L" · Pulsa A" : L" · Pulsa ✕", o.tone = kPending,
-            o.help = L"El juego se cierra, se descarga la versión " + widen(update_version()) + L" y se vuelve a abrir solo. Tus partidas y tus ajustes no se tocan.";
         break;
     case kUpdates:
         o.help = L"Al abrir el juego, pregunta en GitHub si hay una versión nueva y te la ofrece antes de empezar. Nunca se descarga nada sin que lo pidas.";
@@ -281,8 +271,6 @@ void open() {
     from_opt();
     build();
     g_open = true, g_confirm = false;
-    static bool seen;  // la primera vez con una versión nueva, directo a su fila
-    if (!seen && !update_version().empty() && !in_game()) seen = true, g_tab = 2, g_row = 0;
     auto idx = tab_indices(g_tab);
     if (g_row >= int(idx.size())) g_row = 0;
     logf("menú: opciones abierto (%s)", in_game() ? "en partida" : "en el menú principal");
@@ -301,11 +289,6 @@ void change(int step) {
         logf("menú: salir del juego");
         CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { return savedata_exit("salir desde el menú"), 0; }, nullptr, 0, nullptr));
         return;
-    }
-    if (r.setting == kUpdate) {
-        if (step || in_game()) return;
-        logf("menú: actualizar a %s", update_version().c_str());
-        return update_run();
     }
     if (r.setting == kApply && step) return;
     if (r.setting == kRes || r.setting == kApply) {
@@ -329,7 +312,6 @@ void change(int step) {
     } else g_val[r.setting] = r.values[size_t(at)];
     to_opt(), save();
     if (r.setting == kWindow || r.setting == kMonitor) window_place();
-    if (r.setting == kUpdates && g_opt.updates) update_start();
     logf("menú: %s = %s", narrow(r.label).c_str(), narrow(r.names[size_t(at)]).c_str());
 }
 void switch_tab(int delta) {
@@ -509,15 +491,6 @@ bool menu_key(UINT msg, WPARAM wp) {
     return true;
 }
 
-// El aviso de versión nueva: en el menú principal, hasta que se empieza a jugar.
-static std::wstring update_notice() {
-    static bool played;
-    played |= in_game();
-    if (played || !g_opt.updates || debug_open()) return L"";
-    std::string v = update_version();
-    return v.empty() ? L"" : L"Versión " + widen(v) + L" disponible   ·   " + (icons_use_xbox() ? L"Back + Start" : L"Panel + Options") + L" o F1 para actualizar";
-}
-
 void menu_draw(ID3D11Texture2D* back) {
     struct Line { std::wstring label; Look look; bool arrows; };
     std::vector<Line> lines;
@@ -530,8 +503,7 @@ void menu_draw(ID3D11Texture2D* back) {
     static IDWriteTextFormat *title, *tab_fmt, *text, *small;
     {
         std::lock_guard lock(g_lock);
-        const std::wstring notice = g_open ? L"" : update_notice();
-        if (!g_open && notice.empty()) {
+        if (!g_open) {
             release_rt_unlocked();
             return;
         }
@@ -543,7 +515,7 @@ void menu_draw(ID3D11Texture2D* back) {
             const Row& r = g_all_rows[size_t(k)];
             Look o = look(r, current(r));
             if (r.setting == kExit && g_confirm && int(lines.size()) == g_row) o.value = xbox ? L"Pulsa A otra vez" : L"Pulsa ✕ otra vez", o.tone = kPending;
-            lines.push_back({r.label, o, r.setting != kExit && r.setting != kApply && r.setting != kUpdate && (r.setting != kRes || !playing)});
+            lines.push_back({r.label, o, r.setting != kExit && r.setting != kApply && (r.setting != kRes || !playing)});
         }
         tab = g_tab, row = g_row;
 
@@ -591,16 +563,6 @@ void menu_draw(ID3D11Texture2D* back) {
             if (hr == D2DERR_RECREATE_TARGET) release_rt_unlocked();
             else if (FAILED(hr)) release_rt_unlocked(), complain("menú: Direct2D %08lx", hr);
         };
-
-        if (!notice.empty()) {
-            const float w = width(notice, tab_fmt) + 48, l = 1920 - w - 40, t = 40, h = 52;
-            rt->BeginDraw();
-            rt->SetTransform(D2D1::Matrix3x2F::Scale(float(g_opt.width) / 1920, float(g_opt.height) / 1080));
-            fill(l, t, l + w, t + h, D2D1::ColorF(0.05f, 0.05f, 0.06f, 0.88f));
-            brush->SetColor(D2D1::ColorF(0.60f, 0.53f, 0.39f)), rt->DrawRectangle(D2D1::RectF(l, t, l + w, t + h), brush, 1.5f);
-            write(notice, tab_fmt, DWRITE_TEXT_ALIGNMENT_CENTER, l, t, l + w, t + h, D2D1::ColorF(0.95f, 0.94f, 0.90f));
-            return finish();
-        }
 
         // Tarjeta de alto fijo (6 filas máximas, con «Aplicar y reiniciar») para que al cambiar de sección con LB/RB no salte la ventana.
         const float w = 1020, line_h = 56, max_rows = 7, help_h = 84;

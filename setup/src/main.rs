@@ -82,7 +82,8 @@ mod win {
     #[derive(PartialEq, Clone)]
     enum Job {
         Install,
-        Fetch(PathBuf),
+        /// La carpeta y, si se sabe, la versión que ofreció el juego.
+        Fetch(PathBuf, Option<String>),
         Apply { dir: PathBuf, reopen: bool },
     }
 
@@ -90,7 +91,7 @@ mod win {
         fn updating(&self) -> Option<&Path> {
             match self {
                 Job::Install => None,
-                Job::Fetch(dir) | Job::Apply { dir, .. } => Some(dir),
+                Job::Fetch(dir, _) | Job::Apply { dir, .. } => Some(dir),
             }
         }
     }
@@ -347,6 +348,8 @@ mod win {
         job: Job,
         installed: Option<(PathBuf, String)>,
         offer: String,
+        /// Tras actualizar desde el aviso: Some(Some(versión nueva)) o Some(None) si ya estaba al día.
+        updated: Option<Option<String>>,
         remote_update: Arc<Mutex<Option<String>>>,
         update_checked: bool,
         settings: Settings,
@@ -643,6 +646,7 @@ mod win {
                 job: Job::Install,
                 installed: None,
                 offer: String::new(),
+                updated: None,
                 remote_update: Arc::new(Mutex::new(None)),
                 update_checked: false,
                 settings: Settings::default(),
@@ -660,7 +664,7 @@ mod win {
                 app.art_from(&own_dir());
             }
             match args.get(1).map(String::as_str) {
-                Some("--update") => app.start_update(Job::Fetch(own_dir()), &cc.egui_ctx),
+                Some("--update") => app.start_update(Job::Fetch(own_dir(), args.get(2).cloned()), &cc.egui_ctx),
                 Some("--offer") if args.len() > 2 => {
                     app.load_installed_context(&own_dir());
                     app.offer = args[2].clone();
@@ -751,6 +755,7 @@ mod win {
                             log: (1..=12).map(|i| format!("línea {i} del registro")).collect(),
                             done: true,
                             error: Some("No hay espacio suficiente en el disco.".into()),
+                            version: None,
                         })));
                         app.page = Page::Work;
                     }
@@ -768,8 +773,12 @@ mod win {
                         app.uninstall = Some(Uninstall { result: Some(Ok(removed)), ..Uninstall::new(PathBuf::from(&app.target)) });
                     }
                     Some("offer") => {
-                        app.offer = "0.4.0".into();
+                        app.offer = "0.5.8".into();
                         app.page = Page::Offer;
+                    }
+                    Some("updated") => {
+                        app.updated = Some(Some("0.5.8".into()));
+                        app.page = Page::Done;
                     }
                     _ => {}
                 }
@@ -841,6 +850,11 @@ mod win {
             }
             self.look_for_updates(ctx);
             if matches!(self.job, Job::Install) {
+                self.page = Page::Done;
+            } else if matches!(self.job, Job::Fetch(..)) {
+                // Una sola ventana de principio a fin: al terminar, jugar o cerrar. Antes se abría el juego solo, también cuando no
+                // había nada que actualizar, y el jugador volvía a ver el aviso dentro.
+                self.updated = self.progress.as_ref().map(|p| p.lock().unwrap().version.clone());
                 self.page = Page::Done;
             } else {
                 self.page = Page::Launcher;
@@ -970,7 +984,7 @@ mod win {
             let ctx = ctx.clone();
             std::thread::spawn(move || {
                 let r = match &job {
-                    Job::Fetch(dir) => fetch(dir, &shared),
+                    Job::Fetch(dir, wanted) => fetch(dir, wanted.as_deref(), &shared),
                     Job::Apply { dir, reopen } => apply(dir, &shared, false).and_then(|_| if *reopen { open_game(dir).map(|_| true) } else { Ok(false) }),
                     Job::Install => return,
                 };
@@ -1261,8 +1275,8 @@ mod win {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         right_row(ui, 32.0, |ui| {
-                            if secondary(ui, "Actualizar y jugar", 146.0) {
-                                self.start_update(Job::Fetch(dir), ctx);
+                            if secondary(ui, "Actualizar", 146.0) {
+                                self.start_update(Job::Fetch(dir, Some(new_ver.clone())), ctx);
                             }
                             let rem = ui.available_width().max(80.0);
                             ui.allocate_ui_with_layout(Vec2::new(rem, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -2042,8 +2056,13 @@ mod win {
         }
 
         fn poster_done(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pad_down: u16) {
-            let text = if self.desktop { "También está en el escritorio y en Inicio, buscando «Bloodborne»." } else { "También está en Inicio, buscando «Bloodborne»." };
-            poster_text(ui, "Listo para jugar", text);
+            let text = match &self.updated {
+                Some(Some(v)) => format!("Ya tienes la versión {v}. Tus partidas y ajustes no se tocan."),
+                Some(None) => format!("Ya tenías la última versión ({VERSION})."),
+                None if self.desktop => "También está en el escritorio y en Inicio, buscando «Bloodborne».".into(),
+                None => "También está en Inicio, buscando «Bloodborne».".into(),
+            };
+            poster_text(ui, "Listo para jugar", &text);
             let enter = ctx.memory(|m| m.focused().is_none()) && ctx.input(|i| i.key_pressed(egui::Key::Enter));
             if primary(ui, true, "Jugar", POSTER_W) || enter || pad_down & (XINPUT_A | XINPUT_START) != 0 {
                 match play(Path::new(&self.target)) {
@@ -2052,6 +2071,12 @@ mod win {
                 }
             }
             ui.add_space(4.0);
+            if self.updated.is_some() {
+                // Tras actualizar, esta ventana es aún la versión de antes: solo jugar o cerrar.
+                if secondary(ui, "Cerrar", POSTER_W) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            } else {
             button_pair(ui, |ui, w| {
                 if secondary(ui, "Configuración", w) {
                     self.tab = Tab::Settings;
@@ -2062,6 +2087,7 @@ mod win {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
+            }
             if let Some(t) = &self.toast {
                 ui.add(egui::Label::new(RichText::new(&t.text).size(13.0).color(t.color)).wrap());
             }
@@ -2071,8 +2097,8 @@ mod win {
             let have = self.installed.as_ref().map_or(VERSION, |(_, v)| v.as_str());
             poster_text(ui, "Hay una versión nueva", &format!("{have}  →  {}. Tus partidas y ajustes no se tocan.", self.offer));
             let enter = ctx.memory(|m| m.focused().is_none()) && ctx.input(|i| i.key_pressed(egui::Key::Enter));
-            if primary(ui, true, "Actualizar y jugar", POSTER_W) || enter || pad_down & (XINPUT_A | XINPUT_START) != 0 {
-                self.start_update(Job::Fetch(own_dir()), ctx);
+            if primary(ui, true, "Actualizar", POSTER_W) || enter || pad_down & (XINPUT_A | XINPUT_START) != 0 {
+                self.start_update(Job::Fetch(own_dir(), Some(self.offer.clone())), ctx);
             }
             ui.add_space(4.0);
             if secondary(ui, "Jugar sin actualizar", POSTER_W) && play(&own_dir()).is_ok() {
@@ -2087,7 +2113,8 @@ mod win {
                 (Job::Install, false) => ("Instalando", "Tarda unos minutos. Puedes dejar esta ventana en segundo plano."),
                 (Job::Install, true) => ("No se pudo instalar", "Tu copia original del juego no se ha modificado."),
                 (Job::Apply { reopen: false, .. }, false) => ("Actualizando", "Tus partidas y ajustes no se tocan."),
-                (_, false) => ("Actualizando", "El juego se abrirá al terminar. Tus partidas y ajustes no se tocan."),
+                (Job::Apply { reopen: true, .. }, false) => ("Actualizando", "El juego se abrirá al terminar. Tus partidas y ajustes no se tocan."),
+                (_, false) => ("Actualizando", "Tus partidas y ajustes no se tocan."),
                 (_, true) => ("No se pudo actualizar", "Tus partidas y la versión anterior siguen intactas."),
             };
             poster_text(ui, title, text);
@@ -2418,7 +2445,8 @@ mod win {
             .map_err(|e| format!("no se puede abrir Bloodborne: {e}"))
     }
 
-    fn fetch(dir: &Path, p: &Shared) -> Result<bool, String> {
+    /// Baja y aplica la versión nueva. Devuelve false: la ventana sigue abierta para «Jugar» o «Cerrar».
+    fn fetch(dir: &Path, wanted: Option<&str>, p: &Shared) -> Result<bool, String> {
         let say = |step: String, x: f32| {
             let mut g = p.lock().unwrap();
             g.fraction = x;
@@ -2429,21 +2457,20 @@ mod win {
             return Err(format!("en {} no hay ninguna instalación", dir.display()));
         }
         let local_override = std::env::var("MP_UPDATE_FROM").or_else(|_| std::env::var("THD_UPDATE_FROM"));
-        let data = if let Ok(local) = local_override {
+        let (data, r_version) = if let Ok(local) = local_override {
             say(format!("Copiando {local}"), 0.5);
-            std::fs::read(&local).map_err(|e| format!("{local}: {e}"))?
+            (std::fs::read(&local).map_err(|e| format!("{local}: {e}"))?, wanted.unwrap_or("nueva").to_string())
         } else {
             say("Buscando la última versión en GitHub".into(), 0.0);
-            let r = update::latest()?;
+            let r = update::release(wanted, &mut |n| say(format!("GitHub aún no da la versión nueva; otra vez ({n})"), 0.02))?;
             if !update::newer(&r.version, VERSION) {
                 say(format!("Ya tienes la última versión ({VERSION})"), 1.0);
-                update::wait_free(&[dir.join("bbnative.exe")], std::time::Duration::from_secs(60))?;
-                return open_game(dir).map(|_| true);
+                return Ok(false);
             }
             say(format!("Descargando la versión {}", r.version), 0.05);
             let data = update::get(&r.url, r.size, &mut |n| p.lock().unwrap().fraction = 0.05 + 0.45 * n as f32 / r.size.max(1) as f32)?;
             update::verify(&data, &r)?;
-            data
+            (data, r.version)
         };
         let new = dir.join("update");
         let _ = std::fs::remove_dir_all(&new);
@@ -2451,9 +2478,9 @@ mod win {
         std::fs::write(new.join("Setup.exe"), &data).map_err(|e| format!("Setup.exe: {e}"))?;
         say("Aplicando la versión nueva".into(), 0.5);
         apply_behind(&new.join("Setup.exe"), dir, p)?;
-        say("Abriendo el juego".into(), 1.0);
-        open_game(dir)?;
-        Ok(true)
+        say(format!("Listo: versión {}", r_version), 1.0);
+        p.lock().unwrap().version = Some(r_version);
+        Ok(false)
     }
 
     /// Instala la versión nueva con su propio programa, sin ventana, y cuenta aquí su avance: el jugador ve una sola ventana de

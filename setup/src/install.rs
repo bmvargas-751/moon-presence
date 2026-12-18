@@ -24,6 +24,8 @@ pub struct Progress {
     pub log: Vec<String>,
     pub done: bool,
     pub error: Option<String>,
+    /// Lo que dejó instalado una actualización; None, nada nuevo.
+    pub version: Option<String>,
 }
 
 pub type Shared = Arc<Mutex<Progress>>;
