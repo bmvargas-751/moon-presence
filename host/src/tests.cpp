@@ -187,6 +187,31 @@ static void pad() {
     g = {}, g.wButtons = XINPUT_GAMEPAD_BACK | XINPUT_GAMEPAD_RIGHT_SHOULDER;
     PadState touch = pad_from_xinput(g);
     check(touch.buttons == 0x100000 && touch.touch == 2, "mando: Back + RB es el panel táctil derecho, sin atacar");
+
+    // #157: el dedo llega con el botón del panel y con un número distinto de 0, el único que el juego cuenta
+    std::string saved = g_opt.input;
+    auto read = [](u8* d) { call("scePadReadState", 1, d); };
+    u8 d[120];
+    u8 ids[2] = {};
+    for (int k = 0; k < 2; k++) {
+        char at[32];
+        snprintf(at, sizeof at, "%.3f:touch", process_time_us() / 1e6 - 0.002);  // ya empezada: %.3f redondea
+        g_opt.input = at;
+        read(d);
+        bool held = !(*reinterpret_cast<u32*>(d) & 0x100000) && !d[0x34];
+        Sleep(120);
+        read(d);
+        u16 x;
+        memcpy(&x, d + 0x3C, 2);
+        ids[k] = d[0x40];
+        check(held && (*reinterpret_cast<u32*>(d) & 0x100000) && d[0x34] == 1 && x == 480 && d[0x40] >= 1,
+              "mando: Back pulsa la mitad izquierda del panel con un dedo de número 1 a 127");
+        Sleep(200);
+        read(d);
+        check(!(*reinterpret_cast<u32*>(d) & 0x100000) && !d[0x34], "mando: al soltar Back no queda dedo en el panel");
+    }
+    check(ids[0] != ids[1], "mando: cada pulsación del panel lleva un dedo nuevo");
+    g_opt.input = saved;
 }
 
 static void icons() {

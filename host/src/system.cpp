@@ -248,10 +248,6 @@ HLE(int, scePadReadState, (int, u8* d)) {
     if (u32(live) == 0x80808080) memcpy(d + 4, pad.sticks, 4);
     else memcpy(d + 4, &live, 4);
     d[8] = pad.l2, d[9] = pad.r2;
-    if (pad.touch && !menu_touch_swallowed()) {  // un dedo, en el centro de esa mitad del panel (1920x943)
-        u16 at[2] = {u16(pad.touch == 2 ? 1440 : 480), 470};
-        d[0x34] = 1, memcpy(d + 0x3C, at, 4);
-    }
     float one = 1.0f;
     memcpy(d + 0x18, &one, 4);
     d[0x4C] = d[0x68] = 1;
@@ -263,8 +259,17 @@ HLE(int, scePadReadState, (int, u8* d)) {
     if ((buttons & 0x100) && !fly.l2) fly.l2 = 255;
     if ((buttons & 0x200) && !fly.r2) fly.r2 = 255;
     debug_pad_fly(fly);
-    if (menu_pad(buttons) || ime_pad(buttons)) memset(d + 4, 128, 4), d[8] = d[9] = 0, d[0x34] = 0;  // el menú o el cuadro de texto se quedan el mando
+    static u8 half = 1;  // la mitad del panel de la última pulsación: el toque corto llega ya suelto Back (#157)
+    if (pad.touch) half = pad.touch;
+    if (menu_pad(buttons) || ime_pad(buttons)) memset(d + 4, 128, 4), d[8] = d[9] = 0;  // el menú o el cuadro de texto se quedan el mando
     else if (debug_flying()) d[4] = d[5] = 128, d[8] = d[9] = 0, buttons &= ~(0x100u | 0x200u | 0x2000u);
+    static u8 finger;  // número del dedo: el juego no cuenta los de número 0 (BB 1.09 941f887a…5ae7, 0x800f99080; igual en DS3 PS4) (#157)
+    static bool down;
+    if (buttons & 0x100000) {  // el dedo sigue al botón que llega al juego, en el centro de esa mitad del panel (1920x943)
+        if (!down) finger = u8(finger % 127 + 1), down = true;
+        u16 at[2] = {u16(half == 2 ? 1440 : 480), 470};
+        d[0x34] = 1, memcpy(d + 0x3C, at, 4), d[0x40] = finger;
+    } else down = false;
     memcpy(d, &buttons, 4);
     g_seen_buttons.store(buttons, std::memory_order_relaxed);
     memcpy(d + 0x50, &now, 8);
