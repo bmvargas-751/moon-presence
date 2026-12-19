@@ -464,11 +464,6 @@ bool menu_pad(u32& b) {
     return false;
 }
 
-bool menu_touch_swallowed() {
-    std::lock_guard lock(g_lock);
-    return (g_swallow & kTouch) != 0;
-}
-
 bool menu_key(UINT msg, WPARAM wp) {
     std::lock_guard lock(g_lock);
     if (msg == WM_KEYDOWN && wp == VK_F1) {
