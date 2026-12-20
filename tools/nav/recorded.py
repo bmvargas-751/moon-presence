@@ -6,7 +6,7 @@ Uso: python3 -I tools/nav/recorded.py out/route-rec.tsv NOMBRE --save PARTIDA [-
      guardada justo donde empezó la grabación. --every: un punto cada M metros (4). --from/--to: solo ese tramo, en
      segundos del registro.
 
-route-rec.tsv sale de bbnative con --record-route o de «Grabar recorrido» en el menú de depuración (L3 + R3): una línea
+route-rec.tsv sale de bbnative con --record-route o de «Grabar recorrido» en el menú de depuración (F2): una línea
 por metro andado, por cambio de mapa y por cada pulsación de A / ✕ («segundos mapa X Y Z grados [interactuar]»).
 Solo lleva coordenadas: el recorrido se puede guardar en el repo.
 """

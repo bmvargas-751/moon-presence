@@ -149,7 +149,7 @@ static const Option kOptions[] = {
     {L"--dlc", Arg::Text, "CARPETA", "los .pkg de los DLC (licencias de CUSA00900): el juego los ve instalados (#65)", [](auto& v) { g_opt.dlc = v; }},
     {L"--user", Arg::Text, "CARPETA", "donde el juego guarda la partida (por defecto, OUT\\user)", [](auto& v) { g_opt.user = v; }},
     {L"--play", Arg::Flag, nullptr, "para jugar: pantalla completa, sin capturas; los ajustes, en settings.ini junto al ejecutable", [](auto&) { g_opt.play = true; }, true},
-    {L"--settings", Arg::Text, "RUTA", "los ajustes del menú del host (Back + Start o F1); manda sobre el de --play", [](auto& v) { g_opt.settings = v; }, true},
+    {L"--settings", Arg::Text, "RUTA", "los ajustes del menú del host (L3 + R3 o F1); manda sobre el de --play", [](auto& v) { g_opt.settings = v; }, true},
     {L"--resolution", Arg::Text, "ANCHOxALTO", "a qué tamaño dibuja el juego, de 640x360 a 7680x4320 (por defecto 1920x1080)", [](auto& v) {
          if (swscanf(v.c_str(), L"%dx%d", &g_opt.width, &g_opt.height) != 2 || g_opt.width < 640 || g_opt.height < 360 || g_opt.width > 7680 || g_opt.height > 4320)
              fatal("--resolution: ANCHOxALTO, por ejemplo 2560x1440");

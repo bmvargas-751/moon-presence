@@ -168,10 +168,10 @@ void savedata_set_frozen(bool freeze);
 void savedata_auto_freeze();           // congela al tocar estado en --play, salvo que el usuario lo haya apagado
 void savedata_user_toggle_freeze();
 void settings_load();                  // menu.cpp: lee g_opt.settings
-bool menu_pad(u32& buttons);            // menu.cpp: Back + Start (Opciones) y L3 + R3 (Depuración); true si un menú está abierto
+bool menu_pad(u32& buttons);            // menu.cpp: L3 + R3 (Opciones); true si un menú está abierto
 void mark_fault();                      // cg2.cpp: Back + LB, «aquí hay un fallo»: captura, últimas miniaturas y volcado en out/marks
 bool menu_key(UINT msg, WPARAM wp);     // menu.cpp: F1 (Opciones) y F2 (Depuración); true si un menú usa la tecla
-bool debug_open();                     // debug.cpp (#76): menú de depuración (L3 + R3 o F2)
+bool debug_open();                     // debug.cpp (#76): menú de depuración (F2; con --play, nunca)
 bool debug_flying();                   // debug.cpp: vuelo libre activo con el menú cerrado
 void debug_set_open(bool open);
 bool debug_pad_nav(u32 down);          // false si pide cerrar el menú de depuración
