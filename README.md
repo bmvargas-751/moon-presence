@@ -12,7 +12,7 @@ Pendiente: el **online** (mensajes, manchas de sangre, cooperativo e invasiones)
 
 ## Jugar
 
-1. Baja `Setup.exe` de la [última versión](https://github.com/bmvargas-751/moon-presence/releases/latest).
+1. Baja `MoonPresence.exe` de la [última versión](https://github.com/bmvargas-751/moon-presence/releases/latest).
 2. Sigue la [guía](docs/INSTALL.md): le das la carpeta de tu juego y lo prepara todo. Tarda unos minutos.
 
 **Hace falta:** Windows 10 u 11 de 64 bits, una gráfica con DirectX 11 y un mando de Xbox o compatible. Probado en NVIDIA; en AMD e Intel, todavía no.
