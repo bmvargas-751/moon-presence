@@ -1,6 +1,6 @@
 #!/bin/bash
 # Deja en GitHub, como BORRADOR, la versión de setup/Cargo.toml: compila desde main, pasa las pruebas de setup/ y Defender, y sube
-# Setup.exe con las notas de docs/releases/VERSIÓN.md. El actualizador no ve los borradores: la publica el usuario, con «Publish release».
+# MoonPresence.exe (el Setup.exe con ese nombre) con las notas de docs/releases/VERSIÓN.md. El actualizador no ve los borradores: la publica el usuario, con «Publish release».
 set -e
 here=$(cd "$(dirname "$0")" && pwd); cd "$here/.."
 stop() { echo "release: $1" >&2; exit 1; }
@@ -15,5 +15,6 @@ out=$HOME/bb-work/release-$version
 setup/test.sh 2>&1 | grep -E '^test result|FAILED|panicked'
 host/build.sh "$out" && setup/build.sh "$out"
 setup/scan.sh setup/out/Setup.exe setup/payload/bbnative.exe setup/payload/bbfxc.exe
-gh release create "$version" setup/out/Setup.exe --draft --target "$(git rev-parse HEAD)" --title "$version" --notes-file "$notes"
-sha256sum setup/out/Setup.exe
+cp setup/out/Setup.exe setup/out/MoonPresence.exe  # el actualizador acepta los dos nombres (update.rs)
+gh release create "$version" setup/out/MoonPresence.exe --draft --target "$(git rev-parse HEAD)" --title "$version" --notes-file "$notes"
+sha256sum setup/out/MoonPresence.exe

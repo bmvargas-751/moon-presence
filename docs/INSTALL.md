@@ -26,7 +26,7 @@ Bloodborne en PC con **tu propia copia** del juego. El instalador no trae nada d
 
 ## Paso a paso
 
-1. Abre `Setup.exe`. Windows puede avisar de que es un programa sin firmar: «Más información» → «Ejecutar de todas formas».
+1. Abre `MoonPresence.exe`, el que bajaste. Windows puede avisar de que es un programa sin firmar: «Más información» → «Ejecutar de todas formas».
 2. **Juego:** elige o arrastra la carpeta `CUSA00900` del juego.
 3. **Actualización 1.09:** elige la carpeta de la actualización si tu volcado no es ya la 1.09.
 4. **DLC (opcional):** elige la carpeta donde están sus `.pkg`, o añádelos más tarde desde el lanzador.

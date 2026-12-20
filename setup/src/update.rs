@@ -294,9 +294,9 @@ mod tests {
         assert!(get(&r.url, r.size - 1, &mut |_| ()).is_err());
         assert!(get(&format!("https://github.com/{REPO}/no-existe"), 1 << 20, &mut |_| ()).unwrap_err().contains("versión"));
         // la versión exacta que ofreció el juego, por su etiqueta
-        let tagged = release(Some("0.5.7"), &mut |_| panic!("la 0.5.7 ya está publicada")).unwrap();
-        assert_eq!(tagged.version, "0.5.7");
-        assert!(tagged.url.ends_with("/0.5.7/Setup.exe"));
+        let tagged = release(Some(&r.version), &mut |_| panic!("la {} ya está publicada", r.version)).unwrap();
+        assert_eq!(tagged.version, r.version);
+        assert!(tagged.url.contains(&format!("/{}/", r.version)));
         assert_eq!(release(None, &mut |_| ()).unwrap().version, r.version);
     }
 
