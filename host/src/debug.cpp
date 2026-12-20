@@ -1,4 +1,4 @@
-// Menú de depuración interactivo (#76): L3 + R3 en el mando (LS + RS en Xbox) o F2 en el teclado.
+// Menú de depuración interactivo (#76): F2 en el teclado; luego se maneja también con el mando. Con --play no se abre (#165).
 // Separado del menú de Opciones para el jugador (menu.cpp). Lee y modifica en el hilo principal del juego (debug_tick, desde
 // h_task_run) la posición y estado del jugador (WorldChrMan), los interruptores de WorldChrManDbg, los indicadores de eventos
 // (SprjEventFlagMan) y los rodeos gráficos del host, protegiendo la partida real con «Congelar guardado» (savedata.cpp).
@@ -530,7 +530,7 @@ void debug_install() {
     o_set_flag = reinterpret_cast<SetFlagFn>(hook_function(kRvaSetFlag, reinterpret_cast<void*>(h_set_flag)));
     Module* mod = module_by_id(1);
     if (mod && mod->base) o_get_flag = reinterpret_cast<GetFlagFn>(mod->base + kRvaGetFlag);
-    logf("debug: listo (L3 + R3 o F2)");
+    logf("debug: listo (F2%s)", g_opt.play ? ", apagado con --play" : "");
 }
 
 void debug_release() {
@@ -563,6 +563,7 @@ bool debug_flying() {
 
 void debug_set_open(bool open) {
     std::lock_guard lock(g_lock);
+    if (open && g_opt.play) return;  // #165: el jugador no ve el menú de depuración
     if (g_open == open) return;
     g_open = open;
     if (!open) g_editing_digits = false;
@@ -1237,8 +1238,8 @@ void debug_draw(ID3D11Texture2D* back) {
             small->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         }
         small->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        write(xbox ? L"LS + RS / F2: cerrar     LB / RB: pestaña     ↑↓: elegir     ←→ / A: aplicar     B: volver"
-                   : L"L3 + R3 / F2: cerrar     L1 / R1: pestaña     ↑↓: elegir     ←→ / ✕: aplicar     ○: volver",
+        write(xbox ? L"F2: cerrar     LB / RB: pestaña     ↑↓: elegir     ←→ / A: aplicar     B: volver"
+                   : L"F2: cerrar     L1 / R1: pestaña     ↑↓: elegir     ←→ / ✕: aplicar     ○: volver",
               small, DWRITE_TEXT_ALIGNMENT_CENTER, l + 24, t + h - 44, l + w - 24, t + h - 10, D2D1::ColorF(0.54f, 0.58f, 0.62f));
 
         HRESULT hr = rt->EndDraw();

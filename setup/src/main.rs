@@ -1775,7 +1775,7 @@ mod win {
                 let hint = if pad_on {
                     "Mando activo  ·  LB/RB: pestaña  ·  ↑↓←→: cambiar ajuste  ·  Start: jugar"
                 } else {
-                    "En partida: F1 o Back + Start abre Opciones"
+                    "En partida: F1 o L3 + R3 abre Opciones"
                 };
                 let rem = ui.available_width().max(80.0);
                 ui.allocate_ui_with_layout(Vec2::new(rem, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {

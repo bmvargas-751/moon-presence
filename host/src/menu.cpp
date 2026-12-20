@@ -1,7 +1,7 @@
 // Opciones del port (#44, #75, #76, #77): settings.ini y un menú pensado para el jugador encima del juego. En PS4, BB no trae
 // ni salir al escritorio ni ajustes de pantalla o imagen. DS3 PC (1.15.2.0, ef5e07c5…498c) los añadió en su menú y en
 // GraphicsConfig.xml (CSGraphicsConfig, 0x140ef46a0 y 0x140ef5ab0). Aquí van en el host por secciones (LB / RB):
-// Back + Start o F1 abren Opciones; L3 + R3 o F2 abren el menú de Depuración (debug.cpp).
+// L3 + R3 (LS + RS en Xbox) o F1 abren Opciones (#165). F2 abre el menú de Depuración (debug.cpp), solo fuera de --play.
 #include "cg2.h"
 #include "hook.h"
 
@@ -21,9 +21,8 @@ enum : u32 {
     kL3 = 0x2, kR3 = 0x4, kOptions = 0x8, kUp = 0x10, kRight = 0x20, kDown = 0x40, kLeft = 0x80,
     kL1 = 0x400, kR1 = 0x800, kCircle = 0x2000, kCross = 0x4000, kTouch = 0x100000
 };
-constexpr u32 kOptChord = kTouch | kOptions;  // Back + Start: menú de Opciones
-constexpr u32 kDbgChord = kL3 | kR3;          // L3 + R3 (LS + RS en Xbox): menú de Depuración (#76)
-constexpr u32 kHoldMask = kOptChord | kDbgChord;
+constexpr u32 kOptChord = kL3 | kR3;          // L3 + R3 (LS + RS en Xbox): menú de Opciones (#165)
+constexpr u32 kHoldMask = kOptChord | kTouch;  // Back se retiene por Back + LB
 constexpr u32 kMark = kTouch | kL1;           // Back + LB: «aquí hay un fallo» (#58)
 
 // ---- Lo que se guarda: settings.ini, «clave = valor» por línea (se mantiene compatible)
@@ -82,7 +81,7 @@ bool in_game() { u64 w = world_last_ms(); return w && GetTickCount64() - w < 500
 void save() {
     if (g_opt.settings.empty()) return;
     const int pending = std::exchange(g_val[kRes], g_restarting ? g_val[kRes] : g_opt.height);
-    std::string text = "# Ajustes de Moon Presence. Se cambian en el lanzador o en el juego: Back + Start en el mando, o F1.\n";
+    std::string text = "# Ajustes de Moon Presence. Se cambian en el lanzador o en el juego: L3 + R3 en el mando (LS + RS en Xbox), o F1.\n";
     for (int i = 0; i < kSaved; i++) {
         char line[160];
         if (i == kButtons) snprintf(line, sizeof line, "%s = %s    # %s\n", kSettings[i].key, kButtonNames[g_val[i]], kSettings[i].note);
@@ -421,7 +420,7 @@ void menu_release() {
     release_rt_unlocked();
 }
 
-// Mando (scePadReadState). Retiene 100 ms los botones de combinación (Back, Start, L3 y R3) para que ni el fijado (R3) ni el
+// Mando (scePadReadState). Retiene 100 ms los botones de combinación (L3, R3 y Back) para que ni el fijado (R3) ni el
 // menú de gestos se filtren al juego al pulsar los dos a la vez. Si se suelta uno solo antes del plazo, llega como toque corto.
 bool menu_pad(u32& b) {
     std::lock_guard lock(g_lock);
@@ -431,24 +430,18 @@ bool menu_pad(u32& b) {
     g_swallow &= raw;
     if (g_open) {
         if (((raw & kOptChord) == kOptChord && (down & kOptChord)) || (down & kCircle)) close(), g_swallow = raw;
-        else if ((raw & kDbgChord) == kDbgChord && (down & kDbgChord)) close(), debug_set_open(true), g_swallow = raw;
         else navigate(down);
         b = 0;
         return true;
     }
     if (debug_open()) {
-        if ((raw & kDbgChord) == kDbgChord && (down & kDbgChord)) debug_set_open(false), g_swallow = raw;
-        else if ((raw & kOptChord) == kOptChord && (down & kOptChord)) debug_set_open(false), open(), g_swallow = raw;
+        if ((raw & kOptChord) == kOptChord && (down & kOptChord)) debug_set_open(false), open(), g_swallow = raw;
         else if (!debug_pad_nav(down)) debug_set_open(false), g_swallow = raw;
         b = 0;
         return true;
     }
     if ((raw & kOptChord) == kOptChord && (down & kOptChord)) {
         open(), g_held = g_tap = 0, g_swallow = raw, b = 0;
-        return true;
-    }
-    if ((raw & kDbgChord) == kDbgChord && (down & kDbgChord)) {
-        debug_set_open(true), g_held = g_tap = 0, g_swallow = raw, b = 0;
         return true;
     }
     if ((raw & kMark) == kMark && (down & kMark)) {
@@ -473,7 +466,7 @@ bool menu_key(UINT msg, WPARAM wp) {
     }
     if (msg == WM_KEYDOWN && wp == VK_F2) {
         if (debug_open()) debug_set_open(false);
-        else { if (g_open) close(); debug_set_open(true); }
+        else if (!g_opt.play) { if (g_open) close(); debug_set_open(true); }
         return true;
     }
     if (debug_open()) return debug_key(msg, wp);
@@ -575,7 +568,7 @@ void menu_draw(ID3D11Texture2D* back) {
         title->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         write(L"Opciones", title, DWRITE_TEXT_ALIGNMENT_LEADING, l + 48, t + 20, l + 400, t + 76, D2D1::ColorF(0.86f, 0.82f, 0.74f));
         small->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        write(xbox ? L"Back + Start  ·  F1" : L"Panel + Options  ·  F1", small, DWRITE_TEXT_ALIGNMENT_TRAILING, l + 400, t + 24, l + w - 48, t + 76, D2D1::ColorF(0.50f, 0.48f, 0.44f));
+        write(xbox ? L"LS + RS  ·  F1" : L"L3 + R3  ·  F1", small, DWRITE_TEXT_ALIGNMENT_TRAILING, l + 400, t + 24, l + w - 48, t + 76, D2D1::ColorF(0.50f, 0.48f, 0.44f));
 
         // Barra de secciones con LB / RB
         const float ty = t + 86, th = 46, inner = w - 96;
